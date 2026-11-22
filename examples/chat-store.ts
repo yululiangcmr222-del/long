@@ -1,0 +1,344 @@
+/**
+ * Workspace and session storage for the chat page.
+ *
+ * - A workspace is an absolute directory the agent may operate on.
+ * - A session is one conversation inside a workspace; its messages persist as
+ *   JSON so a restart keeps the history.
+ *
+ * Layout under `dataDir` (default `~/.harness-chat`):
+ *
+ *   workspaces.json
+ *   sessions/<sessionId>.json
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import type { Message, Usage } from '@long/ai';
+
+export interface WorkspaceInfo {
+  id: string;
+  /** Absolute, symlink-resolved path. */
+  path: string;
+  /** Display name, usually the last path segment. */
+  name: string;
+}
+
+export interface SessionMeta {
+  id: string;
+  workspaceId: string;
+  title: string;
+  /** Model for this session; defaults to the server default when absent. */
+  model?: string;
+  thinking?: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+}
+
+export interface SessionRecord extends SessionMeta {
+  messages: Message[];
+  /**
+   * One entry per finished run, oldest first, so the UI can re-render the
+   * token/duration line under each answer after a reload.
+   */
+  runs?: RunStats[];
+}
+
+/** Accounting for one agent run, attached to the answer it produced. */
+export interface RunStats {
+  /** Index in `messages` of the answer (last assistant message) of this run. */
+  messageIndex: number;
+  /** Model that produced this answer; sessions can switch models mid-history. */
+  model?: string;
+  /** Model turns executed in the run. */
+  steps: number;
+  usage: Usage;
+  /** Wall clock time from request start to the final event. */
+  durationMs: number;
+  finishReason: string;
+  aborted?: boolean;
+  /** ISO timestamp of the run. */
+  at: string;
+}
+
+/** Accept only well-formed persisted stats; older session files have none. */
+function parseRunStats(value: unknown): RunStats[] {
+  if (!Array.isArray(value)) return [];
+  const stats: RunStats[] = [];
+  for (const entry of value) {
+    // Read through `unknown` fields instead of a `Partial<RunStats>` cast: the
+    // file is user-editable data, so every field has to be checked anyway.
+    const candidate = asRecord(entry);
+    if (candidate === undefined) continue;
+    const usage = asRecord(candidate['usage']);
+    if (usage === undefined) continue;
+
+    const messageIndex = candidate['messageIndex'];
+    const steps = candidate['steps'];
+    const durationMs = candidate['durationMs'];
+    const finishReason = candidate['finishReason'];
+    const inputTokens = usage['inputTokens'];
+    const outputTokens = usage['outputTokens'];
+    const totalTokens = usage['totalTokens'];
+    if (
+      typeof messageIndex !== 'number' ||
+      typeof steps !== 'number' ||
+      typeof durationMs !== 'number' ||
+      typeof finishReason !== 'string' ||
+      typeof inputTokens !== 'number' ||
+      typeof outputTokens !== 'number' ||
+      typeof totalTokens !== 'number'
+    ) {
+      continue;
+    }
+
+    const cacheReadTokens = usage['cacheReadTokens'];
+    const model = candidate['model'];
+    const at = candidate['at'];
+    const normalized: RunStats = {
+      messageIndex,
+      ...(typeof model === 'string' && model !== '' ? { model } : {}),
+      steps,
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        ...(typeof cacheReadTokens === 'number' ? { cacheReadTokens } : {}),
+      },
+      durationMs,
+      finishReason,
+      at: typeof at === 'string' ? at : new Date().toISOString(),
+    };
+    if (candidate['aborted'] === true) normalized.aborted = true;
+    stats.push(normalized);
+  }
+  return stats;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Stable id for a directory; survives restarts and symlink-free paths. */
+export function workspaceId(path: string): string {
+  return createHash('sha1').update(path.toLowerCase()).digest('hex').slice(0, 12);
+}
+
+const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+
+/** Registered workspace roots, persisted to `workspaces.json`. */
+export class WorkspaceRegistry {
+  private readonly indexPath: string | undefined;
+  private readonly roots = new Map<string, WorkspaceInfo>();
+
+  constructor(dataDir: string | undefined) {
+    this.indexPath = dataDir === undefined ? undefined : join(dataDir, 'workspaces.json');
+  }
+
+  /** Load saved roots plus the given defaults (duplicates collapse by real path). */
+  async load(defaultPaths: readonly string[]): Promise<void> {
+    const saved = await this.readSaved();
+    for (const path of [...defaultPaths, ...saved]) {
+      await this.add(path, { persist: false }).catch(() => undefined);
+    }
+    await this.persist();
+  }
+
+  list(): WorkspaceInfo[] {
+    return [...this.roots.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  get(id: string): WorkspaceInfo | undefined {
+    return this.roots.get(id);
+  }
+
+  /** Register a directory (must exist). Returns the existing entry when known. */
+  async add(input: string, options: { persist?: boolean } = {}): Promise<WorkspaceInfo> {
+    const absolute = resolve(input);
+    const info = await stat(absolute);
+    if (!info.isDirectory()) throw new Error(`不是目录：${absolute}`);
+
+    const real = await realpath(absolute);
+    const id = workspaceId(real);
+    const existing = this.roots.get(id);
+    if (existing !== undefined) return existing;
+
+    const workspace: WorkspaceInfo = { id, path: real, name: basename(real) || real };
+    this.roots.set(id, workspace);
+    if (options.persist !== false) await this.persist();
+    return workspace;
+  }
+
+  /** Drop a workspace from the index (session files on disk are kept). */
+  async remove(id: string): Promise<boolean> {
+    const removed = this.roots.delete(id);
+    if (removed) await this.persist();
+    return removed;
+  }
+
+  private async readSaved(): Promise<string[]> {
+    if (this.indexPath === undefined) return [];
+    try {
+      const parsed: unknown = JSON.parse(await readFile(this.indexPath, 'utf8'));
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map((entry) => (typeof entry === 'string' ? entry : (entry as { path?: unknown }).path))
+        .filter((path): path is string => typeof path === 'string' && path !== '');
+    } catch {
+      return [];
+    }
+  }
+
+  private async persist(): Promise<void> {
+    if (this.indexPath === undefined) return;
+    await mkdir(join(this.indexPath, '..'), { recursive: true });
+    await writeFile(this.indexPath, JSON.stringify(this.list().map((workspace) => workspace.path), null, 2), 'utf8');
+  }
+}
+
+/** Sessions as JSON files, one per conversation. */
+export class SessionStore {
+  private readonly directory: string;
+
+  constructor(dataDir: string) {
+    this.directory = join(dataDir, 'sessions');
+  }
+
+  async list(workspaceIdValue: string): Promise<SessionMeta[]> {
+    await mkdir(this.directory, { recursive: true });
+    const files = await readdir(this.directory).catch(() => []);
+
+    const metas: SessionMeta[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const record = await this.read(file.slice(0, -'.json'.length));
+      if (record !== undefined && record.workspaceId === workspaceIdValue) metas.push(toMeta(record));
+    }
+    return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async create(workspaceIdValue: string, title = '新对话', model?: string): Promise<SessionRecord> {
+    const now = new Date().toISOString();
+    const record: SessionRecord = {
+      id: randomUUID(),
+      workspaceId: workspaceIdValue,
+      title,
+      ...(model !== undefined ? { model } : {}),
+      createdAt: now,
+      updatedAt: now,
+      messageCount: 0,
+      messages: [],
+      runs: [],
+    };
+    await this.save(record);
+    return record;
+  }
+
+  async get(id: string): Promise<SessionRecord | undefined> {
+    if (!SESSION_ID.test(id)) return undefined;
+    return this.read(id);
+  }
+
+  async save(record: SessionRecord): Promise<void> {
+    if (!SESSION_ID.test(record.id)) throw new Error('Invalid session id.');
+    record.updatedAt = new Date().toISOString();
+    record.messageCount = record.messages.length;
+    const contents = JSON.stringify(record, null, 2);
+    await mkdir(this.directory, { recursive: true });
+    const target = join(this.directory, `${record.id}.json`);
+    const temporary = join(this.directory, `${record.id}.${randomUUID()}.tmp`);
+    try {
+      // Same-directory rename keeps readers on either the old or the new JSON.
+      // This is atomic replacement, not a power-loss durability guarantee.
+      await writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      // Windows readers/antivirus can briefly deny replacement. Retry without
+      // deleting the target (delete + rename would reintroduce a missing window).
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(temporary, target);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') || attempt >= 6) {
+            throw error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+        }
+      }
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /** Update title and/or model in one write. */
+  async update(id: string, patch: { title?: string; model?: string; thinking?: string }): Promise<SessionRecord | undefined> {
+    const record = await this.get(id);
+    if (record === undefined) return undefined;
+    if (patch.title !== undefined) record.title = patch.title;
+    if (patch.model !== undefined) record.model = patch.model;
+    if (patch.thinking !== undefined) record.thinking = patch.thinking;
+    await this.save(record);
+    return record;
+  }
+
+  async rename(id: string, title: string): Promise<SessionRecord | undefined> {
+    const record = await this.get(id);
+    if (record === undefined) return undefined;
+    record.title = title;
+    await this.save(record);
+    return record;
+  }
+
+  async delete(id: string): Promise<boolean> {
+    if (!SESSION_ID.test(id)) return false;
+    await rm(join(this.directory, `${id}.json`), { force: true });
+    return true;
+  }
+
+  private async read(id: string): Promise<SessionRecord | undefined> {
+    if (!SESSION_ID.test(id)) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(await readFile(join(this.directory, `${id}.json`), 'utf8'));
+      if (parsed === null || typeof parsed !== 'object') return undefined;
+      const record = parsed as Partial<SessionRecord>;
+      if (typeof record.id !== 'string' || typeof record.workspaceId !== 'string') return undefined;
+      return {
+        id: record.id,
+        workspaceId: record.workspaceId,
+        title: typeof record.title === 'string' && record.title !== '' ? record.title : '新对话',
+        ...(typeof record.model === 'string' && record.model !== '' ? { model: record.model } : {}),
+        ...(typeof record.thinking === 'string' ? { thinking: record.thinking } : {}),
+        createdAt: typeof record.createdAt === 'string' ? record.createdAt : new Date().toISOString(),
+        updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : new Date().toISOString(),
+        messageCount: Array.isArray(record.messages) ? record.messages.length : 0,
+        messages: Array.isArray(record.messages) ? (record.messages as Message[]) : [],
+        runs: parseRunStats(record.runs),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+export function toMeta(record: SessionRecord): SessionMeta {
+  return {
+    id: record.id,
+    workspaceId: record.workspaceId,
+    title: record.title,
+    ...(record.model !== undefined ? { model: record.model } : {}),
+    ...(record.thinking !== undefined ? { thinking: record.thinking } : {}),
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    messageCount: record.messageCount,
+  };
+}
+
+/** Title from the first user message, trimmed for the sidebar. */
+export function deriveTitle(messages: readonly Message[]): string {
+  const first = messages.find((message) => message.role === 'user');
+  if (first === undefined) return '新对话';
+  const text = first.content.replace(/\s+/g, ' ').trim();
+  return text.length <= 40 ? text : `${text.slice(0, 40)}…`;
+}

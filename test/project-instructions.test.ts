@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { test } from 'node:test';
+import { loadProjectInstructions } from '../examples/project-instructions.ts';
+
+test('root instructions are optional, refreshed, and bounded without silent truncation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'long-instructions-'));
+  try {
+    assert.equal(await loadProjectInstructions(root), undefined);
+    await writeFile(join(root, 'AGENTS.md'), 'Run npm test.');
+    assert.equal((await loadProjectInstructions(root))?.content, 'Run npm test.');
+    await writeFile(join(root, 'AGENTS.md'), 'Use node:test.');
+    assert.equal((await loadProjectInstructions(root))?.content, 'Use node:test.');
+    await assert.rejects(loadProjectInstructions(root, 3), /exceeds/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('rejects a project instruction symlink outside the workspace', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'long-instructions-'));
+  const outside = await mkdtemp(join(tmpdir(), 'long-outside-'));
+  try {
+    const target = join(outside, 'instructions.md');
+    await writeFile(target, 'outside');
+    try { await symlink(target, join(root, 'AGENTS.md'), 'file'); }
+    catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('File symlink requires Windows developer mode or privilege'); return;
+      }
+      throw error;
+    }
+    await assert.rejects(loadProjectInstructions(root), /inside the workspace/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});

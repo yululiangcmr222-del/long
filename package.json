@@ -1,0 +1,39 @@
+{
+  "name": "long-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "@long/ai": "0.1.0",
+    "@long/agent-core": "0.1.0",
+    "@long/agent-runtime": "0.1.0",
+    "@long/coding-agent": "0.1.0"
+  },
+  "description": "A minimal, dependency-free agent harness core: streaming agent loop, pluggable LLM providers, tool execution, and a chat UI.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build:ai": "npm run build --workspace @long/ai",
+    "build:packages": "npm run build:ai && npm run build --workspace @long/agent-core && npm run build --workspace @long/agent-runtime && npm run build --workspace @long/coding-agent",
+    "pretypecheck": "npm run build:packages",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "npm run build:packages",
+    "pretest": "npm run build",
+    "predemo": "npm run build:packages",
+    "prechat": "npm run build:packages",
+    "predemo:agent": "npm run build:packages",
+    "demo:agent": "node examples/agent.ts",
+    "predemo:ai": "npm run build:ai",
+    "demo:ai": "node examples/ai.ts",
+    "test": "node --test test/*.test.ts",
+    "demo": "node examples/demo.ts",
+    "chat": "node examples/chat-server.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.0"
+  }
+}

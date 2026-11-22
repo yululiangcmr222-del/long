@@ -1,0 +1,92 @@
+# Long
+
+使用 TypeScript 构建的个人编码 Agent Harness。目标是学习 JS/TS 与 Agent 机制，并逐步成为可日用的编码助手。Node >=22.18，ESM，零第三方运行时依赖（使用内部 npm workspaces）。
+
+**当前：第一阶段“最小可靠执行”进行中，第二阶段“日用编码助手”尚未正式实施。不是已完成的长任务或多 Agent 平台。**
+
+## 文档入口
+
+- [当前状态与阶段计划](docs/agent-harness-todo.md)：唯一进度来源，已做、未做和验收。
+- [实际架构](docs/architecture.md)：packages/src 的职责及现有执行路径。
+- [Agent 循环导读](docs/learning/01-agent-loop.md)：学习入口。
+
+## 启动与验证
+
+```bash
+npm ci
+npm run demo:ai      # 离线模型层示例
+npm run demo:agent   # 离线 Agent 两轮工具调用示例
+npm run demo         # 离线编码工具示例
+npm run chat         # Web：http://127.0.0.1:3210
+npm run check        # 类型检查、构建和完整测试
+```
+
+脚本自动构建依赖包。直接执行 `node examples/*.ts` 或 `node --test ...` 前先 `npm run build`。仅在可信、可检查恢复的测试仓库内试用工具。
+
+离线 Web 演示可在 `.env` 中设置 `HARNESS_MODE=demo`。不要仅凭页面可用判断真实模型接入成功。
+
+## 模型配置
+
+启动后打开网页“模型设置”，添加 provider、Base URL、密钥或密钥环境变量名称及模型 ID，再选择默认模型。多个 provider 用 `provider/modelId` 区分模型。
+
+也可复制 `.env.example` 到 `.env`，填写自己的配置。已有模型设置文件优先于环境初始化配置；修改 `.env` 后需重启。不要提交 `.env`。
+
+- 仅实现 OpenAI Chat Completions 兼容协议，不支持原生 Anthropic、Responses 或 OAuth。
+- `/models` 发现成功不代表聊天和工具调用可用；不同上游需实际验证。
+- 上下文窗口元数据尚未驱动预算或压缩。
+- 设置保存到 `HARNESS_DATA_DIR/models.json`，默认 `~/.harness-chat/models.json`。
+- 凭据可明文保存在本机配置中；设置响应不回传密钥，但这不是对同用户 shell/run_js 的隔离。
+- 保存密钥优先于命名环境变量；更换 Base URL 不自动沿用旧密钥。
+- 模型设置变更要求当前没有运行任务；强制 demo 或注入固定 provider 时配置只读。
+
+## 主要配置（当前已支持）
+
+| 变量 | 用途 |
+|---|---|
+| OPENAI_API_KEY / DEEPSEEK_API_KEY | 环境初始化密钥，优先前者 |
+| OPENAI_BASE_URL | 兼容 API 地址，默认 https://api.openai.com/v1 |
+| HARNESS_MODEL / HARNESS_MODELS | 初始化模型与模型列表 |
+| HARNESS_MODE=demo | 强制离线示例 |
+| PORT | Web 端口，默认 3210，启动入口绑定 127.0.0.1 |
+| HARNESS_WORKSPACE | 默认工作区，默认启动目录 |
+| HARNESS_WORKSPACES | 多工作区，用分号分隔 |
+| HARNESS_DATA_DIR | 配置和会话存储目录 |
+| HARNESS_MAX_STEPS | Web 单次模型轮数，默认 48，允许 1–200 |
+| HARNESS_PROFILE | 已有工具档案 full/code/read/files，默认 full |
+| HARNESS_TOOLS | 逗号分隔工具名，优先于档案 |
+| HARNESS_SHELL=off | 只关闭 shell，不会自动关闭 run_js 或 HTTP |
+| LONG_SANDBOX=on | 限制文件目录并关闭 shell/run_js/HTTP；不是 OS 沙箱，也不是只读模式 |
+
+具体环境示例见 [.env.example](.env.example)。已有环境变量优先于 `.env` 文件。未来的 read-only/coding/coding-js、信任审批和显式 shell 配置尚未实现，不要按规划名称配置当前程序。
+
+## 工具与项目指令
+
+工具名称：`read/write/edit/list/search/stat/move/delete/shell/run_js/http_request`。旧 fs_* 名称不再支持，不迁移旧调用历史。
+
+Web 每轮运行前加载工作区根目录 `AGENTS.md`，最大 32 KiB。缺失允许继续；过大、不可读或真实路径越出工作区会拒绝启动。不查找父目录、不继承子目录；来源路径传给模型，但尚无专门的来源 UI。项目指令不授予权限，当前也没有完整信任审批。
+
+**默认 full 配置仍可启用命令、JS 和网络，默认安全收敛尚未完成。** 文件工具的目录检查不能约束 shell/run_js；子进程以宿主权限运行，环境变量策略尚未完成。不要向不可信仓库或远程用户开放服务。
+
+## 运行、停止与失败
+
+- 页面断线不取消任务；服务进程存活时继续执行并保存。
+- 停止按钮请求取消；刷新后轮询运行状态并读取保存结果，不重放实时 delta。
+- 工具取消是协作式的，不能保证所有子进程或外部副作用已停止。
+- 工具超时后停止后续模型调用；保存失败或执行结果不确定时，同会话新运行被阻止。
+- API 可返回 blockedRun；完整 UI 提示与恢复/放弃入口尚未完成。
+- 阻塞状态仅在内存；重启不会证明旧副作用安全，也不是恢复方案。
+- 没有崩溃续跑、持久任务队列、journal、自动压缩或多 Agent。
+
+设置和取消接口已有部分本地来源检查，但全 API 安全检查尚未完成；本地绑定不是完整认证系统。
+
+## 开发入口
+
+- `packages/ai/src/index.ts`：模型接口与 provider。
+- `packages/agent-core/src/index.ts`：Agent 与工具契约。
+- `packages/agent-runtime/src/index.ts`：运行管理。
+- `packages/coding-agent/src/index.ts`：文件、shell、HTTP 和 run_js 工具。
+- 根包只编排 workspace、构建和测试，不提供统一运行时出口；根 src/、dist/ 与兼容路径已移除。
+- `examples/env.ts`：示例宿主的环境配置辅助。
+- `examples/ai.ts`、`examples/agent.ts`：可执行 API 示例。
+
+测试覆盖模型流、工具执行、会话、Web API 和部分取消故障路径。最新已记录结果及未验证项只在 [状态文档](docs/agent-harness-todo.md) 维护，避免多个数字互相冲突。

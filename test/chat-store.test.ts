@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { SessionStore, WorkspaceRegistry, deriveTitle, toMeta, workspaceId } from '../examples/chat-store.ts';
+import type { RunStats } from '../examples/chat-store.ts';
+
+let dataDir: string;
+let sandbox: string;
+
+before(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'harness-store-'));
+  sandbox = mkdtempSync(join(tmpdir(), 'harness-store-ws-'));
+});
+
+after(() => {
+  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(sandbox, { recursive: true, force: true });
+});
+
+describe('workspaceId', () => {
+  test('is stable and case-insensitive', () => {
+    assert.equal(workspaceId('C:\\Workspace\\Long'), workspaceId('C:\\Workspace\\Long'));
+    assert.equal(workspaceId('C:\\Workspace\\Long'), workspaceId('c:\\workspace\\long'));
+    assert.notEqual(workspaceId('C:\\a'), workspaceId('C:\\b'));
+  });
+});
+
+describe('WorkspaceRegistry', () => {
+  test('adds directories, dedupes by real path and persists', async () => {
+    const registry = new WorkspaceRegistry(dataDir);
+    await registry.load([sandbox]);
+
+    assert.equal(registry.list().length, 1);
+    const first = registry.list()[0];
+    assert.equal(first?.path, sandbox);
+
+    const again = await registry.add(sandbox);
+    assert.equal(again.id, first?.id);
+
+    const second = await registry.add(dataDir);
+    assert.equal(registry.list().length, 2);
+    assert.notEqual(second.id, first?.id);
+
+    // A fresh instance reads the same index file.
+    const reloaded = new WorkspaceRegistry(dataDir);
+    await reloaded.load([]);
+    assert.deepEqual(
+      reloaded.list().map((workspace) => workspace.id).sort(),
+      registry.list().map((workspace) => workspace.id).sort(),
+    );
+  });
+
+  test('removes a workspace from the index', async () => {
+    const indexDir = mkdtempSync(join(tmpdir(), 'harness-store-index-'));
+    try {
+      const registry = new WorkspaceRegistry(indexDir);
+      await registry.load([sandbox]);
+      const only = registry.list()[0]!;
+      assert.equal(await registry.remove(only.id), true);
+      assert.equal(registry.list().length, 0);
+      assert.equal(await registry.remove(only.id), false);
+    } finally {
+      rmSync(indexDir, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects missing directories', async () => {
+    const registry = new WorkspaceRegistry(dataDir);
+    await assert.rejects(registry.add(join(sandbox, 'does-not-exist')), /ENOENT|不是目录/);
+  });
+});
+
+describe('SessionStore', () => {
+  test('readers always see complete JSON while a session is replaced', async () => {
+    const store = new SessionStore(dataDir);
+    const record = await store.create(workspaceId(sandbox), 'atomic replacement');
+    try {
+      for (let version = 0; version < 12; version++) {
+        const text = `${version}:` + 'x'.repeat(256_000);
+        record.messages = [{ role: 'user', content: text }];
+        await Promise.all([
+          store.save(record),
+          (async () => {
+            for (let read = 0; read < 8; read++) {
+              const snapshot = await store.get(record.id);
+              assert.ok(snapshot, 'an existing session must not disappear during save');
+              assert.ok(snapshot.messages.length <= 1);
+              if (snapshot.messages.length) {
+                assert.ok(snapshot.messages[0]!.content.endsWith('x'.repeat(256_000)));
+              }
+            }
+          })(),
+        ]);
+        assert.equal((await store.get(record.id))?.messages[0]?.content, text);
+      }
+    } finally {
+      await store.delete(record.id);
+    }
+  });
+
+  test('creates, lists, renames and deletes sessions', async () => {
+    const store = new SessionStore(dataDir);
+    const workspace = workspaceId(sandbox);
+
+    const created = await store.create(workspace, '新对话', 'test-model');
+    assert.equal(created.title, '新对话');
+    assert.equal(created.model, 'test-model');
+    assert.equal(created.messageCount, 0);
+
+    const listed = await store.list(workspace);
+    assert.deepEqual(
+      listed.map((session) => session.id),
+      [created.id],
+    );
+
+    created.messages.push({ role: 'user', content: 'hello' });
+    await store.save(created);
+    const loaded = await store.get(created.id);
+    assert.equal(loaded?.messageCount, 1);
+    assert.equal(loaded?.messages[0]?.role, 'user');
+
+    await store.rename(created.id, '改过的标题');
+    assert.equal((await store.get(created.id))?.title, '改过的标题');
+
+    const updated = await store.update(created.id, { model: 'other-model' });
+    assert.equal(updated?.model, 'other-model');
+    assert.equal((await store.get(created.id))?.model, 'other-model');
+    assert.equal(toMeta(updated!).model, 'other-model');
+
+    assert.equal(await store.delete(created.id), true);
+    assert.equal(await store.get(created.id), undefined);
+    assert.deepEqual(await store.list(workspace), []);
+  });
+
+  test('keeps sessions of other workspaces out of the list', async () => {
+    const store = new SessionStore(dataDir);
+    const a = await store.create('aaaaaaaaaaaa');
+    await store.create('bbbbbbbbbbbb');
+
+    assert.deepEqual(
+      (await store.list('aaaaaaaaaaaa')).map((session) => session.id),
+      [a.id],
+    );
+  });
+
+  test('rejects path-like session ids', async () => {
+    const store = new SessionStore(dataDir);
+    assert.equal(await store.get('../../etc/passwd'), undefined);
+    assert.equal(await store.delete('../x'), false);
+  });
+
+  test('persists across instances', async () => {
+    const store = new SessionStore(dataDir);
+    const record = await store.create('cccccccccccc', '持久化');
+    record.messages.push({ role: 'user', content: 'kept' });
+    await store.save(record);
+
+    const reopened = new SessionStore(dataDir);
+    const loaded = await reopened.get(record.id);
+    assert.equal(loaded?.title, '持久化');
+    assert.equal(loaded?.messages.length, 1);
+    assert.deepEqual(toMeta(loaded!).messageCount, 1);
+  });
+
+  test('round-trips run stats and drops malformed entries', async () => {
+    const store = new SessionStore(dataDir);
+    const record = await store.create('dddddddddddd', '统计');
+    record.messages.push(
+      { role: 'user', content: 'q' },
+      { role: 'assistant', content: 'a', toolCalls: [] },
+    );
+    record.runs = [
+      {
+        messageIndex: 1,
+        model: 'test-model',
+        steps: 2,
+        // Cached tokens are a subset of the prompt tokens, as providers report them.
+        usage: { inputTokens: 103, outputTokens: 73, totalTokens: 176, cacheReadTokens: 98 },
+        durationMs: 4200,
+        finishReason: 'stop',
+        aborted: false,
+        at: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+    await store.save(record);
+
+    const loaded = await new SessionStore(dataDir).get(record.id);
+    // `aborted: false` is normalized away, so a reader cannot mistake it for a real flag.
+    assert.deepEqual(loaded?.runs, [
+      {
+        messageIndex: 1,
+        model: 'test-model',
+        steps: 2,
+        usage: { inputTokens: 103, outputTokens: 73, totalTokens: 176, cacheReadTokens: 98 },
+        durationMs: 4200,
+        finishReason: 'stop',
+        at: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+
+    // Old session files (no `runs`) and junk entries must not break the page.
+    const broken = await store.create('eeeeeeeeeeee', '旧会话');
+    broken.runs = [
+      { messageIndex: 0 },
+      {
+        messageIndex: 3,
+        steps: 1,
+        usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+        durationMs: 10,
+        finishReason: 'stop',
+        at: '2026-01-02T00:00:00.000Z',
+      },
+    ] as unknown as RunStats[];
+    await store.save(broken);
+    const sanitized = await store.get(broken.id);
+    assert.equal(sanitized?.runs?.length, 1);
+    assert.equal(sanitized?.runs?.[0]?.messageIndex, 3);
+    assert.equal(sanitized?.runs?.[0]?.usage.cacheReadTokens, undefined);
+  });
+});
+
+describe('deriveTitle', () => {
+  test('uses the first user message and truncates long ones', () => {
+    assert.equal(deriveTitle([]), '新对话');
+    assert.equal(deriveTitle([{ role: 'assistant', content: 'x', toolCalls: [] }]), '新对话');
+    assert.equal(deriveTitle([{ role: 'user', content: '  你好   世界  ' }]), '你好 世界');
+    const long = deriveTitle([{ role: 'user', content: 'a'.repeat(80) }]);
+    assert.equal(long.length, 41);
+    assert.match(long, /…$/);
+  });
+});

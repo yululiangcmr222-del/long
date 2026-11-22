@@ -1,0 +1,816 @@
+/**
+ * Atomic tools — the smallest composable primitives an agent needs to act on a
+ * machine by itself. The rule: no per-task tools (weather, disk, deploy...),
+ * only general capabilities the model can combine:
+ *
+ *   list  read  write  edit  stat  move  delete  search
+ *   shell    http_request
+ *
+ * `shell` remains the universal escape hatch; the dedicated file tools exist so
+ * common operations do not depend on shell quoting, encoding or platform quirks.
+ *
+ * Safety model:
+ * - file paths are confined to `workspace` unless `restrictToWorkspace: false`
+ * - symlinks are resolved, so a link cannot silently point outside
+ * - read/write/output sizes are capped, shell has a hard timeout
+ * - destructive operations (delete, move) are explicit, never implicit
+ */
+import { spawn } from 'node:child_process';
+import { killProcessTree } from './process-control.ts';
+import { existsSync } from 'node:fs';
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import type { ToolDefinition } from '@long/agent-core';
+import { createCodeTool } from './code-tool.ts';
+import { defineTool } from '@long/agent-core';
+
+export interface AtomicToolOptions {
+  /** Root directory for file tools; also the default shell cwd. Defaults to `process.cwd()`. */
+  workspace?: string;
+  /**
+   * Confine file tools to `workspace`. Defaults to `true`.
+   * Set `false` to let the agent touch the whole filesystem (powerful, riskier).
+   */
+  restrictToWorkspace?: boolean;
+  /** Expose the `shell` tool. Defaults to `true`. */
+  allowShell?: boolean;
+  /** Expose the `http_request` tool. Defaults to `true`. */
+  allowNetwork?: boolean;
+  /** Expose the `run_js` code tool. Defaults to `true`. */
+  allowCode?: boolean;
+  /** Keep only these tools, e.g. `['run_js']` for a single-tool agent. */
+  only?: string[];
+  codeTimeoutMs?: number;
+  codeMemoryMb?: number;
+  maxReadBytes?: number;
+  maxWriteBytes?: number;
+  maxOutputBytes?: number;
+  maxResponseBytes?: number;
+  shellTimeoutMs?: number;
+  maxSearchFiles?: number;
+}
+
+/** Thrown when a path would escape the workspace. */
+export class UnsafePathError extends Error {
+  override name = 'UnsafePathError';
+}
+
+export interface ShellResult {
+  command: string;
+  cwd: string;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  timedOut: boolean;
+  aborted?: boolean;
+}
+
+const DEFAULT_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.svn',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.cache',
+  '.venv',
+  'target',
+]);
+
+export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefinition<any>[] {
+  const root = resolve(options.workspace ?? process.cwd());
+  const restrict = options.restrictToWorkspace !== false;
+  const maxReadBytes = options.maxReadBytes ?? 512 * 1024;
+  const maxWriteBytes = options.maxWriteBytes ?? 1024 * 1024;
+  const maxOutputBytes = options.maxOutputBytes ?? 64 * 1024;
+  const maxResponseBytes = options.maxResponseBytes ?? 256 * 1024;
+  const shellTimeoutMs = options.shellTimeoutMs ?? 30_000;
+  const maxSearchFiles = options.maxSearchFiles ?? 2_000;
+
+  let realRootPromise: Promise<string> | undefined;
+  const realRoot = (): Promise<string> => (realRootPromise ??= realpath(root).catch(() => root));
+
+  const safePath = (input: string): Promise<string> =>
+    resolveSafePath(root, realRoot, input, restrict);
+  const display = (absolute: string): string => {
+    const rel = relative(root, absolute);
+    return rel === '' ? '.' : rel;
+  };
+
+  const tools: ToolDefinition<any>[] = [
+    defineTool({
+      name: 'list',
+      description:
+        'List a directory. Returns name, type (dir/file/other), size and modification time, directories first.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Directory path. Default "."' },
+          limit: { type: 'integer', description: 'Maximum entries (default 200, max 1000)', minimum: 1, maximum: 1000 },
+        },
+        additionalProperties: false,
+      },
+      execute: async (args: { path?: string; limit?: number }) => {
+        const directory = await safePath(args.path ?? '.');
+        const limit = Math.min(1000, Math.max(1, args.limit ?? 200));
+        const entries = await readdir(directory, { withFileTypes: true });
+        const rows = await Promise.all(
+          entries.slice(0, limit).map(async (entry) => {
+            const absolute = resolve(directory, entry.name);
+            let size = 0;
+            let modifiedAt: string | undefined;
+            try {
+              const info = await stat(absolute);
+              size = info.size;
+              modifiedAt = info.mtime.toISOString();
+            } catch {
+              // Broken symlink or permission error: still list the name.
+            }
+            return {
+              name: entry.name,
+              type: entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other',
+              size,
+              ...(modifiedAt !== undefined ? { modifiedAt } : {}),
+            };
+          }),
+        );
+        rows.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+        return { path: display(directory), entries: rows, truncated: entries.length > limit };
+      },
+    }),
+
+    defineTool({
+      name: 'read',
+      description:
+        'Read a UTF-8 text file. Use offset/limit to page through large files; binary files are rejected.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File path' },
+          offset: { type: 'integer', description: 'First line, 1-based (default 1)', minimum: 1 },
+          limit: { type: 'integer', description: 'Maximum lines (default 400, max 2000)', minimum: 1, maximum: 2000 },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      execute: async (args: { path: string; offset?: number; limit?: number }) => {
+        const filePath = await safePath(args.path);
+        const info = await stat(filePath);
+        if (!info.isFile()) throw new Error(`不是文件：${args.path}`);
+        if (info.size > maxReadBytes) {
+          throw new Error(
+            `文件 ${info.size} 字节，超过单次读取上限 ${maxReadBytes}；offset/limit 不会绕过文件大小限制，请用 shell 定向读取。`,
+          );
+        }
+        const buffer = await readFile(filePath);
+        if (buffer.includes(0)) throw new Error('这是二进制文件，read 只读取文本。');
+
+        const lines = buffer.toString('utf8').split(/\r?\n/);
+        const offset = Math.max(1, args.offset ?? 1);
+        const limit = Math.min(2000, Math.max(1, args.limit ?? 400));
+        const slice = lines.slice(offset - 1, offset - 1 + limit);
+        return {
+          path: display(filePath),
+          offset,
+          lines: slice.length,
+          totalLines: lines.length,
+          truncated: offset - 1 + slice.length < lines.length,
+          content: slice.join('\n'),
+        };
+      },
+    }),
+
+    defineTool({
+      name: 'write',
+      description:
+        'Write a UTF-8 text file. mode "overwrite" replaces the file, "append" adds to the end. Parent directories are created.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File path' },
+          content: { type: 'string', description: 'Full text to write' },
+          mode: { type: 'string', enum: ['overwrite', 'append'], description: 'Default "overwrite"' },
+        },
+        required: ['path', 'content'],
+        additionalProperties: false,
+      },
+      execute: async (args: { path: string; content: string; mode?: 'overwrite' | 'append' }) => {
+        const bytes = Buffer.byteLength(args.content, 'utf8');
+        if (bytes > maxWriteBytes) {
+          throw new Error(`内容 ${bytes} 字节，超过单次写入上限 ${maxWriteBytes}。`);
+        }
+        const filePath = await safePath(args.path);
+        const mode = args.mode ?? 'overwrite';
+        await mkdir(dirname(filePath), { recursive: true });
+        if (mode === 'append') await appendFile(filePath, args.content, 'utf8');
+        else await writeFile(filePath, args.content, 'utf8');
+        const info = await stat(filePath);
+        return { path: display(filePath), mode, bytesWritten: bytes, size: info.size };
+      },
+    }),
+
+    defineTool({
+      name: 'edit',
+      description:
+        'Edit a file with exact replacements. Prefer edits[] to batch multiple changes to the SAME file. All matches refer to the original file; missing, ambiguous or overlapping matches fail before writing. Alternatively use oldText/newText/all for a single edit. Replacement text is literal. Prefer over rewriting files.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File path' },
+          edits: {
+            type: 'array', minItems: 1,
+            items: {
+              type: 'object',
+              properties: {
+                oldText: { type: 'string', minLength: 1 },
+                newText: { type: 'string' },
+                all: { type: 'boolean' },
+              },
+              required: ['oldText', 'newText'], additionalProperties: false,
+            },
+          },
+          oldText: { type: 'string', description: 'Exact text to replace, including indentation', minLength: 1 },
+          newText: { type: 'string', description: 'Replacement text (may be empty)' },
+          all: { type: 'boolean', description: 'Replace every occurrence (default false: exactly one)' },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      execute: async (args: { path: string; oldText?: string; newText?: string; all?: boolean; edits?: { oldText: string; newText: string; all?: boolean }[] }) => {
+        const filePath = await safePath(args.path);
+        const info = await stat(filePath);
+        if (!info.isFile()) throw new Error(`不是文件：${args.path}`);
+        if (info.size > maxReadBytes) throw new Error(`文件 ${info.size} 字节，超过编辑上限 ${maxReadBytes}。`);
+
+        const original = await readFile(filePath, 'utf8');
+        if (args.edits !== undefined && (args.oldText !== undefined || args.newText !== undefined || args.all !== undefined)) {
+          throw new Error('edits 与 oldText/newText/all 不能混用。');
+        }
+        const edits = args.edits ?? [{ oldText: args.oldText ?? '', newText: args.newText, all: args.all }];
+        if (edits.length === 0) throw new Error('edits 不能为空。');
+        const spans: { start: number; end: number; text: string }[] = [];
+        let occurrences = 0;
+        for (const edit of edits) {
+          if (!edit.oldText || typeof edit.newText !== 'string') throw new Error('必须提供非空 oldText 和 newText。');
+          const count = countOccurrences(original, edit.oldText);
+          if (count === 0) throw new Error('未找到要替换的文本，请先 read 确认内容。');
+          if (count > 1 && edit.all !== true) throw new Error(`文本出现 ${count} 次，请提供更长的上下文，或设置 all=true。`);
+          occurrences += count;
+          let start = original.indexOf(edit.oldText);
+          while (start !== -1) {
+            spans.push({ start, end: start + edit.oldText.length, text: edit.newText });
+            if (!edit.all) break;
+            start = original.indexOf(edit.oldText, start + edit.oldText.length);
+          }
+        }
+        spans.sort((a, b) => a.start - b.start);
+        for (let i = 1; i < spans.length; i++) {
+          if (spans[i]!.start < spans[i - 1]!.end) throw new Error('替换区域重叠，请合并相关编辑。');
+        }
+        let updated = original;
+        for (const span of [...spans].reverse()) {
+          updated = updated.slice(0, span.start) + span.text + updated.slice(span.end);
+        }
+        if (Buffer.byteLength(updated, 'utf8') > maxWriteBytes) throw new Error('编辑结果超过单次写入上限。');
+        await writeFile(filePath, updated, 'utf8');
+        return {
+          path: display(filePath),
+          replacements: spans.length,
+          occurrences,
+          bytesBefore: Buffer.byteLength(original, 'utf8'),
+          bytesAfter: Buffer.byteLength(updated, 'utf8'),
+        };
+      },
+    }),
+
+    defineTool({
+      name: 'stat',
+      description: 'Return type, size and modification time for a path, or exists=false when it is missing.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', description: 'Path to inspect' } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      execute: async (args: { path: string }) => {
+        const target = await safePath(args.path);
+        try {
+          const info = await stat(target);
+          return {
+            path: display(target),
+            exists: true,
+            type: info.isDirectory() ? 'dir' : info.isFile() ? 'file' : 'other',
+            size: info.size,
+            modifiedAt: info.mtime.toISOString(),
+            isSymlink: info.isSymbolicLink(),
+          };
+        } catch {
+          return { path: display(target), exists: false };
+        }
+      },
+    }),
+
+    defineTool({
+      name: 'move',
+      description: 'Move or rename a file or directory. Parent directories of the destination are created.',
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: 'string', description: 'Source path' },
+          to: { type: 'string', description: 'Destination path' },
+        },
+        required: ['from', 'to'],
+        additionalProperties: false,
+      },
+      execute: async (args: { from: string; to: string }) => {
+        const source = await safePath(args.from);
+        const destination = await safePath(args.to);
+        await mkdir(dirname(destination), { recursive: true });
+        await rename(source, destination);
+        return { from: display(source), to: display(destination) };
+      },
+    }),
+
+    defineTool({
+      name: 'delete',
+      description:
+        'Delete a file, or a directory with recursive=true. This is irreversible; prefer moving to a temp path when unsure.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File or directory to delete' },
+          recursive: { type: 'boolean', description: 'Delete directories recursively (default false)' },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      execute: async (args: { path: string; recursive?: boolean }) => {
+        const target = await safePath(args.path);
+        const info = await stat(target);
+        if (info.isDirectory() && args.recursive !== true) {
+          const children = await readdir(target);
+          if (children.length > 0) throw new Error('目录非空；确认后传 recursive=true 才能删除。');
+        }
+        await rm(target, { recursive: args.recursive === true, force: false });
+        return { path: display(target), deleted: true, type: info.isDirectory() ? 'dir' : 'file' };
+      },
+    }),
+
+    defineTool({
+      name: 'search',
+      description:
+        'Search file contents by regular expression. Skips node_modules/.git/dist and binary files; returns file, line and matching text.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: 'JavaScript regular expression, e.g. "TODO|FIXME"', minLength: 1 },
+          path: { type: 'string', description: 'Directory to search. Default "."' },
+          glob: { type: 'string', description: 'Filename filter, e.g. "*.ts" or "src/**/*.ts"' },
+          caseSensitive: { type: 'boolean', description: 'Default false' },
+          maxResults: { type: 'integer', description: 'Maximum matches (default 100, max 500)', minimum: 1, maximum: 500 },
+        },
+        required: ['pattern'],
+        additionalProperties: false,
+      },
+      execute: async (args: {
+        pattern: string;
+        path?: string;
+        glob?: string;
+        caseSensitive?: boolean;
+        maxResults?: number;
+      }) => {
+        let regex: RegExp;
+        try {
+          regex = new RegExp(args.pattern, args.caseSensitive === true ? '' : 'i');
+        } catch (error) {
+          throw new Error(`正则表达式无效：${error instanceof Error ? error.message : String(error)}`);
+        }
+
+        const searchRoot = await safePath(args.path ?? '.');
+        const maxResults = Math.min(500, Math.max(1, args.maxResults ?? 100));
+        const matcher = args.glob !== undefined && args.glob !== '' ? createFileMatcher(args.glob) : undefined;
+        const files = await collectFiles(searchRoot, {
+          maxFiles: maxSearchFiles,
+          maxDepth: 12,
+          matcher,
+          skipDirs: DEFAULT_SKIP_DIRS,
+        });
+
+        const matches: Array<{ file: string; line: number; text: string }> = [];
+        let scanned = 0;
+
+        for (const file of files) {
+          if (matches.length >= maxResults) break;
+          const info = await stat(file).catch(() => undefined);
+          if (info === undefined || info.size > maxReadBytes) continue;
+          const buffer = await readFile(file).catch(() => undefined);
+          if (buffer === undefined || buffer.includes(0)) continue;
+          scanned += 1;
+
+          const lines = buffer.toString('utf8').split(/\r?\n/);
+          for (const [index, line] of lines.entries()) {
+            if (!regex.test(line)) continue;
+            matches.push({ file: display(file), line: index + 1, text: line.trim().slice(0, 400) });
+            if (matches.length >= maxResults) break;
+          }
+        }
+
+        return { matches, scannedFiles: scanned, truncated: matches.length >= maxResults };
+      },
+    }),
+  ];
+
+  if (options.allowNetwork !== false) {
+    tools.push(
+      defineTool({
+        name: 'http_request',
+        description:
+          'Send an HTTP(S) request and return status, headers and body text. Use it for APIs, pages and webhooks; shell+curl also works but this avoids quoting problems.',
+        parameters: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Absolute http(s) URL' },
+            method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'], description: 'Default GET' },
+            headers: {
+              type: 'object',
+              description: 'Extra request headers, e.g. {"authorization": "Bearer ..."}',
+              additionalProperties: { type: 'string' },
+            },
+            body: { type: 'string', description: 'Request body (ignored for GET/HEAD)' },
+            timeoutMs: { type: 'integer', description: 'Timeout (default 30000, max 120000)', minimum: 100, maximum: 120_000 },
+          },
+          required: ['url'],
+          additionalProperties: false,
+        },
+        execute: async (args: {
+          url: string;
+          method?: string;
+          headers?: Record<string, string>;
+          body?: string;
+          timeoutMs?: number;
+        }, context) => {
+          const url = parseHttpUrl(args.url);
+          const method = (args.method ?? 'GET').toUpperCase();
+          const timeoutMs = Math.min(120_000, Math.max(100, args.timeoutMs ?? 30_000));
+          const signal = context.signal
+            ? AbortSignal.any([context.signal, AbortSignal.timeout(timeoutMs)])
+            : AbortSignal.timeout(timeoutMs);
+
+          const headers: Record<string, string> = {};
+          for (const [key, value] of Object.entries(args.headers ?? {})) {
+            if (typeof value === 'string') headers[key] = value;
+          }
+
+          const response = await fetch(url, {
+            method,
+            headers,
+            ...(method === 'GET' || method === 'HEAD' || args.body === undefined ? {} : { body: args.body }),
+            signal,
+            redirect: 'follow',
+          });
+
+          const { text, truncated } = await readCapped(response, maxResponseBytes);
+          const responseHeaders: Record<string, string> = {};
+          response.headers.forEach((value, key) => {
+            responseHeaders[key] = value;
+          });
+          return {
+            url: response.url,
+            status: response.status,
+            statusText: response.statusText,
+            headers: responseHeaders,
+            body: text,
+            truncated,
+          };
+        },
+      }),
+    );
+  }
+
+  if (options.allowShell !== false) {
+    tools.push(
+      defineTool({
+        name: 'shell',
+        description: [
+          'Run a shell command and return its exit code, stdout and stderr.',
+          'The general escape hatch: system information, package managers, git, builds, tests, anything without a dedicated tool.',
+          'Commands are non-interactive, time out, and output is truncated; a non-zero exit code is data, not a tool failure.',
+        ].join(' '),
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'Command line, e.g. "Get-PSDrive -PSProvider FileSystem"' },
+            cwd: { type: 'string', description: 'Working directory relative to the workspace. Default "."' },
+            timeoutMs: {
+              type: 'integer',
+              description: `Timeout in milliseconds (default ${shellTimeoutMs}, max 120000)`,
+              minimum: 100,
+              maximum: 120_000,
+            },
+          },
+          required: ['command'],
+          additionalProperties: false,
+        },
+        execute: async (args: { command: string; cwd?: string; timeoutMs?: number }, context) => {
+          if (args.command.trim() === '') throw new Error('command 不能为空。');
+          const cwd = await safePath(args.cwd ?? '.');
+          const timeoutMs = Math.min(120_000, Math.max(100, args.timeoutMs ?? shellTimeoutMs));
+          return runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
+        },
+      }),
+    );
+  }
+
+  if (options.allowCode !== false) {
+    tools.push(
+      createCodeTool({
+        cwd: root,
+        timeoutMs: options.codeTimeoutMs ?? 30_000,
+        memoryMb: options.codeMemoryMb ?? 256,
+      }),
+    );
+  }
+
+  return options.only === undefined ? tools : tools.filter((tool) => options.only?.includes(tool.name) === true);
+}
+
+/** Resolve `input` against the workspace and refuse anything that escapes it. */
+export async function resolveSafePath(
+  root: string,
+  realRoot: () => Promise<string>,
+  input: string,
+  restrict = true,
+): Promise<string> {
+  const trimmed = input.trim();
+  if (trimmed === '') throw new UnsafePathError('path 不能为空。');
+  if (trimmed.includes('\0')) throw new UnsafePathError('path 包含非法字符。');
+
+  const target = isAbsolute(trimmed) ? resolve(trimmed) : resolve(root, trimmed);
+  if (!restrict) return target;
+
+  if (!inside(root, target)) {
+    throw new UnsafePathError(`路径超出工作区：${input}（工作区：${root}）`);
+  }
+
+  // A lexical check is not enough: a symlink inside the workspace can point out.
+  let probe = target;
+  for (;;) {
+    try {
+      const real = await realpath(probe);
+      if (!inside(await realRoot(), real)) {
+        throw new UnsafePathError(`路径经符号链接指向工作区外：${input}`);
+      }
+      return target;
+    } catch (error) {
+      if (error instanceof UnsafePathError) throw error;
+      const parent = dirname(probe);
+      if (parent === probe) return target;
+      probe = parent;
+    }
+  }
+}
+
+function inside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+interface WalkOptions {
+  maxFiles: number;
+  maxDepth: number;
+  matcher?: (relativePath: string, name: string) => boolean;
+  skipDirs: Set<string>;
+}
+
+async function collectFiles(root: string, options: WalkOptions): Promise<string[]> {
+  const files: string[] = [];
+  const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+
+  while (queue.length > 0 && files.length < options.maxFiles) {
+    const current = queue.shift();
+    if (current === undefined) break;
+    let entries;
+    try {
+      entries = await readdir(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (files.length >= options.maxFiles) break;
+      if (entry.isSymbolicLink()) continue;
+      const absolute = resolve(current.dir, entry.name);
+      if (entry.isDirectory()) {
+        if (options.skipDirs.has(entry.name)) continue;
+        if (current.depth >= options.maxDepth) continue;
+        queue.push({ dir: absolute, depth: current.depth + 1 });
+      } else if (entry.isFile()) {
+        if (options.matcher !== undefined) {
+          const rel = relative(root, absolute).split(sep).join('/');
+          if (!options.matcher(rel, entry.name)) continue;
+        }
+        files.push(absolute);
+      }
+    }
+  }
+
+  return files;
+}
+
+/**
+ * Build a filename filter. A glob without `/` matches the basename anywhere
+ * (`*.ts` finds `src/a.ts`); a glob with `/` matches the workspace-relative path.
+ */
+function createFileMatcher(glob: string): (relativePath: string, name: string) => boolean {
+  const regex = globToRegExp(glob);
+  const hasSlash = glob.includes('/');
+  return hasSlash
+    ? (relativePath: string) => regex.test(relativePath)
+    : (_relativePath: string, name: string) => regex.test(name);
+}
+
+/** Minimal glob support: `*`, `**`, `?` and `{a,b}` over a `/`-separated path. */
+export function globToRegExp(glob: string): RegExp {
+  let source = '';
+  for (let index = 0; index < glob.length; index += 1) {
+    const character = glob[index];
+    if (character === '*') {
+      if (glob[index + 1] === '*') {
+        index += 1;
+        if (glob[index + 1] === '/') index += 1;
+        source += '(?:.*/)?';
+      } else {
+        source += '[^/]*';
+      }
+    } else if (character === '?') {
+      source += '[^/]';
+    } else if (character === '{') {
+      const end = glob.indexOf('}', index);
+      if (end === -1) source += '\\{';
+      else {
+        const parts = glob.slice(index + 1, end).split(',');
+        source += `(?:${parts.map(escapeRegExp).join('|')})`;
+        index = end;
+      }
+    } else {
+      source += escapeRegExp(character ?? '');
+    }
+  }
+  return new RegExp(`^${source}$`, 'i');
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (needle === '') return 0;
+  let count = 0;
+  let position = haystack.indexOf(needle);
+  while (position !== -1) {
+    count += 1;
+    position = haystack.indexOf(needle, position + needle.length);
+  }
+  return count;
+}
+
+function parseHttpUrl(input: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw new Error(`URL 无效：${input}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`只支持 http/https，收到 ${parsed.protocol}`);
+  }
+  return parsed.toString();
+}
+
+async function readCapped(
+  response: Response,
+  maxBytes: number,
+): Promise<{ text: string; truncated: boolean }> {
+  if (response.body === null) return { text: '', truncated: false };
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value === undefined) continue;
+
+    const remaining = maxBytes - bytes;
+    if (remaining <= 0) {
+      await reader.cancel().catch(() => {});
+      return { text, truncated: true };
+    }
+    if (value.byteLength > remaining) {
+      text += decoder.decode(value.subarray(0, remaining));
+      await reader.cancel().catch(() => {});
+      return { text, truncated: true };
+    }
+    bytes += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+  }
+
+  return { text, truncated: false };
+}
+
+/** Spawn a non-interactive shell command, capturing bounded output. */
+export function runShell(
+  command: string,
+  options: { cwd: string; timeoutMs: number; maxOutputBytes: number; signal?: AbortSignal },
+): Promise<ShellResult> {
+  options.signal?.throwIfAborted();
+  return new Promise<ShellResult>((resolvePromise) => {
+    const child = spawn(command, {
+      shell: true,
+      cwd: options.cwd,
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      env: process.env,
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let stdoutTruncated = false;
+    let stderrTruncated = false;
+    let timedOut = false;
+    let settled = false;
+    let aborted = false;
+    const onAbort = () => { aborted = true; killProcessTree(child.pid); };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child.pid);
+    }, options.timeoutMs);
+
+    function finish(exitCode: number | null, extra?: Record<string, unknown>): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      resolvePromise({
+        command,
+        cwd: options.cwd,
+        exitCode,
+        stdout,
+        stderr,
+        stdoutTruncated,
+        stderrTruncated,
+        timedOut,
+        aborted,
+        ...extra,
+      });
+    }
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (stdoutTruncated) return;
+      stdout += chunk.toString('utf8');
+      if (Buffer.byteLength(stdout, 'utf8') > options.maxOutputBytes) {
+        stdout = truncateBytes(stdout, options.maxOutputBytes);
+        stdoutTruncated = true;
+      }
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrTruncated) return;
+      stderr += chunk.toString('utf8');
+      if (Buffer.byteLength(stderr, 'utf8') > options.maxOutputBytes) {
+        stderr = truncateBytes(stderr, options.maxOutputBytes);
+        stderrTruncated = true;
+      }
+    });
+
+    child.on('error', (error: Error) => finish(null, { error: error.message }));
+    child.on('close', (code: number | null) => finish(code));
+  });
+}
+
+function truncateBytes(text: string, maxBytes: number): string {
+  const buffer = Buffer.from(text, 'utf8').subarray(0, maxBytes);
+  return buffer.toString('utf8');
+}
+
+// Re-exported for callers that want to detect empty directories themselves.
+export { existsSync };

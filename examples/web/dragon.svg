@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="8" y1="4" x2="72" y2="80" gradientUnits="userSpaceOnUse"><stop stop-color="#7771ef"/><stop offset="1" stop-color="#4133a5"/></linearGradient>
+    <linearGradient id="dragon" x1="24" y1="16" x2="57" y2="66" gradientUnits="userSpaceOnUse"><stop stop-color="#fff9e6"/><stop offset="1" stop-color="#e7ddff"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="78" height="78" rx="23" fill="url(#tile)"/>
+  <rect x="1.5" y="1.5" width="77" height="77" rx="22.5" stroke="white" stroke-opacity=".15"/>
+  <!-- A curling Chinese dragon in profile: branching antler, long whisker and flowing mane. -->
+  <path d="M47 23c10 4 17 12 17 23 0 14-12 23-25 21-12-1-20-10-19-20 1-8 7-14 14-14-6 4-9 9-7 15 2 7 10 11 17 9 8-2 12-10 9-17-1-4-4-7-8-9" fill="url(#dragon)"/>
+  <path d="m49 25 9-3-4 9 9 1-5 7 8 6-8 3" fill="#c2b4ff"/>
+  <path d="M44 27 39 20l2-10m-2 10-8-5m10 3 7-5" stroke="url(#dragon)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 27c-3-5-9-6-14-3l-6 5-9 3c-3 1-4 5-1 7l8 3 7-2 4 6 9-6 5-8-3-5Z" fill="url(#dragon)"/>
+  <path d="m29 29 8-2-4 5" fill="#43369c"/>
+  <path d="m19 36 6 1m2 5c-3 8-12 8-16 3m17-4c-1 10-8 15-13 13" stroke="url(#dragon)" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="21" cy="34" r="1.3" fill="#43369c"/>
+  <path d="m41 44 4 6-6-1m-8 8-5 4m23-8 5 3" stroke="#6754c5" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="16" cy="22" r="3" fill="#f3d9a0"/>
+</svg>

@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { ToolRegistry } from '@long/agent-core';
+import { createAtomicTools, globToRegExp } from '@long/coding-agent';
+import type { ToolCall } from '@long/ai';
+
+let workspace: string;
+let registry: ToolRegistry;
+
+const context = {
+  toolCallId: 'call_1',
+  signal: new AbortController().signal,
+  messages: [],
+};
+
+function call(name: string, args: Record<string, unknown>): ToolCall {
+  return { id: 'call_1', name, arguments: args as ToolCall['arguments'], rawArguments: JSON.stringify(args) };
+}
+
+before(() => {
+  workspace = mkdtempSync(join(tmpdir(), 'harness-atomic-'));
+  registry = new ToolRegistry(createAtomicTools({ workspace }));
+});
+
+after(() => {
+  rmSync(workspace, { recursive: true, force: true });
+});
+
+test('file tools expose generic names without legacy aliases', async () => {
+  const names = registry.specs().map((tool) => tool.name);
+  for (const name of ['read', 'write', 'edit', 'list', 'search', 'stat', 'move', 'delete']) {
+    assert.ok(names.includes(name), `missing ${name}`);
+  }
+  assert.ok(!names.some((name) => name.startsWith('fs_')));
+  const legacy = await registry.execute(call('fs_read', { path: 'anything' }), context);
+  assert.equal(legacy.isError, true);
+});
+
+describe('write / read', () => {
+  test('writes then reads a file', async () => {
+    const written = await registry.execute(call('write', { path: 'notes/todo.md', content: 'first\nsecond\n' }), context);
+    assert.equal(written.isError, false);
+    const writePayload = JSON.parse(written.content) as { path: string; bytesWritten: number };
+    assert.equal(writePayload.path, join('notes', 'todo.md'));
+    assert.equal(writePayload.bytesWritten, 13);
+
+    const read = await registry.execute(call('read', { path: 'notes/todo.md' }), context);
+    assert.equal(read.isError, false);
+    const payload = JSON.parse(read.content) as { content: string; totalLines: number; truncated: boolean };
+    assert.equal(payload.content.startsWith('first\nsecond'), true);
+    assert.equal(payload.totalLines, 3); // trailing newline produces an empty last line
+    assert.equal(payload.truncated, false);
+  });
+
+  test('pages through lines with offset and limit', async () => {
+    const lines = Array.from({ length: 10 }, (_, index) => `line-${index + 1}`).join('\n');
+    await registry.execute(call('write', { path: 'many.txt', content: lines }), context);
+
+    const read = await registry.execute(call('read', { path: 'many.txt', offset: 3, limit: 2 }), context);
+    const payload = JSON.parse(read.content) as { content: string; truncated: boolean; offset: number };
+    assert.equal(payload.offset, 3);
+    assert.equal(payload.content, 'line-3\nline-4');
+    assert.equal(payload.truncated, true);
+  });
+
+  test('appends in append mode', async () => {
+    await registry.execute(call('write', { path: 'log.txt', content: 'a\n' }), context);
+    await registry.execute(call('write', { path: 'log.txt', content: 'b\n', mode: 'append' }), context);
+    const read = await registry.execute(call('read', { path: 'log.txt' }), context);
+    const payload = JSON.parse(read.content) as { content: string };
+    assert.equal(payload.content.startsWith('a\nb'), true);
+  });
+
+  test('rejects binary files', async () => {
+    writeFileSync(join(workspace, 'blob.bin'), Buffer.from([0x00, 0x01, 0x02]));
+    const read = await registry.execute(call('read', { path: 'blob.bin' }), context);
+    assert.equal(read.isError, true);
+    assert.match(read.content, /二进制/);
+  });
+
+  test('reports a missing file as an error result', async () => {
+    const read = await registry.execute(call('read', { path: 'nope.txt' }), context);
+    assert.equal(read.isError, true);
+  });
+
+  test('enforces the write size cap', async () => {
+    const small = new ToolRegistry(createAtomicTools({ workspace, maxWriteBytes: 4 }));
+    const written = await small.execute(call('write', { path: 'big.txt', content: '12345' }), context);
+    assert.equal(written.isError, true);
+    assert.match(written.content, /超过单次写入上限/);
+  });
+});
+
+describe('list', () => {
+  test('lists directories first with types and sizes', async () => {
+    const listed = await registry.execute(call('list', { path: '.' }), context);
+    assert.equal(listed.isError, false);
+    const payload = JSON.parse(listed.content) as {
+      path: string;
+      entries: Array<{ name: string; type: string; size: number }>;
+    };
+    assert.equal(payload.path, '.');
+
+    const types = payload.entries.map((entry) => entry.type);
+    const firstFile = types.indexOf('file');
+    const lastDir = types.lastIndexOf('dir');
+    assert.ok(lastDir < firstFile, 'directories must come before files');
+
+    const notes = payload.entries.find((entry) => entry.name === 'notes');
+    assert.equal(notes?.type, 'dir', 'the notes directory should be listed');
+    const many = payload.entries.find((entry) => entry.name === 'many.txt');
+    assert.equal(many?.type, 'file');
+    assert.ok((many?.size ?? 0) > 0);
+  });
+
+  test('lists an empty directory', async () => {
+    await registry.execute(call('write', { path: 'empty/.keep', content: '' }), context);
+    const listed = await registry.execute(call('list', { path: 'empty' }), context);
+    const payload = JSON.parse(listed.content) as { entries: Array<{ name: string }> };
+    assert.deepEqual(
+      payload.entries.map((entry) => entry.name),
+      ['.keep'],
+    );
+  });
+});
+
+describe('workspace confinement', () => {
+  test('rejects parent-directory traversal', async () => {
+    const write = await registry.execute(call('write', { path: '../escape.txt', content: 'x' }), context);
+    assert.equal(write.isError, true);
+    assert.match(write.content, /超出工作区/);
+
+    const read = await registry.execute(call('read', { path: '../../etc/passwd' }), context);
+    assert.equal(read.isError, true);
+  });
+
+  test('rejects absolute paths outside the workspace', async () => {
+    const outside = join(tmpdir(), 'harness-outside.txt');
+    const write = await registry.execute(call('write', { path: outside, content: 'x' }), context);
+    assert.equal(write.isError, true);
+    assert.match(write.content, /超出工作区/);
+  });
+
+  test('accepts absolute paths inside the workspace', async () => {
+    const inside = join(workspace, 'absolute.txt');
+    const write = await registry.execute(call('write', { path: inside, content: 'ok' }), context);
+    assert.equal(write.isError, false);
+  });
+
+  test('rejects a shell cwd outside the workspace', async () => {
+    const result = await registry.execute(call('shell', { command: 'echo hi', cwd: '..' }), context);
+    assert.equal(result.isError, true);
+    assert.match(result.content, /超出工作区/);
+  });
+});
+
+describe('shell', () => {
+  test('captures stdout and the exit code', async () => {
+    const result = await registry.execute(
+      call('shell', { command: 'node -e "console.log(\'hello from shell\')"' }),
+      context,
+    );
+    assert.equal(result.isError, false);
+    const payload = JSON.parse(result.content) as {
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+      timedOut: boolean;
+    };
+    assert.equal(payload.exitCode, 0);
+    assert.match(payload.stdout, /hello from shell/);
+    assert.equal(payload.timedOut, false);
+  });
+
+  test('returns non-zero exit codes as data, not tool failure', async () => {
+    const result = await registry.execute(call('shell', { command: 'node -e "process.exit(3)"' }), context);
+    assert.equal(result.isError, false);
+    const payload = JSON.parse(result.content) as { exitCode: number };
+    assert.equal(payload.exitCode, 3);
+  });
+
+  test('kills a command that exceeds its timeout', async () => {
+    const started = Date.now();
+    const result = await registry.execute(
+      call('shell', { command: 'node -e "setTimeout(() => console.log(\'late\'), 5000)"', timeoutMs: 400 }),
+      context,
+    );
+    assert.equal(result.isError, false);
+    const payload = JSON.parse(result.content) as { timedOut: boolean; stdout: string };
+    assert.equal(payload.timedOut, true);
+    assert.doesNotMatch(payload.stdout, /late/);
+    assert.ok(Date.now() - started < 4000, 'the timeout must kill the process, not wait for it');
+  });
+
+  test('truncates large output', async () => {
+    const small = new ToolRegistry(createAtomicTools({ workspace, maxOutputBytes: 100 }));
+    const result = await small.execute(
+      call('shell', { command: 'node -e "console.log(\'x\'.repeat(5000))"' }),
+      context,
+    );
+    const payload = JSON.parse(result.content) as { stdout: string; stdoutTruncated: boolean };
+    assert.equal(payload.stdoutTruncated, true);
+    assert.ok(payload.stdout.length <= 100);
+  });
+
+  test('omits the shell tool when allowShell is false', () => {
+    const sandboxed = new ToolRegistry(createAtomicTools({ workspace, allowShell: false }));
+    assert.ok(!sandboxed.names().includes('shell'));
+    assert.ok(sandboxed.names().includes('read'));
+  });
+
+  test('omits the http tool when allowNetwork is false', () => {
+    const offline = new ToolRegistry(createAtomicTools({ workspace, allowNetwork: false }));
+    assert.ok(!offline.names().includes('http_request'));
+  });
+});

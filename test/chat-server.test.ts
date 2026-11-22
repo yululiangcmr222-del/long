@@ -1,0 +1,643 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, test } from 'node:test';
+import { MockProvider, textTurn } from '@long/ai';
+import type { ChatRequest } from '@long/ai';
+import { createChatServer, parseWorkspaceList, resolveToolSelection } from '../examples/chat-server.ts';
+
+function echoProvider(): MockProvider {
+  const turn = (request: ChatRequest) => {
+    const lastUser = [...request.messages].reverse().find((message) => message.role === 'user');
+    const text = lastUser?.role === 'user' ? lastUser.content : '';
+    return textTurn(`echo: ${text}`, { usage: { inputTokens: 5, outputTokens: 2 } });
+  };
+  return new MockProvider([turn], { whenExhausted: 'repeat-last' });
+}
+
+interface RunningServer {
+  baseUrl: string;
+  dataDir: string;
+  provider: MockProvider;
+  server: Server;
+  close: () => Promise<void>;
+}
+
+const temporaryDirs: string[] = [];
+
+async function startServer(overrides: { models?: string[]; restrictedMode?: boolean } = {}): Promise<RunningServer> {
+  const dataDir = mkdtempSync(join(tmpdir(), 'harness-chat-'));
+  temporaryDirs.push(dataDir);
+  const provider = echoProvider();
+  const server = createChatServer({
+    provider,
+    model: 'test-model',
+    mode: 'demo',
+    dataDir,
+    ...overrides,
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    dataDir,
+    provider,
+    server,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+afterEach(() => {
+  for (const directory of temporaryDirs.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+async function api(baseUrl: string, method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(`${baseUrl}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+interface StreamEvent {
+  type: string;
+  text?: string;
+  result?: {
+    text: string;
+    steps: number;
+    durationMs?: number;
+    usage: { inputTokens: number; outputTokens: number; totalTokens: number; cacheReadTokens?: number };
+    finishReason: string;
+  };
+}
+
+function parseEvents(body: string): StreamEvent[] {
+  return body
+    .split('\n\n')
+    .map((block) =>
+      block
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n'),
+    )
+    .filter((data) => data !== '')
+    .map((data) => JSON.parse(data) as StreamEvent);
+}
+
+describe('chat server: run limits', () => {
+  test('rejects invalid step budgets before starting', () => {
+    for (const maxSteps of [0, -1, 201, 1.5, NaN]) {
+      assert.throws(() => createChatServer({ maxSteps }), /1–200/);
+    }
+  });
+});
+
+describe('chat server: static + info', () => {
+  test('serves the page and its modules', async () => {
+    const server = await startServer();
+    try {
+      const page = await fetch(`${server.baseUrl}/`);
+      assert.equal(page.status, 200);
+      assert.match(page.headers.get('content-type') ?? '', /text\/html/);
+      const html = await page.text();
+      assert.match(html, /Long · Agent 工作台/);
+      for (const id of ['workspace-select', 'session-search', 'sidebar-backdrop', 'jump-bottom', 'model-select', 'stop']) {
+        assert.match(html, new RegExp(`id="${id}"`));
+      }
+
+      for (const asset of ['/app.js', '/markdown.js', '/styles.css', '/dragon.svg']) {
+        const response = await fetch(`${server.baseUrl}${asset}`);
+        assert.equal(response.status, 200, asset);
+      }
+
+      const traversal = await fetch(`${server.baseUrl}/%2e%2e%2fpackage.json`);
+      assert.notEqual(traversal.status, 200);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('reports mode, model and the active tool set', async () => {
+    const server = await startServer();
+    try {
+      const response = await fetch(`${server.baseUrl}/api/info`);
+      const info = (await response.json()) as Record<string, unknown>;
+      assert.equal(info['mode'], 'demo');
+      assert.equal(info['model'], 'test-model');
+      assert.equal(info['provider'], 'mock');
+      assert.equal(typeof info['dataDir'], 'string');
+      assert.ok(Array.isArray(info['tools']));
+      assert.equal(info['sandbox'], 'open');
+      assert.equal(info['shell'], true);
+      assert.ok((info['tools'] as string[]).includes('read'));
+      for (const tool of ['run_js', 'shell', 'http_request']) {
+        assert.ok((info['tools'] as string[]).includes(tool), `${tool} should be available locally`);
+      }
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('chat server: restricted mode', () => {
+  test('keeps execution tools disabled when explicitly requested', async () => {
+    const server = await startServer({ restrictedMode: true });
+    try {
+      const info = await (await fetch(`${server.baseUrl}/api/info`)).json();
+      assert.equal(info.sandbox, 'workspace');
+      assert.equal(info.shell, false);
+      for (const name of ['shell', 'run_js', 'http_request']) {
+        assert.ok(!info.tools.includes(name));
+      }
+      assert.ok(info.tools.includes('read'));
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('chat server: workspaces', () => {
+  test('browses folders and rejects missing directories', async () => {
+    const server = await startServer();
+    try {
+      const response = await fetch(`${server.baseUrl}/api/directories?path=${encodeURIComponent(process.cwd())}`);
+      assert.equal(response.status, 200);
+      const data = await response.json() as { path: string; parent: string; directories: Array<{ name: string; path: string }>; roots: string[] };
+      assert.ok(data.path);
+      assert.ok(data.parent);
+      assert.ok(data.roots.length > 0);
+      assert.ok(data.directories.some((entry) => entry.name === 'examples'));
+      assert.ok(!data.directories.some((entry) => entry.name === 'package.json'));
+      const missing = await fetch(`${server.baseUrl}/api/directories?path=${encodeURIComponent(join(process.cwd(), 'missing-directory-for-test'))}`);
+      assert.equal(missing.status, 400);
+    } finally {
+      await server.close();
+    }
+  });
+  test('lists the default workspace and accepts new directories', async () => {
+    const server = await startServer();
+    try {
+      const listed = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string; path: string }>;
+      };
+      assert.equal(listed.workspaces.length, 1);
+      assert.equal(listed.workspaces[0]?.path, process.cwd());
+
+      const directory = mkdtempSync(join(tmpdir(), 'harness-ws-'));
+      temporaryDirs.push(directory);
+      const added = await api(server.baseUrl, 'POST', '/api/workspaces', { path: directory });
+      assert.equal(added.status, 200);
+      const { workspace } = (await added.json()) as { workspace: { id: string; path: string } };
+      assert.equal(workspace.path, directory);
+
+      const again = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      assert.equal(again.workspaces.length, 2);
+
+      const duplicate = await api(server.baseUrl, 'POST', '/api/workspaces', { path: directory });
+      const duplicated = (await duplicate.json()) as { workspace: { id: string } };
+      assert.equal(duplicated.workspace.id, workspace.id);
+
+      const missing = await api(server.baseUrl, 'POST', '/api/workspaces', { path: join(directory, 'nope') });
+      assert.equal(missing.status, 400);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('chat server: sessions', () => {
+  test('creates, lists, renames and deletes sessions', async () => {
+    const server = await startServer();
+    try {
+      const workspaces = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const workspaceId = workspaces.workspaces[0]?.id ?? '';
+
+      const created = await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId });
+      assert.equal(created.status, 200);
+      const { session } = (await created.json()) as { session: { id: string; title: string } };
+      assert.equal(session.title, '新对话');
+
+      const listed = (await (
+        await fetch(`${server.baseUrl}/api/sessions?workspaceId=${encodeURIComponent(workspaceId)}`)
+      ).json()) as { sessions: Array<{ id: string }> };
+      assert.deepEqual(
+        listed.sessions.map((entry) => entry.id),
+        [session.id],
+      );
+
+      const renamed = await api(server.baseUrl, 'PATCH', `/api/sessions/${session.id}`, { title: '重命名' });
+      assert.equal(((await renamed.json()) as { session: { title: string } }).session.title, '重命名');
+
+      const deleted = await api(server.baseUrl, 'DELETE', `/api/sessions/${session.id}`);
+      assert.equal(deleted.status, 200);
+      assert.equal((await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).status, 404);
+
+      const missingWorkspace = await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: 'nope' });
+      assert.equal(missingWorkspace.status, 404);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('chat server: chat', () => {
+  test('streams a run, persists messages and derives the title', async () => {
+    const server = await startServer();
+    try {
+      const workspaces = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const { session } = (await (
+        await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
+      ).json()) as { session: { id: string } };
+
+      const response = await api(server.baseUrl, 'POST', '/api/chat', {
+        sessionId: session.id,
+        message: '你好',
+      });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+
+      const events = parseEvents(await response.text());
+      assert.equal(events.filter((event) => event.type === 'text-delta').map((event) => event.text).join(''), 'echo: 你好');
+      assert.equal(events.at(-1)?.result?.text, 'echo: 你好');
+
+      const stored = (await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json()) as {
+        session: { title: string; messageCount: number };
+        messages: Array<{ role: string }>;
+      };
+      assert.equal(stored.session.title, '你好');
+      assert.equal(stored.session.messageCount, 3);
+      assert.deepEqual(
+        stored.messages.map((message) => message.role),
+        ['system', 'user', 'assistant'],
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('rejects unknown sessions and empty messages', async () => {
+    const server = await startServer();
+    try {
+      const unknown = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: 'ghost', message: 'hi' });
+      assert.equal(unknown.status, 404);
+
+      const empty = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: 'ghost', message: '   ' });
+      assert.equal(empty.status, 400);
+
+      const noWorkspace = await fetch(`${server.baseUrl}/api/sessions`);
+      assert.equal(noWorkspace.status, 400);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('keeps history across a server restart', async () => {
+    const first = await startServer();
+    const workspaces = (await (await fetch(`${first.baseUrl}/api/workspaces`)).json()) as {
+      workspaces: Array<{ id: string }>;
+    };
+    const { session } = (await (
+      await api(first.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
+    ).json()) as { session: { id: string } };
+    await (await api(first.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'first' })).text();
+    const dataDir = first.dataDir;
+    await first.close();
+
+    // Same data directory, fresh process-level state.
+    const second = createChatServer({ provider: echoProvider(), model: 'test-model', mode: 'demo', dataDir });
+    await new Promise<void>((resolve) => second.listen(0, '127.0.0.1', resolve));
+    const { port } = second.address() as AddressInfo;
+    try {
+      const stored = (await (
+        await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}`)
+      ).json()) as { messages: Array<{ role: string }>; session: { title: string } };
+      assert.equal(stored.session.title, 'first');
+      assert.deepEqual(
+        stored.messages.map((message) => message.role),
+        ['system', 'user', 'assistant'],
+      );
+    } finally {
+      second.closeAllConnections();
+      await new Promise<void>((resolve) => second.close(() => resolve()));
+    }
+  });
+});
+
+describe('chat server: run stats', () => {
+  /** Provider that reports a prompt cache hit, like OpenAI / DeepSeek do. */
+  function cachedProvider(): MockProvider {
+    const turn = (request: ChatRequest) => {
+      const lastUser = [...request.messages].reverse().find((message) => message.role === 'user');
+      const text = lastUser?.role === 'user' ? lastUser.content : '';
+      return textTurn(`echo: ${text}`, {
+        // Cached tokens are a subset of the prompt, like OpenAI / DeepSeek report them.
+        usage: { inputTokens: 109_671, outputTokens: 73, cacheReadTokens: 109_568 },
+      });
+    };
+    return new MockProvider([turn], { whenExhausted: 'repeat-last' });
+  }
+
+  test('reports duration and cache tokens, and persists them per answer', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'harness-stats-'));
+    temporaryDirs.push(dataDir);
+    const server = createChatServer({ provider: cachedProvider(), model: 'test-model', mode: 'demo', dataDir });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const workspaces = (await (await fetch(`${baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const { session } = (await (
+        await api(baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
+      ).json()) as { session: { id: string } };
+
+      const events = parseEvents(
+        await (await api(baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: '你好' })).text(),
+      );
+      const done = events.at(-1)?.result;
+      assert.equal(done?.usage.inputTokens, 109_671);
+      assert.equal(done?.usage.cacheReadTokens, 109_568);
+      assert.equal(typeof done?.durationMs, 'number');
+      assert.ok((done?.durationMs ?? -1) >= 0);
+
+      const stored = (await (await fetch(`${baseUrl}/api/sessions/${session.id}`)).json()) as {
+        messages: Array<{ role: string }>;
+        runs: Array<{
+          messageIndex: number;
+          steps: number;
+          durationMs: number;
+          finishReason: string;
+          usage: { cacheReadTokens?: number };
+        }>;
+      };
+      assert.equal(stored.runs.length, 1);
+      const [run] = stored.runs;
+      assert.equal(run?.messageIndex, 2); // system, user, assistant
+      assert.equal(stored.messages[2]?.role, 'assistant');
+      assert.equal(run?.steps, 1);
+      assert.equal(run?.finishReason, 'stop');
+      assert.equal(run?.usage.cacheReadTokens, 109_568);
+      assert.ok((run?.durationMs ?? -1) >= 0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test('records each run against its own answer and remembers the model', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'harness-stats-'));
+    temporaryDirs.push(dataDir);
+    const server = createChatServer({ provider: cachedProvider(), model: 'test-model', mode: 'demo', dataDir });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const workspaces = (await (await fetch(`${baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const { session } = (await (
+        await api(baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
+      ).json()) as { session: { id: string } };
+
+      await (await api(baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'first' })).text();
+      await (await api(baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'second' })).text();
+
+      const stored = (await (await fetch(`${baseUrl}/api/sessions/${session.id}`)).json()) as {
+        messages: Array<{ role: string }>;
+        runs: Array<{ messageIndex: number; model?: string }>;
+      };
+      // system, user, assistant, user, assistant — one run per answer.
+      assert.deepEqual(
+        stored.runs.map((run) => run.messageIndex),
+        [2, 4],
+      );
+      for (const index of stored.runs.map((run) => run.messageIndex)) {
+        assert.equal(stored.messages[index]?.role, 'assistant');
+      }
+      assert.deepEqual(
+        stored.runs.map((run) => run.model),
+        ['test-model', 'test-model'],
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  for (const cancel of [false, true]) test(`disconnected run ${cancel ? 'can be explicitly cancelled' : 'continues and persists its answer'}`, async () => {
+    // The provider waits on a gate so the test can drop the connection first.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = new MockProvider(
+      [
+        async () => {
+          await gate;
+          return textTurn('late answer', { usage: { inputTokens: 3, outputTokens: 1 } });
+        },
+      ],
+      { whenExhausted: 'repeat-last' },
+    );
+
+    const dataDir = mkdtempSync(join(tmpdir(), 'harness-abort-'));
+    temporaryDirs.push(dataDir);
+    const server = createChatServer({ provider: slow, model: 'test-model', mode: 'demo', dataDir });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const workspaces = (await (await fetch(`${baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const { session } = (await (
+        await api(baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
+      ).json()) as { session: { id: string } };
+
+      const controller = new AbortController();
+      const pending = fetch(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: session.id, message: 'disconnect me' }),
+        signal: controller.signal,
+      })
+        .then((response) => response.text())
+        .catch(() => undefined);
+
+      // Let the run start, then drop the connection.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      controller.abort();
+      await pending;
+
+      const status = await (await fetch(`${baseUrl}/api/sessions/${session.id}`)).json() as {
+        activeRun: { runId: string; cancelling: boolean };
+      };
+      assert.ok(status.activeRun);
+      assert.equal(status.activeRun.cancelling, false, 'disconnect must not abort execution');
+      const stale = await api(baseUrl, 'POST', '/api/runs/cancel', { sessionId: session.id, runId: 'stale' });
+      assert.equal(stale.status, 409);
+      if (cancel) {
+        const rejected = await fetch(`${baseUrl}/api/runs/cancel`, {
+          method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+          body: JSON.stringify({ sessionId: session.id, runId: status.activeRun.runId }),
+        });
+        assert.equal(rejected.status, 403);
+        const stopped = await api(baseUrl, 'POST', '/api/runs/cancel', { sessionId: session.id, runId: status.activeRun.runId });
+        assert.equal(stopped.status, 202);
+      }
+      release();
+
+      let roles: string[] = [];
+      let settled = false;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const response = await fetch(`${baseUrl}/api/sessions/${session.id}`);
+        assert.equal(response.status, 200, 'saving must not make the session temporarily disappear');
+        const stored = (await response.json()) as {
+          messages: Array<{ role: string; content: string }>;
+          activeRun: unknown;
+          runs: Array<{ aborted?: boolean }>;
+        };
+        roles = stored.messages.map((message) => message.role);
+        if (!stored.activeRun && roles.includes('user')) {
+          if (!cancel) assert.ok(stored.messages.some((m) => m.role === 'assistant' && m.content === 'late answer'));
+          else assert.equal(stored.runs.at(-1)?.aborted, true);
+          settled = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.ok(settled, 'run must settle and persist within the polling deadline');
+      assert.ok(roles.includes('user'), `the user message should survive, got [${roles.join(', ')}]`);
+    } finally {
+      release();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test('omits the cache field when the backend has no cache metric', async () => {
+    const server = await startServer();
+    try {
+      const workspaces = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const { session } = (await (
+        await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
+      ).json()) as { session: { id: string } };
+      const events = parseEvents(
+        await (await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'hi' })).text(),
+      );
+      assert.equal(events.at(-1)?.result?.usage.cacheReadTokens, undefined);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('chat server: models', () => {
+  test('lists selectable models', async () => {
+    const server = await startServer({ models: ['test-model', 'deepseek-reasoner'] });
+    try {
+      const response = await fetch(`${server.baseUrl}/api/models`);
+      const payload = (await response.json()) as { models: string[]; default: string };
+      assert.deepEqual(payload.models, ['test-model', 'deepseek-reasoner']);
+      assert.equal(payload.default, 'test-model');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('a session remembers its model and switching it rebuilds the agent', async () => {
+    const server = await startServer({ models: ['test-model', 'deepseek-reasoner'] });
+    try {
+      const workspaces = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      const workspaceId = workspaces.workspaces[0]?.id;
+
+      const created = (await (
+        await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId, model: 'deepseek-reasoner' })
+      ).json()) as { session: { id: string; model?: string } };
+      assert.equal(created.session.model, 'deepseek-reasoner');
+
+      await (await api(server.baseUrl, 'POST', '/api/chat', { sessionId: created.session.id, message: 'first' })).text();
+      assert.equal(server.provider.requests.at(-1)?.model, 'deepseek-reasoner');
+
+      const patched = await api(server.baseUrl, 'PATCH', `/api/sessions/${created.session.id}`, {
+        model: 'test-model',
+      });
+      assert.equal(((await patched.json()) as { session: { model: string } }).session.model, 'test-model');
+
+      await (await api(server.baseUrl, 'POST', '/api/chat', { sessionId: created.session.id, message: 'second' })).text();
+      assert.equal(server.provider.requests.at(-1)?.model, 'test-model');
+
+      const invalid = await api(server.baseUrl, 'PATCH', `/api/sessions/${created.session.id}`, {
+        model: 'not-a-model',
+      });
+      assert.equal(invalid.status, 400);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('chat server: workspace removal', () => {
+  test('removes a workspace but keeps the last one', async () => {
+    const server = await startServer();
+    try {
+      const directory = mkdtempSync(join(tmpdir(), 'harness-remove-'));
+      temporaryDirs.push(directory);
+      const added = (await (
+        await api(server.baseUrl, 'POST', '/api/workspaces', { path: directory })
+      ).json()) as { workspace: { id: string } };
+
+      const removed = await api(server.baseUrl, 'DELETE', `/api/workspaces/${added.workspace.id}`);
+      assert.equal(removed.status, 200);
+
+      const listed = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
+        workspaces: Array<{ id: string }>;
+      };
+      assert.equal(listed.workspaces.length, 1);
+
+      const last = await api(server.baseUrl, 'DELETE', `/api/workspaces/${listed.workspaces[0]?.id}`);
+      assert.equal(last.status, 400);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('workspace + tool configuration', () => {
+  test('parses HARNESS_WORKSPACES', () => {
+    assert.deepEqual(parseWorkspaceList(undefined, 'C:\\a'), ['C:\\a']);
+    assert.deepEqual(parseWorkspaceList('C:\\a;C:\\b', 'C:\\a'), ['C:\\a', 'C:\\b']);
+    assert.deepEqual(parseWorkspaceList('  ;  ', 'C:\\a'), ['C:\\a']);
+  });
+
+  test('resolves presets and explicit tool lists', () => {
+    assert.equal(resolveToolSelection({}, {}).only, undefined);
+    assert.deepEqual(resolveToolSelection({ profile: 'code' }, {}).only, ['run_js']);
+    assert.deepEqual(resolveToolSelection({}, { HARNESS_TOOLS: 'read, search' }).only, ['read', 'search']);
+    assert.equal(resolveToolSelection({}, { HARNESS_PROFILE: 'nope' }).profile, 'full');
+  });
+});

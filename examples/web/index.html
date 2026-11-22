@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Long · Agent 工作台</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" type="image/svg+xml" href="/dragon.svg" />
+  </head>
+  <body>
+    <div class="app">
+      <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="关闭导航" hidden></button>
+      <aside id="sidebar" class="sidebar" aria-label="工作区与会话">
+        <div class="sidebar-head">
+          <div class="workspace-brand"><img class="brand-mark" src="/dragon.svg" alt="中国龙标识" /><strong>Long</strong><span class="brand-caption">WORKSPACE</span><button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="关闭导航">×</button></div>
+          <div class="section-label">工作区</div>
+          <div class="workspace-row">
+            <select id="workspace-select" aria-label="工作区"></select>
+            <button id="workspace-toggle" class="icon-button" type="button" title="添加工作区" aria-label="添加工作区" aria-expanded="false">＋</button>
+            <button id="workspace-remove" class="icon-button" type="button" title="移除当前工作区" aria-label="移除当前工作区">−</button>
+          </div>
+          <button id="browse-workspace" class="button ghost block" type="button">▱ 打开文件夹…</button>
+          <button id="new-session" class="button primary block" type="button"><span>＋ 新建任务</span><kbd>Alt N</kbd></button>
+          <label class="session-search"><span aria-hidden="true">⌕</span><input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" /><kbd>Ctrl K</kbd></label>
+        </div>
+        <div class="section-label history-label">最近会话 <span id="session-count">0</span></div>
+        <ul id="session-list" class="session-list"></ul>
+        <div class="sidebar-foot"><span class="local-label"><i></i> 本地工作区</span><span id="ws-path" class="ws-path" title="当前工作区"></span><span class="sidebar-tip">对话历史自动保存到工作区</span></div>
+      </aside>
+      <section class="main">
+        <header class="topbar">
+          <button id="sidebar-toggle" class="icon-button mobile-only" type="button" aria-label="打开导航" aria-expanded="false">☰</button>
+          <div class="brand-text"><div class="breadcrumb">工作台 <span>/</span> Agent</div><h1 id="session-title">新任务</h1><p id="mode-detail">连接中…</p></div>
+          <div class="topbar-actions"><button id="model-settings-open" class="button ghost" type="button">模型设置</button><span id="mode-badge" class="badge" title="运行模式">连接中</span></div>
+        </header>
+        <main id="messages" class="messages" aria-live="polite" aria-label="对话内容">
+          <section id="empty" class="empty">
+            <img class="welcome-mark" src="/dragon.svg" alt="Long 中国龙" />
+            <div class="eyebrow">LONG · YOUR LOCAL AGENT</div>
+            <h2>今天，我们一起完成什么？</h2>
+            <p>从一个想法开始，让 Long 帮你理解项目、编写代码、执行任务。</p>
+            <div class="suggestions">
+              <button class="suggestion" type="button" data-prompt="先浏览当前项目，介绍技术栈、目录结构和主要入口文件，不要修改文件。"><span class="suggestion-icon">⌘</span><strong>探索项目</strong><span>快速了解技术栈与代码结构</span><b>↗</b></button>
+              <button class="suggestion" type="button" data-prompt="帮我实现一个新功能。请先了解当前项目，再询问我具体的功能需求。"><span class="suggestion-icon">＋</span><strong>实现功能</strong><span>把想法变成可运行的代码</span><b>↗</b></button>
+              <button class="suggestion" type="button" data-prompt="帮我排查项目中的问题。先检查项目的测试和运行方式，给出排查计划，不要直接修改代码。"><span class="suggestion-icon">⌁</span><strong>排查问题</strong><span>定位异常，制定修复方案</span><b>↗</b></button>
+              <button class="suggestion" type="button" data-prompt="审查当前项目的代码质量，找出值得改进的地方，按优先级给出建议，暂时不要修改文件。"><span class="suggestion-icon">≡</span><strong>审查代码</strong><span>发现隐患，获得改进建议</span><b>↗</b></button>
+            </div>
+            <div class="welcome-note">在左侧选择工作区 · 工具执行过程可随时展开查看</div>
+          </section>
+        </main>
+        <div class="jump-wrap"><button id="jump-bottom" class="button ghost" type="button" hidden>↓ 回到最新消息</button></div>
+        <form id="composer" class="composer" autocomplete="off">
+          <div class="composer-inner">
+            <textarea id="input" name="message" rows="2" placeholder="描述你的任务，或提出一个问题…" aria-label="消息输入框"></textarea>
+            <div class="composer-toolbar"><div class="composer-options"><span class="agent-pill"><img src="/dragon.svg" alt="" /> Long</span><span class="toolbar-divider"></span><select id="model-select" class="model-select" aria-label="选择模型" title="选择模型"></select><select id="thinking-select" class="model-select" aria-label="推理强度" title="仅适用于支持 reasoning_effort 的接口"><option value="default">推理：模型默认</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div><div class="send-actions"><span class="input-hint">Enter 发送</span><button id="send" class="button primary" type="submit" aria-label="发送消息">发送 ↑</button><button id="stop" class="button danger" type="button" hidden>■ 停止</button></div></div>
+          </div>
+          <div class="composer-foot"><span id="status" role="status">就绪</span><span class="keyboard-hint">Shift + Enter 换行</span><span id="usage"></span></div>
+        </form>
+      </section>
+    </div>
+    <dialog id="folder-dialog" class="folder-dialog" aria-labelledby="folder-title">
+      <div class="folder-header"><div><h2 id="folder-title">打开工作文件夹</h2><p>选择 Agent 工作的目录，不会上传或移动文件。</p></div><button id="folder-close" class="icon-button" type="button" aria-label="关闭文件夹选择器">×</button></div>
+      <form id="workspace-form" class="folder-address"><input id="workspace-path" aria-label="目录路径" spellcheck="false" placeholder="粘贴路径，按 Enter 跳转" /><button class="button ghost" type="submit">前往</button></form>
+      <div id="folder-shortcuts" class="folder-shortcuts"></div>
+      <div class="folder-location"><button id="folder-up" class="button ghost" type="button">↑ 上一级</button><span id="folder-current"></span></div>
+      <div id="folder-list" class="folder-list" aria-label="子文件夹"></div>
+      <p id="folder-error" class="folder-error" role="status"></p>
+      <div class="folder-footer"><span>单击文件夹进入 · 确认后自动切换工作区</span><button id="folder-select" class="button primary" type="button">使用此文件夹</button></div>
+    </dialog>
+    <dialog id="model-settings-dialog" class="folder-dialog" aria-labelledby="model-settings-title">
+      <form id="model-settings-form" class="model-settings-form">
+        <div class="folder-header"><div><h2 id="model-settings-title">模型设置</h2><p>OpenAI-compatible · 保存后立即生效，无需重启</p></div><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭模型设置">×</button></div>
+        <section class="settings-section"><div class="settings-section-heading"><span>01</span><div><h3>服务连接</h3><p>选择服务商，填写地址和凭证</p></div></div>
+        <label>当前服务商<select id="settings-provider"></select></label>
+        <div class="settings-actions"><button id="provider-add" class="button ghost" type="button">＋ 添加 Provider</button><button id="provider-delete" class="button ghost" type="button">删除 Provider</button></div>
+        <details class="settings-advanced"><summary>服务标识（高级）</summary><label>Provider ID<input id="settings-provider-id" required pattern="[A-Za-z0-9_-]+" /></label></details>
+        <label>显示名称<input id="settings-provider-name" required /></label>
+        <label>服务预设<select id="provider-preset"><option value="custom">自定义</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="openrouter">OpenRouter</option><option value="ollama">Ollama（本地）</option></select></label>
+        <label>Base URL<input id="settings-base-url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
+        <label>API Key<input id="settings-api-key" type="password" autocomplete="new-password" placeholder="留空保留现有密钥" /></label>
+        <label class="settings-inline"><input id="settings-clear-key" type="checkbox" />清除已保存的密钥（本地服务可无需密钥）</label>
+        <label>或使用密钥环境变量<input id="settings-key-env" placeholder="OPENAI_API_KEY（无需把密钥写入文件）" spellcheck="false" /></label>
+        <div class="settings-actions"><button id="models-discover" class="button primary" type="button">保存配置并获取模型 ↓</button></div><p class="settings-note">此操作会先保存当前全部配置，再访问该服务。返回的模型自动填入下方列表，导入结果需再次保存。</p></section>
+        <section class="settings-section"><div class="settings-section-heading"><span>02</span><div><h3>模型</h3><p>从获取的列表选择，或手动填写模型 ID</p></div></div><div class="settings-actions"><button id="model-add" class="button ghost" type="button">＋ 手动添加</button></div>
+        <label>编辑模型<select id="settings-model"></select></label>
+        <label>模型 ID<input id="settings-model-id" required spellcheck="false" /></label>
+        <label>模型显示名称<input id="settings-model-name" /></label>
+        <details class="settings-advanced"><summary>高级参数 · 输出限制与推理</summary><div class="settings-grid"><label>上下文窗口（元数据）<input id="settings-context" type="number" min="1" placeholder="未指定" /></label><label>最大输出 Token<input id="settings-output" type="number" min="1" placeholder="服务端默认" /></label><label>Temperature<input id="settings-temperature" type="number" min="0" max="2" step="0.05" placeholder="不发送" /></label><label>推理强度<select id="settings-effort"><option value="">不发送</option><option>low</option><option>medium</option><option>high</option></select></label></div>
+        <label>输出上限字段<select id="settings-token-param"><option>max_tokens</option><option>max_completion_tokens</option></select></label>
+        </details><button id="model-delete" class="button ghost" type="button">删除当前模型</button></section>
+        <section class="settings-section"><div class="settings-section-heading"><span>03</span><div><h3>默认选择</h3><p>用于新会话，不更改已有会话</p></div></div>
+        <label>新会话默认模型<select id="settings-default-model"></select></label>
+        </section><details class="settings-advanced"><summary>协议支持与凭据安全</summary><p class="settings-note">每个 Provider 独立保存地址和凭证，同名模型互不冲突。仅支持 Chat Completions，不包含 OAuth、Responses 或 Anthropic 原生 API。reasoning_effort 仅对支持该字段的接口生效，不等于通用思考开关。上下文窗口目前仅记录，不自动压缩。明文密钥存于服务端数据目录，本机工具可能读取；更换地址不会沿用旧密钥。</p></details>
+        <p id="model-settings-error" role="status"></p>
+        <div class="folder-footer"><span>配置本身不代表已验证连通性</span><button id="model-settings-save" class="button primary" type="submit">保存并关闭</button></div>
+      </form>
+    </dialog>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
