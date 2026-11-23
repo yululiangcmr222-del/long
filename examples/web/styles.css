@@ -1059,6 +1059,7 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .empty p { margin: 0 0 30px; max-width: none; font-size: 13px; }
 .msg { margin-bottom: 30px; gap: 12px; }
 .msg.user .bubble { background: var(--surface-strong); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 12px 18px; }
+.throughput { flex: none; color: var(--ok); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assistant-head .avatar { background: var(--accent-soft); color: var(--accent); width: 25px; height: 25px; border: 0; }
 .assistant-head .who { color: var(--text); font-weight: 600; }
 .markdown { font-size: 14px; line-height: 1.85; min-width: 0; }

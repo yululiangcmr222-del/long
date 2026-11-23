@@ -164,7 +164,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   let settingsSaving = false;
   const activeSessions = new AgentRuntime();
   // Process-local UI replay, discarded after persistence; never used to rerun tools.
-  const liveViews = new Map<string, { input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
+  const liveViews = new Map<string, { startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   const ready = Promise.all([
     registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace)),
     settings.load(),
@@ -709,7 +709,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       },
     });
 
-    const preview = { input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
+    const preview = { startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
     liveViews.set(sessionId, preview);
     // shortcut: retain up to 4 MiB per active run; use a journal for larger replay.
     const stopPreview = handle.subscribe((event) => {

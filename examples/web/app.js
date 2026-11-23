@@ -560,6 +560,7 @@ async function observeRunningSession(sessionId) {
           previewView = createAssistantView(data.session.model ?? state.defaultModel);
           previewView.progress = createRunProgress(false);
           startElapsed(previewView);
+          if (preview.startedAt) previewView.startedAt = performance.now() - Math.max(0, Date.now() - preview.startedAt);
         }
         // The server merges adjacent deltas; replay only their new suffix.
         for (let index = Math.max(0, replayedEvents - 1); index < preview.events.length; index++) {
@@ -1221,6 +1222,11 @@ function createAssistantView(model) {
   head.innerHTML =
     '<img class="avatar" src="/dragon.svg" alt="" /><span class="who">Long</span><span class="meta"></span>';
 
+  const throughput = document.createElement('span');
+  throughput.className = 'throughput';
+  throughput.hidden = true;
+  head.append(throughput);
+
   const reasoning = document.createElement('details');
   reasoning.className = 'reasoning';
   reasoning.hidden = true;
@@ -1265,6 +1271,10 @@ function createAssistantView(model) {
     article,
     head,
     meta: head.querySelector('.meta'),
+    throughput,
+    outputTokens: null,
+    outputDuration: null,
+    outputUnits: 0,
     model: model ?? '',
     reasoning,
     reasoningText,
@@ -1376,6 +1386,7 @@ function startElapsed(view) {
     const elapsed = formatDuration(now - view.startedAt);
     view.quiet.hidden = now - view.lastActivity < 12_000;
     view.meta.textContent = view.model === '' ? elapsed : `${view.model} · ${elapsed}`;
+    paintThroughput(view);
   };
   paint();
   view.ticker = setInterval(paint, 500);
@@ -1386,6 +1397,17 @@ function stopElapsed(view) {
   view.ticker = 0;
   view.activity.hidden = true;
   view.meta.textContent = view.model;
+  paintThroughput(view);
+}
+
+function paintThroughput(view) {
+  const tokens = view.outputTokens ?? Math.ceil(view.outputUnits);
+  const duration = view.outputDuration ?? (view.startedAt ? performance.now() - view.startedAt : 0);
+  view.throughput.hidden = tokens === 0 && view.outputTokens === null;
+  const approximate = view.outputTokens === null ? '≈' : '';
+  const speed = duration > 0 ? ` · ${approximate}${(tokens * 1000 / duration).toFixed(1)} t/s` : '';
+  view.throughput.textContent = `↓ ${approximate}${formatTokens(tokens)}${speed}`;
+  view.throughput.title = '整轮平均输出速度，含工具等待；≈ 表示按文本估算，非精确分词';
 }
 
 /**
@@ -1396,6 +1418,11 @@ function stopElapsed(view) {
  */
 function renderStats(view, stats) {
   if (stats === null || typeof stats !== 'object') return;
+  if (typeof stats.usage?.outputTokens === 'number') {
+    view.outputTokens = stats.usage.outputTokens;
+    view.outputDuration = stats.durationMs ?? null;
+    paintThroughput(view);
+  }
   view.stats.replaceChildren(
     ...describeRun(stats).map((text) => {
       const part = document.createElement('span');
@@ -1435,6 +1462,9 @@ const FINISH_LABELS = {
 function handleEvent(event, view) {
   view.lastActivity = performance.now();
   view.quiet.hidden = true;
+  if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
+    for (const char of event.text) view.outputUnits += char.codePointAt(0) > 127 ? 1 : 0.25;
+  }
   if (view.progress !== null) {
     updateRunProgress(view.progress, event);
     paintProgress(view);
