@@ -223,6 +223,30 @@ describe('http_request', () => {
     }
   });
 
+  test('caps raw responses by default and allows an explicit larger read', async () => {
+    const body = 'x'.repeat(20_000);
+    const server = createServer((_request, response) => {
+      response.setHeader('content-type', 'text/html');
+      response.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/`;
+    try {
+      const capped = parse(await registry.execute(call('http_request', { url }), context));
+      assert.equal(capped['body'].length, 16 * 1024);
+      assert.equal(capped['truncated'], true);
+      const full = parse(await registry.execute(call('http_request', { url, maxBytes: 24_000 }), context));
+      assert.equal(full['body'], body);
+      assert.equal(full['truncated'], false);
+      const invalid = await registry.execute(call('http_request', { url, maxBytes: 0 }), context);
+      assert.equal(invalid.isError, true);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   test('rejects non-http protocols', async () => {
     const result = await registry.execute(call('http_request', { url: 'ftp://example.com/x' }), context);
     assert.equal(result.isError, true);

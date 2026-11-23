@@ -63,6 +63,8 @@ npm run check        # 类型检查、构建和完整测试
 
 工具名称：`read/write/edit/list/search/stat/move/delete/shell/run_js/http_request`。旧 fs_* 名称不再支持，不迁移旧调用历史。
 
+`http_request` 默认只返回前 16 KiB 原始正文，`truncated` 表示内容不完整；可通过 `maxBytes` 显式提高上限（受宿主限制，默认最多 256 KiB）。查阅网页优先用 `run_js` 或 shell 提取相关文字，避免整页 HTML 占据后续上下文。shell 使用 Windows 的 ComSpec（通常 cmd.exe）或 Unix 的 `/bin/sh`，PowerShell/Bash 专用语法需显式调用对应解释器。运行统计显示本次任务各轮累计 token，输入包含缓存读取，不能再次相加。
+
 Web 每轮运行前加载工作区根目录 `AGENTS.md`，最大 32 KiB。缺失允许继续；过大、不可读或真实路径越出工作区会拒绝启动。不查找父目录、不继承子目录；来源路径传给模型，但尚无专门的来源 UI。项目指令不授予权限，当前也没有完整信任审批。
 
 **默认 full 配置仍可启用命令、JS 和网络，默认安全收敛尚未完成。** 文件工具的目录检查不能约束 shell/run_js；子进程以宿主权限运行，环境变量策略尚未完成。不要向不可信仓库或远程用户开放服务。

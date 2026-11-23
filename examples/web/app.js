@@ -1265,13 +1265,13 @@ function renderStats(view, stats) {
 
 function describeRun(stats) {
   const parts = [];
-  if (typeof stats.steps === 'number') parts.push(`${stats.steps} 步`);
+  if (typeof stats.steps === 'number') parts.push(`${stats.steps} 轮模型调用`);
   const usage = stats.usage;
   if (usage !== undefined && usage !== null) {
-    parts.push(`${formatTokens(usage.inputTokens)} in`);
-    parts.push(`${formatTokens(usage.outputTokens)} out`);
+    parts.push(`本次累计输入 ${formatTokens(usage.inputTokens)}（含缓存）`);
+    parts.push(`累计输出 ${formatTokens(usage.outputTokens)}`);
     if (typeof usage.cacheReadTokens === 'number' && usage.cacheReadTokens > 0) {
-      parts.push(`${formatTokens(usage.cacheReadTokens)} cache R`);
+      parts.push(`其中缓存读取 ${formatTokens(usage.cacheReadTokens)}`);
     }
   }
   if (typeof stats.durationMs === 'number') parts.push(`耗时 ${formatDuration(stats.durationMs)}`);

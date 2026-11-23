@@ -158,6 +158,12 @@ describe('workspace confinement', () => {
 });
 
 describe('shell', () => {
+  test('describes the actual platform shell rather than implying PowerShell', () => {
+    const shell = createAtomicTools().find((tool) => tool.name === 'shell')!;
+    assert.match(shell.description, process.platform === 'win32' ? /ComSpec|cmd\.exe|not PowerShell/ : /\/bin\/sh/);
+    assert.ok(!JSON.stringify(shell.parameters).includes('Get-PSDrive'));
+  });
+
   test('captures stdout and the exit code', async () => {
     const result = await registry.execute(
       call('shell', { command: 'node -e "console.log(\'hello from shell\')"' }),

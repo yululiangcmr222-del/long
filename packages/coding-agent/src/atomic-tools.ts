@@ -440,7 +440,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
       defineTool({
         name: 'http_request',
         description:
-          'Send an HTTP(S) request and return status, headers and body text. Use it for APIs, pages and webhooks; shell+curl also works but this avoids quoting problems.',
+          'Send an HTTP(S) request and return status, headers and raw body text (default 16 KiB). Check truncated before drawing conclusions. For HTML pages, prefer run_js or shell to extract relevant text before returning it; do not return entire HTML documents. Increase maxBytes only when raw content is needed.',
         parameters: {
           type: 'object',
           properties: {
@@ -452,6 +452,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
               additionalProperties: { type: 'string' },
             },
             body: { type: 'string', description: 'Request body (ignored for GET/HEAD)' },
+            maxBytes: { type: 'integer', description: 'Response body byte limit (default 16384, bounded by the host limit)', minimum: 1, maximum: maxResponseBytes },
             timeoutMs: { type: 'integer', description: 'Timeout (default 30000, max 120000)', minimum: 100, maximum: 120_000 },
           },
           required: ['url'],
@@ -462,6 +463,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           method?: string;
           headers?: Record<string, string>;
           body?: string;
+          maxBytes?: number;
           timeoutMs?: number;
         }, context) => {
           const url = parseHttpUrl(args.url);
@@ -484,7 +486,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
             redirect: 'follow',
           });
 
-          const { text, truncated } = await readCapped(response, maxResponseBytes);
+          const { text, truncated } = await readCapped(response, Math.min(args.maxBytes ?? 16 * 1024, maxResponseBytes));
           const responseHeaders: Record<string, string> = {};
           response.headers.forEach((value, key) => {
             responseHeaders[key] = value;
@@ -508,13 +510,16 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         name: 'shell',
         description: [
           'Run a shell command and return its exit code, stdout and stderr.',
+          process.platform === 'win32'
+            ? `Shell: ${process.env['ComSpec'] || 'cmd.exe'} (not PowerShell or Bash). For cmd use & or &&, not ;. Invoke powershell.exe explicitly for PowerShell syntax.`
+            : 'Shell: /bin/sh (not necessarily Bash). Invoke bash explicitly for Bash-only syntax.',
           'The general escape hatch: system information, package managers, git, builds, tests, anything without a dedicated tool.',
           'Commands are non-interactive, time out, and output is truncated; a non-zero exit code is data, not a tool failure.',
         ].join(' '),
         parameters: {
           type: 'object',
           properties: {
-            command: { type: 'string', description: 'Command line, e.g. "Get-PSDrive -PSProvider FileSystem"' },
+            command: { type: 'string', description: 'Command line for the shell described above, e.g. "git status --short"' },
             cwd: { type: 'string', description: 'Working directory relative to the workspace. Default "."' },
             timeoutMs: {
               type: 'integer',
