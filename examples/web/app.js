@@ -7,6 +7,7 @@
  */
 
 import { renderMarkdown } from './markdown.js';
+import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindModelSettings } from './model-settings.js';
 import { createRunProgress, describeRunProgress, describeToolTarget, updateRunProgress } from './run-progress.js';
 
@@ -19,6 +20,7 @@ const dom = {
   sidebarToggle: document.getElementById('sidebar-toggle'),
   workspaceSelect: document.getElementById('workspace-select'),
   workspaceToggle: document.getElementById('workspace-toggle'),
+  workspaceActions: document.getElementById('workspace-actions'),
   workspaceRemove: document.getElementById('workspace-remove'),
   modelSelect: document.getElementById('model-select'),
   thinkingSelect: document.getElementById('thinking-select'),
@@ -26,18 +28,17 @@ const dom = {
   workspacePath: document.getElementById('workspace-path'),
   newSession: document.getElementById('new-session'),
   sessionList: document.getElementById('session-list'),
-  wsPath: document.getElementById('ws-path'),
   sessionTitle: document.getElementById('session-title'),
+  runtimeSafety: document.getElementById('runtime-safety'),
   messages: document.getElementById('messages'),
   empty: document.getElementById('empty'),
   composer: document.getElementById('composer'),
   input: document.getElementById('input'),
   send: document.getElementById('send'),
   stop: document.getElementById('stop'),
-  modeBadge: document.getElementById('mode-badge'),
-  modeDetail: document.getElementById('mode-detail'),
   status: document.getElementById('status'),
-  usage: document.getElementById('usage'),
+  contextBudget: document.getElementById('context-budget'),
+  sessionOverview: document.getElementById('session-overview'),
 };
 
 const state = {
@@ -45,6 +46,7 @@ const state = {
   workspaceId: null,
   sessions: [],
   sessionId: null,
+  sessionRequest: 0,
   models: [],
   defaultModel: '',
   modelCatalog: [],
@@ -73,6 +75,7 @@ const folderState = { path: '', parent: '', loading: false, request: 0 };
 
 function openFolderPicker() {
   if (state.busy) return;
+  if (dom.workspaceActions) dom.workspaceActions.open = false;
   document.getElementById('folder-dialog').showModal();
   const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
   void browseFolder(current?.path ?? '');
@@ -144,6 +147,7 @@ async function init() {
       if (state.models.includes(previous)) dom.modelSelect.value = previous;
       else dom.modelSelect.add(new Option(`${previous}（已移除，请切换）`, previous, true, true));
     }
+    void refreshContextBudget();
     showStatus('模型配置已保存');
   } });
   resizeInput();
@@ -176,10 +180,11 @@ async function api(path, options = {}) {
 async function loadInfo() {
   try {
     const info = await api('/api/info');
-    dom.modeBadge.textContent = info.mode === 'live' ? '已连接模型' : '离线演示';
-    dom.modeBadge.dataset.mode = info.mode;
-    dom.modeBadge.title = `provider: ${info.provider}`;
-    dom.modeDetail.textContent = `${info.model} · ${info.provider} · ${info.sandbox === 'workspace' ? '受限工作区 · 命令执行已禁用' : '⚠ 本机执行 · 未隔离'}`;
+    if (dom.runtimeSafety) {
+      dom.runtimeSafety.hidden = false;
+      dom.runtimeSafety.textContent = info.sandbox === 'workspace' ? '受限工作区' : '⚠ 本机执行 · 未隔离';
+      dom.runtimeSafety.title = info.sandbox === 'workspace' ? '命令执行已禁用' : '命令与脚本以服务进程权限运行';
+    }
     state.models = Array.isArray(info.models) && info.models.length > 0 ? info.models : [info.model];
     state.defaultModel = info.model;
     state.modelCatalog = info.modelCatalog ?? [];
@@ -199,9 +204,11 @@ async function loadInfo() {
     } else dom.modelSelect.append(...state.models.map((entry) => new Option(entry, entry)));
     dom.modelSelect.value = info.model;
   } catch {
-    dom.modeBadge.textContent = '未连接';
-    dom.modeBadge.dataset.mode = 'demo';
-    dom.modeDetail.textContent = '无法读取 /api/info';
+    if (dom.runtimeSafety) {
+      dom.runtimeSafety.hidden = false;
+      dom.runtimeSafety.textContent = '服务未连接';
+      dom.runtimeSafety.title = '无法读取 /api/info';
+    }
   }
 }
 
@@ -214,7 +221,7 @@ async function loadWorkspaces() {
     const { workspaces } = await api('/api/workspaces');
     state.workspaces = workspaces;
     dom.workspaceSelect.replaceChildren(
-      ...workspaces.map((workspace) => new Option(`${workspace.name}  ·  ${workspace.path}`, workspace.id)),
+      ...workspaces.map((workspace) => new Option(workspace.name, workspace.id)),
     );
 
     const saved = storage.get('harness-workspace', '');
@@ -236,8 +243,8 @@ async function switchWorkspace(workspaceId, options = {}) {
   state.sessionId = null;
   storage.set('harness-workspace', workspaceId);
   dom.workspaceSelect.value = workspaceId;
-  dom.wsPath.textContent = workspace.path;
-  dom.wsPath.title = workspace.path;
+  dom.workspaceSelect.title = workspace.path;
+  if (dom.workspaceActions) dom.workspaceActions.open = false;
 
   if (options.restore !== true) clearConversation();
   await loadSessions();
@@ -253,7 +260,7 @@ async function addWorkspace(path) {
     });
     if (!state.workspaces.some((entry) => entry.id === workspace.id)) {
       state.workspaces.push(workspace);
-      dom.workspaceSelect.append(new Option(`${workspace.name}  ·  ${workspace.path}`, workspace.id));
+      dom.workspaceSelect.append(new Option(workspace.name, workspace.id));
     }
     document.getElementById('folder-dialog').close();
     setSidebarOpen(false);
@@ -298,6 +305,7 @@ async function changeModel(model) {
     const index = state.sessions.findIndex((entry) => entry.id === session.id);
     if (index !== -1) state.sessions[index] = session;
     renderSessionList();
+    void refreshContextBudget();
     showStatus(`模型已切换为 ${model}`);
   } catch (error) {
     showStatus(`切换失败：${error.message}`, true);
@@ -340,11 +348,90 @@ async function createSession() {
   return session;
 }
 
-async function openSession(sessionId, options = {}) {
-  if (state.busy) return;
+function renderSessionOverview(data) {
+  const button = dom.contextBudget;
+  const panel = dom.sessionOverview;
+  if (!button || !panel) return;
+  delete button.dataset.level;
+  button.disabled = !data;
+  button.title = data ? '展开或收起会话信息' : '';
+  panel.replaceChildren();
+  if (!data) {
+    button.textContent = '上下文 · 暂无会话';
+    button.setAttribute('aria-expanded', 'false');
+    panel.hidden = true;
+    return;
+  }
+
+  const budget = data.contextBudget;
+  const estimate = describeContextBudget(budget);
+  const format = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
+  const percent = (value) => value == null ? '—' : `${value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`;
+  const { counts, usage } = summarizeSession(data.messages ?? [], data.runs ?? []);
+  button.textContent = !budget ? '上下文 · 暂无法估算' : estimate.inputPercent === null
+    ? `上下文 ≈ ${format(budget.estimatedInputTokens)} · 窗口未知`
+    : `上下文 ≈ ${percent(estimate.inputPercent)} / ${format(budget.contextWindow)}${estimate.high ? ' · 预警' : ''}`;
+  if (estimate?.high) button.dataset.level = 'high';
+
+  function group(title, rows) {
+    const section = document.createElement('section');
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    const list = document.createElement('dl');
+    for (const [label, value] of rows) {
+      const term = document.createElement('dt');
+      const detail = document.createElement('dd');
+      term.textContent = label;
+      detail.textContent = value;
+      list.append(term, detail);
+    }
+    section.append(heading, list);
+    panel.append(section);
+  }
+
+  group('当前上下文', [
+    ['输入估算', format(budget?.estimatedInputTokens)], ['窗口上限', format(budget?.contextWindow)],
+    ['输入占比', percent(estimate?.inputPercent)], ['输出预留', format(budget?.reservedOutputTokens)],
+    ['含预留占比', percent(estimate?.budgetPercent)], ['85% 预警', estimate?.status ?? '暂无法判断'],
+  ]);
+  const hasUsage = (data.runs?.length ?? 0) > 0;
+  group('累计 Token', [
+    ['输入', hasUsage ? format(usage.input) : '—'], ['输出', hasUsage ? format(usage.output) : '—'],
+    ['缓存读取（已上报）', format(usage.cacheRead)], ['总计（缓存不重复加）', hasUsage ? format(usage.total) : '—'],
+  ]);
+  group('消息', [
+    ['用户', format(counts.user)], ['助手', format(counts.assistant)],
+    ['工具调用', format(counts.toolCalls)], ['工具结果', format(counts.toolResults)], ['消息总数', format(counts.total)],
+  ]);
+  group('会话信息', [
+    ['会话 ID', data.session.id], ['项目目录', data.workspace?.path ?? '—'],
+    ['当前模型', data.session.model ?? state.defaultModel],
+  ]);
+}
+
+async function refreshContextBudget() {
+  const sessionId = state.sessionId;
+  if (!sessionId) return;
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
-    if (state.sessionId !== sessionId) clearAttachments();
+    if (state.sessionId === sessionId) renderSessionOverview(data);
+  } catch {
+    // Preserve the latest displayed snapshot on a transient refresh failure.
+  }
+}
+
+async function openSession(sessionId, options = {}) {
+  if (state.busy) return;
+  const request = ++state.sessionRequest;
+  const workspaceId = state.workspaceId;
+  const isCurrent = () => request === state.sessionRequest && workspaceId === state.workspaceId && !state.busy;
+  try {
+    const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    if (!isCurrent()) return;
+    if (state.sessionId !== sessionId) {
+      clearAttachments();
+      renderSessionOverview(null);
+    }
     state.sessionId = sessionId;
     storage.set('harness-session', sessionId);
     dom.sessionTitle.textContent = data.session.title;
@@ -356,14 +443,14 @@ async function openSession(sessionId, options = {}) {
     }
     dom.modelSelect.value = selectedModel;
     dom.thinkingSelect.value = data.session.thinking ?? 'default';
-    dom.usage.textContent = '';
+    renderSessionOverview(data);
     renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
     renderSessionList();
     if (options.quiet !== true) setSidebarOpen(false);
     showBlockedRun(sessionId, data.blockedRun);
     if (data.activeRun) void observeRunningSession(sessionId);
   } catch (error) {
-    showStatus(`打开会话失败：${error.message}`, true);
+    if (isCurrent()) showStatus(`打开会话失败：${error.message}`, true);
   }
 }
 
@@ -400,7 +487,9 @@ async function observeRunningSession(sessionId) {
   try {
     while (state.sessionId === sessionId) {
       const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      if (state.sessionId !== sessionId) return;
       if (!data.activeRun) {
+        renderSessionOverview(data);
         renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
         dom.sessionTitle.textContent = data.session.title;
         showBlockedRun(sessionId, data.blockedRun);
@@ -578,6 +667,10 @@ function bindEvents() {
     }
     if (event.key === 'Escape') setSidebarOpen(false);
   });
+  dom.contextBudget?.addEventListener('click', () => {
+    dom.sessionOverview.hidden = !dom.sessionOverview.hidden;
+    dom.contextBudget.setAttribute('aria-expanded', String(!dom.sessionOverview.hidden));
+  });
   dom.composer.addEventListener('submit', (event) => {
     event.preventDefault();
     void send(dom.input.value);
@@ -642,6 +735,7 @@ function bindEvents() {
   });
 
   dom.workspaceRemove.addEventListener('click', () => {
+    if (dom.workspaceActions) dom.workspaceActions.open = false;
     void removeWorkspace();
   });
 
@@ -662,7 +756,16 @@ function bindEvents() {
   });
 
   dom.workspaceToggle.addEventListener('click', openFolderPicker);
-  document.getElementById('browse-workspace').addEventListener('click', openFolderPicker);
+  document.addEventListener('click', (event) => {
+    if (dom.workspaceActions?.open && !dom.workspaceActions.contains(event.target)) dom.workspaceActions.open = false;
+  });
+  dom.workspaceActions?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && dom.workspaceActions.open) {
+      event.stopPropagation();
+      dom.workspaceActions.open = false;
+      dom.workspaceActions.querySelector('summary').focus();
+    }
+  });
   document.getElementById('folder-close').addEventListener('click', () => document.getElementById('folder-dialog').close());
   document.getElementById('folder-up').addEventListener('click', () => void browseFolder(folderState.parent));
   document.getElementById('folder-select').addEventListener('click', async () => {
@@ -706,7 +809,8 @@ function setBusy(busy) {
   renderImagePreviews();
   dom.send.disabled = busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   document.querySelector('.main').classList.toggle('is-busy', busy);
-  for (const control of [dom.newSession, dom.workspaceSelect, dom.workspaceToggle, dom.workspaceRemove, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open'), document.getElementById('browse-workspace')]) control.disabled = busy;
+  for (const control of [dom.newSession, dom.workspaceSelect, dom.workspaceToggle, dom.workspaceRemove, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open')]) control.disabled = busy;
+  if (busy && dom.workspaceActions) dom.workspaceActions.open = false;
   for (const control of dom.workspaceForm.elements) control.disabled = busy;
   renderSessionList();
   dom.stop.hidden = !busy;
@@ -782,6 +886,7 @@ async function send(text) {
   if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
   const images = [...pendingImages];
   if (state.workspaceId === null) return;
+  state.sessionRequest++;
 
   setBusy(true);
   hideEmpty();
@@ -790,7 +895,6 @@ async function send(text) {
   renderImagePreviews();
   dom.input.value = '';
   resizeInput();
-  dom.usage.textContent = '';
 
   const view = createAssistantView(dom.modelSelect.value || state.defaultModel);
   view.progress = createRunProgress(state.sessionId === null);
@@ -923,11 +1027,12 @@ function parseSSEBlock(block) {
 /* ------------------------------------------------------------------ */
 
 function clearConversation() {
+  state.sessionRequest++;
+  renderSessionOverview(null);
   dom.messages.replaceChildren(dom.empty);
   dom.empty.hidden = false;
-  dom.sessionTitle.textContent = '新任务';
+  dom.sessionTitle.textContent = '新会话';
   dom.jumpBottom.hidden = true;
-  dom.usage.textContent = '';
   dom.status.textContent = '就绪';
   dom.status.classList.remove('error');
 }
@@ -995,7 +1100,7 @@ function createAssistantView(model) {
   const body = document.createElement('div');
   body.className = 'markdown streaming';
 
-  // Token / timing line under the answer, the same shape the composer footer uses.
+  // Token / timing line under the corresponding answer.
   const stats = document.createElement('div');
   stats.className = 'stats';
   stats.hidden = true;
@@ -1103,9 +1208,6 @@ function renderHistory(messages, runs = [], model = '') {
     }
   }
   finishHistoryView();
-
-  const lastRun = runs[runs.length - 1];
-  if (lastRun !== undefined) dom.usage.textContent = describeRun(lastRun).join(' · ');
 
   if (dom.messages.children.length === 0) showEmpty();
   else hideEmpty();
@@ -1312,10 +1414,7 @@ function applyResult(view, result) {
   if (typeof result.error === 'string' && result.error !== '') {
     showNotice(view, `运行出错：${result.error}`, true);
   }
-  if (result.usage) {
-    renderStats(view, result);
-    dom.usage.textContent = describeRun(result).join(' · ');
-  }
+  if (result.usage) renderStats(view, result);
   if (result.finishReason === 'max-steps') {
     showNotice(view, `已达到本次运行上限（${result.steps} 轮），任务可能尚未完成。可以保留上下文继续。`, false);
     const sessionId = state.sessionId;

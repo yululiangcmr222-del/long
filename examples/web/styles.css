@@ -534,6 +534,32 @@ body {
   color: var(--muted);
 }
 
+.topbar .context-budget { margin-left: auto; white-space: nowrap; }
+.context-budget[data-level="high"] { color: var(--danger); }
+.session-overview:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr);
+  flex: 0 1 auto;
+  gap: 16px;
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 14px clamp(16px, 3vw, 30px);
+  background: var(--surface-strong);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.session-overview h2 { margin: 0 0 8px; font-size: 12px; }
+.session-overview dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; margin: 0; }
+.session-overview dt { color: var(--muted); }
+.session-overview dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .session-overview:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .topbar .context-budget { max-width: 54%; overflow: hidden; text-overflow: ellipsis; }
+  .session-overview:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+}
+
 .composer-foot .error {
   color: var(--danger);
 }
@@ -1021,7 +1047,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .5; }
 .main { position: relative; background: var(--surface); min-height: 0; }
 .sidebar { width: 280px; background: var(--bg); }
 .sidebar-head { padding: 24px 16px 12px; border: 0; gap: 12px; }
-.workspace-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.workspace-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
 .workspace-brand strong { font-size: 18px; letter-spacing: -.6px; }
 .brand-mark { display: grid; place-items: center; color: white; font-weight: 750; background: var(--accent); }
 .brand-caption { font-size: 9px; letter-spacing: 1.2px; color: var(--muted); margin-left: auto; }
@@ -1043,13 +1069,19 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .session-delete { padding: 6px; }
 .session:focus-within .session-delete { opacity: 1; }
 .session-empty { padding: 24px 12px; text-align: center; font-size: 12px; color: var(--muted); }
-.sidebar-foot { padding: 16px 20px; }
+.sidebar-foot { padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.runtime-safety { color: var(--muted); font-size: 10px; }
+.workspace-actions { position: relative; flex: none; }
+.workspace-actions summary { list-style: none; cursor: pointer; display: grid; place-items: center; }
+.workspace-actions summary::-webkit-details-marker { display: none; }
+.workspace-action-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 3; min-width: 155px; display: grid; gap: 2px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
+.workspace-action-list .button { text-align: left; white-space: nowrap; }
 .local-label { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 6px; }
 .local-label i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 .sidebar-tip { font-size: 10px; color: var(--muted); }
-.topbar { padding: 17px 30px; min-height: 85px; background: var(--surface); gap: 12px; }
+.topbar { padding: 8px 24px; min-height: 52px; background: var(--surface); gap: 10px; }
 .brand-text { flex: 1; }
-.brand-text h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55vw; }
+.brand-text h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breadcrumb { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
 .breadcrumb span { margin: 0 8px; opacity: .5; }
 .brand-text p { font-size: 10px; }
@@ -1096,7 +1128,7 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
 .sidebar-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 35%); border: 0; z-index: 19; }
 @media (min-width: 901px) { .sidebar-backdrop { display: none; } }
 @media (max-width: 900px) {
-  .topbar { padding: 12px 20px; min-height: 75px; }
+  .topbar { padding: 8px 12px; }
   .workspace-brand { gap: 8px; }
   .brand-caption { display: none; }
   #sidebar-close { margin-left: auto; }
