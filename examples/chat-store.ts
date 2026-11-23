@@ -339,6 +339,6 @@ export function toMeta(record: SessionRecord): SessionMeta {
 export function deriveTitle(messages: readonly Message[]): string {
   const first = messages.find((message) => message.role === 'user');
   if (first === undefined) return '新对话';
-  const text = first.content.replace(/\s+/g, ' ').trim();
+  const text = first.content.replace(/\s+/g, ' ').trim() || (first.images?.length ? '图片消息' : '新对话');
   return text.length <= 40 ? text : `${text.slice(0, 40)}…`;
 }

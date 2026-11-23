@@ -210,8 +210,14 @@ export function toWireMessages(messages: readonly Message[]): JsonObject[] {
   return messages.map((message): JsonObject => {
     switch (message.role) {
       case 'system':
-      case 'user':
         return { role: message.role, content: message.content };
+      case 'user':
+        return { role: 'user', content: message.images?.length
+          ? [
+              ...(message.content ? [{ type: 'text', text: message.content }] : []),
+              ...message.images.map((url) => ({ type: 'image_url', image_url: { url } })),
+            ]
+          : message.content };
       case 'assistant': {
         const wire: JsonObject = {
           role: 'assistant',

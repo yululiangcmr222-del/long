@@ -563,7 +563,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   }
 
   async function handleChat(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 30_000_000);
     if (body === undefined) {
       sendJson(response, 400, { error: 'Expected a JSON body.' });
       return;
@@ -572,7 +572,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     const sessionId = typeof body['sessionId'] === 'string' ? body['sessionId'] : '';
     const message = typeof body['message'] === 'string' ? body['message'].trim() : '';
 
-    if (message === '') {
+    const images = body['images'] ?? [];
+    if (!Array.isArray(images) || images.length > 4 || images.some((image) =>
+      typeof image !== 'string' || image.length > 7_000_000 ||
+      !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(image) ||
+      image.slice(image.indexOf(',') + 1).length % 4 !== 0 ||
+      Buffer.byteLength(image.slice(image.indexOf(',') + 1), 'base64') > 5 * 1024 * 1024 ||
+      image.endsWith(','))) {
+      sendJson(response, 400, { error: '最多发送 4 张 PNG/JPEG/WebP/GIF 图片，每张不超过 5 MiB（base64 上限 7 MB）。' });
+      return;
+    }
+    if (message === '' && images.length === 0) {
       sendJson(response, 400, { error: 'message must be a non-empty string.' });
       return;
     }
@@ -624,7 +634,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     const startedAt = Date.now();
     const baseCount = session.messages.length;
     const handle = activeSessions.start({
-      sessionId, agent, input: message,
+      sessionId, agent, input: images.length ? { role: 'user', content: message, images } : message,
       persist: async (result) => {
         const messages = result?.messages ?? [...agent.history];
         session.messages = messages;
@@ -854,13 +864,13 @@ function sendJson(response: ServerResponse, status: number, body: Record<string,
   response.end(JSON.stringify(body));
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
+async function readJsonBody(request: IncomingMessage, maxBytes = 1_000_000): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     const buffer = chunk as Buffer;
     size += buffer.length;
-    if (size > 1_000_000) return undefined;
+    if (size > maxBytes) return undefined;
     chunks.push(buffer);
   }
   if (size === 0) return undefined;

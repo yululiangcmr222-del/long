@@ -36,6 +36,8 @@ export interface SystemMessage {
 export interface UserMessage {
   role: 'user';
   content: string;
+  /** Image URLs or base64 data URLs for vision-capable models. */
+  images?: string[];
 }
 
 export interface AssistantMessage {

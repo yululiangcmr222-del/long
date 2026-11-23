@@ -128,6 +128,10 @@ async function browseFolder(path) {
   }
 }
 
+let pendingImages = [];
+let readingImages = false;
+let attachmentGeneration = 0;
+
 void init();
 
 async function init() {
@@ -226,6 +230,7 @@ async function switchWorkspace(workspaceId, options = {}) {
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
   if (workspace === undefined) return;
 
+  clearAttachments();
   state.workspaceId = workspaceId;
   state.sessionId = null;
   storage.set('harness-workspace', workspaceId);
@@ -338,6 +343,7 @@ async function openSession(sessionId, options = {}) {
   if (state.busy) return;
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    if (state.sessionId !== sessionId) clearAttachments();
     state.sessionId = sessionId;
     storage.set('harness-session', sessionId);
     dom.sessionTitle.textContent = data.session.title;
@@ -554,9 +560,22 @@ function bindEvents() {
     }
   });
 
+  document.getElementById('attach-image').addEventListener('click', () => {
+    if (!state.busy) document.getElementById('image-input').click();
+  });
+  document.getElementById('image-input').addEventListener('change', (event) => {
+    void addImages([...event.target.files]);
+    event.target.value = '';
+  });
+  dom.input.addEventListener('paste', (event) => {
+    const files = [...(event.clipboardData?.items ?? [])]
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile()).filter(Boolean);
+    if (files.length) { event.preventDefault(); void addImages(files); }
+  });
   dom.input.addEventListener('input', () => {
     resizeInput();
-    dom.send.disabled = state.busy || !dom.input.value.trim();
+    dom.send.disabled = state.busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   });
 
   dom.stop.addEventListener('click', () => {
@@ -578,6 +597,7 @@ function bindEvents() {
   dom.newSession.addEventListener('click', () => {
     void (async () => {
       if (state.busy) return;
+      clearAttachments();
       state.sessionId = null;
       storage.set('harness-session', '');
       clearConversation();
@@ -653,7 +673,8 @@ function resizeInput() {
 
 function setBusy(busy) {
   state.busy = busy;
-  dom.send.disabled = busy || !dom.input.value.trim();
+  renderImagePreviews();
+  dom.send.disabled = busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   document.querySelector('.main').classList.toggle('is-busy', busy);
   for (const control of [dom.newSession, dom.workspaceSelect, dom.workspaceToggle, dom.workspaceRemove, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open'), document.getElementById('browse-workspace')]) control.disabled = busy;
   for (const control of dom.workspaceForm.elements) control.disabled = busy;
@@ -672,14 +693,71 @@ function showStatus(text, isError) {
 /* conversation                                                        */
 /* ------------------------------------------------------------------ */
 
+function clearAttachments() {
+  attachmentGeneration++;
+  pendingImages = [];
+  renderImagePreviews();
+}
+
+function renderImagePreviews() {
+  const container = document.getElementById('image-previews');
+  container.replaceChildren();
+  document.getElementById('attach-image').disabled = state.busy || readingImages || pendingImages.length >= 4;
+  pendingImages.forEach((url, index) => {
+    const tile = document.createElement('div');
+    tile.className = 'attachment-tile';
+    const button = document.createElement('button');
+    button.className = 'attachment-remove';
+    button.type = 'button';
+    button.textContent = '×';
+    button.disabled = state.busy || readingImages;
+    button.title = '移除图片';
+    button.setAttribute('aria-label', '移除图片');
+    const image = document.createElement('img');
+    image.src = url;
+    image.alt = '待发送截图';
+    tile.append(image, button);
+    button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
+    container.append(tile);
+  });
+  dom.send.disabled = state.busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+}
+
+async function addImages(files) {
+  if (state.busy || readingImages) return;
+  const generation = attachmentGeneration;
+  readingImages = true;
+  renderImagePreviews();
+  try {
+    const added = [];
+    if (pendingImages.length + files.length > 4) throw new Error('最多发送 4 张图片。');
+    for (const file of files) {
+      if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
+        throw new Error('请选择不超过 5 MiB 的 PNG/JPEG/WebP/GIF 图片。');
+      }
+      added.push(await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('图片读取失败。'));
+        reader.readAsDataURL(file);
+      }));
+    }
+    if (generation === attachmentGeneration && !state.busy) pendingImages.push(...added);
+  } catch (error) { showStatus(error.message, true); }
+  finally { readingImages = false; renderImagePreviews(); }
+}
+
 async function send(text) {
   const message = text.trim();
-  if (message === '' || state.busy) return;
+  if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
+  const images = [...pendingImages];
   if (state.workspaceId === null) return;
 
   setBusy(true);
   hideEmpty();
-  appendUserMessage(message);
+  appendUserMessage(message, images);
+  pendingImages = [];
+  renderImagePreviews();
   dom.input.value = '';
   resizeInput();
   dom.usage.textContent = '';
@@ -690,6 +768,8 @@ async function send(text) {
     } catch (error) {
       showNotice(appendSystemNotice(), `创建会话失败：${error.message}`, true);
       dom.input.value = message;
+      pendingImages = images;
+      renderImagePreviews();
       resizeInput();
       setBusy(false);
       return;
@@ -699,14 +779,14 @@ async function send(text) {
   const view = createAssistantView(dom.modelSelect.value || state.defaultModel);
   startElapsed(view);
   if (state.sessions.length === 1) {
-    dom.sessionTitle.textContent = message.length > 40 ? `${message.slice(0, 40)}…` : message;
+    dom.sessionTitle.textContent = message.length > 40 ? `${message.slice(0, 40)}…` : (message || '图片消息');
   }
 
   state.controller = new AbortController();
   setBusy(true);
 
   try {
-    for await (const event of streamChat(message, state.controller.signal)) {
+    for await (const event of streamChat(message, state.controller.signal, images)) {
       handleEvent(event, view);
       if (event.type === 'done') break;
     }
@@ -715,6 +795,12 @@ async function send(text) {
       view.aborted = true;
     } else {
       showNotice(view, `请求失败：${error instanceof Error ? error.message : String(error)}`, true);
+      if (error.rejected) {
+        dom.input.value = message;
+        pendingImages = images;
+        resizeInput();
+        renderImagePreviews();
+      }
     }
   } finally {
     finalizeView(view);
@@ -740,11 +826,11 @@ async function refreshSessions() {
   }
 }
 
-async function* streamChat(message, signal) {
+async function* streamChat(message, signal, images) {
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId: state.sessionId, message }),
+    body: JSON.stringify({ sessionId: state.sessionId, message, images }),
     signal,
   });
 
@@ -756,7 +842,9 @@ async function* streamChat(message, signal) {
     } catch {
       /* keep the status text */
     }
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.rejected = true;
+    throw error;
   }
   if (!response.body) throw new Error('响应没有可读的流。');
 
@@ -819,12 +907,20 @@ function hideEmpty() {
   dom.empty.hidden = true;
 }
 
-function appendUserMessage(text) {
+function appendUserMessage(text, images = []) {
   const article = document.createElement('article');
   article.className = 'msg user';
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   bubble.textContent = text;
+  for (const url of Array.isArray(images) ? images : []) {
+    if (typeof url !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,/.test(url)) continue;
+    const image = document.createElement('img');
+    image.className = 'message-image';
+    image.src = url;
+    image.alt = '用户发送的图片';
+    bubble.append(image);
+  }
   article.append(bubble);
   dom.messages.append(article);
   scrollToBottom(true);
@@ -895,7 +991,7 @@ function renderHistory(messages, runs = [], model = '') {
 
   for (const [index, message] of messages.entries()) {
     if (message.role === 'user') {
-      appendUserMessage(message.content);
+      appendUserMessage(message.content, message.images);
       continue;
     }
     if (message.role === 'assistant') {

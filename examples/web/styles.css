@@ -1129,3 +1129,16 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
   border-radius: 5px;
   outline: none;
 }
+
+/* Screenshot attachments: quiet toolbar action, removable thumbnail cards. */
+.attachment-trigger { flex: 0 0 auto; color: var(--muted); }
+.attachment-trigger:hover { color: var(--text); background: var(--surface-strong); }
+.attachment-trigger svg { display: block; }
+.image-previews { display: flex; gap: 10px; flex-wrap: wrap; }
+.image-previews:not(:empty) { padding: 12px 14px 2px; }
+.attachment-tile { position: relative; width: 76px; height: 64px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-strong); }
+.attachment-tile img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+.attachment-remove { position: absolute; top: -7px; right: -7px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; box-shadow: 0 2px 5px rgb(0 0 0 / 10%); }
+.attachment-remove:hover { color: var(--danger); }
+.attachment-remove:focus-visible, .attachment-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.message-image { display: block; max-width: min(100%, 480px); max-height: 360px; object-fit: contain; margin-top: 8px; border-radius: 8px; }

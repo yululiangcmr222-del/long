@@ -641,3 +641,21 @@ describe('workspace + tool configuration', () => {
     assert.equal(resolveToolSelection({}, { HARNESS_PROFILE: 'nope' }).profile, 'full');
   });
 });
+
+test('screenshot-only messages persist and invalid attachments are rejected', async () => {
+  const server = await startServer();
+  try {
+    const { workspaces } = await (await fetch(server.baseUrl + '/api/workspaces')).json();
+    const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+    for (const images of [['data:image/svg+xml;base64,AAAA'], ['https://example.com/a.png'], [123], Array(5).fill('data:image/png;base64,AAAA')]) {
+      assert.equal((await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, images })).status, 400);
+    }
+    const images = ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII='];
+    const response = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: '', images });
+    assert.equal(response.status, 200);
+    await response.text();
+    const stored = await (await fetch(server.baseUrl + '/api/sessions/' + session.id)).json();
+    assert.deepEqual(stored.messages.find((m: { role: string }) => m.role === 'user').images, images);
+    assert.equal(stored.session.title, '图片消息');
+  } finally { await server.close(); }
+});

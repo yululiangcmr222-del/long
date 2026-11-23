@@ -15,7 +15,7 @@ export interface RunHandle {
 export interface StartRunOptions {
   sessionId: string;
   agent: Agent;
-  input: string;
+  input: Parameters<Agent['run']>[0];
   /** Required persistence barrier; undefined result means the generator threw. */
   persist: (result: RunResult | undefined) => Promise<void>;
 }

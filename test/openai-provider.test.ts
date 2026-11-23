@@ -451,3 +451,13 @@ describe('wire helpers', () => {
     assert.equal(mapFinishReason('something_new'), undefined);
   });
 });
+
+ test('maps screenshot attachments without changing plain text messages', () => {
+  const url = 'data:image/png;base64,aGVsbG8=';
+  assert.deepEqual(toWireMessages([{ role: 'user', content: '看图', images: [url] }]), [
+    { role: 'user', content: [{ type: 'text', text: '看图' }, { type: 'image_url', image_url: { url } }] },
+  ]);
+  assert.deepEqual(toWireMessages([{ role: 'user', content: '', images: [url] }]), [
+    { role: 'user', content: [{ type: 'image_url', image_url: { url } }] },
+  ]);
+});
