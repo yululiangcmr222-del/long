@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -95,6 +95,32 @@ function parseEvents(body: string): StreamEvent[] {
 }
 
 describe('chat server: run limits', () => {
+  test('outer watchdog leaves cleanup time beyond the execution tools 120s limit', () => {
+    const source = readFileSync(new URL('../examples/chat-server.ts', import.meta.url), 'utf8');
+    const timeout = source.match(/toolTimeoutMs: ([\d_]+)/)?.[1];
+    assert.ok(timeout);
+    assert.ok(Number(timeout.replaceAll('_', '')) > 120_000);
+  });
+
+  test('acknowledgement rejects cross-site, non-JSON, unconfirmed and stale requests', async () => {
+    const server = await startServer();
+    try {
+      const rejectedHeaders: Record<string, string>[] = [
+        { origin: 'https://evil.invalid', 'content-type': 'application/json' },
+        { 'content-type': 'text/plain' },
+      ];
+      for (const headers of rejectedHeaders) {
+        const response = await fetch(`${server.baseUrl}/api/runs/acknowledge`, {
+          method: 'POST', headers, body: JSON.stringify({ sessionId: 's', runId: 'stale', confirmed: true }),
+        });
+        assert.equal(response.status, 403);
+      }
+      for (const confirmed of [false, true]) {
+        const response = await api(server.baseUrl, 'POST', '/api/runs/acknowledge', { sessionId: 's', runId: 'stale', confirmed });
+        assert.equal(response.status, 409);
+      }
+    } finally { await server.close(); }
+  });
   test('rejects invalid step budgets before starting', () => {
     for (const maxSteps of [0, -1, 201, 1.5, NaN]) {
       assert.throws(() => createChatServer({ maxSteps }), /1–200/);

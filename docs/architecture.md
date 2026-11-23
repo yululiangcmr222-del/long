@@ -51,7 +51,7 @@ Web / 示例
 - 同 Agent 并发及运行中 push/reset 被拒绝。
 - 工具超时不能证明实际副作用停止；当前保守阻止后续模型调用和同会话新运行。
 - runtime 记录 outcome-unknown/save-failed，Web 查询返回 blockedRun。
-- 阻塞记录只在内存，重启不保留；没有完整恢复/放弃 UI。
+- 阻塞记录只在内存，重启不保留；结果不确定有人工核查后二次确认入口，不自动重跑。保存失败没有解除入口。
 - 文件保存是临时文件 + rename，不是 journal 或掉电耐久保证。
 - 目前不是单一持久历史所有者，Web 仍负责 Agent 组装；完整 AgentSession 未实现。
 

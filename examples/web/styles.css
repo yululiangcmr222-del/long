@@ -434,13 +434,28 @@ body {
   color: var(--text);
 }
 
+.tool .tool-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
+  user-select: text;
+}
+
+.tool .tool-name,
+.tool .tool-status,
+.tool summary::before {
+  flex-shrink: 0;
+}
+
 .tool .tool-status {
   margin-left: auto;
   font-size: 11.5px;
 }
 
-.tool .tool-status[data-state='ok'] {
-  color: var(--ok);
+.tool .tool-status[data-state='pending'] {
+  color: var(--accent);
 }
 
 .tool .tool-status[data-state='error'] {
@@ -551,14 +566,24 @@ body {
   display: none !important;
 }
 
+.tool-trace > summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 0;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tool-trace > summary:hover {
+  color: var(--text);
+}
+
 .tools {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.tools:empty {
-  display: none;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .reasoning {
@@ -1142,3 +1167,33 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
 .attachment-remove:hover { color: var(--danger); }
 .attachment-remove:focus-visible, .attachment-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .message-image { display: block; max-width: min(100%, 480px); max-height: 360px; object-fit: contain; margin-top: 8px; border-radius: 8px; }
+
+.run-activity:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.run-activity::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  align-self: center;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: activity-pulse 1.6s ease-in-out infinite alternate;
+}
+.run-quiet { color: var(--muted); font-size: 12px; }
+@keyframes activity-pulse { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .run-activity::before { animation: none; } }

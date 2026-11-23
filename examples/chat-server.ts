@@ -241,7 +241,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       ...(selected ? { extra: modelExtra(selected.model, session.thinking), ...(selected.model.temperature !== undefined ? { temperature: selected.model.temperature } : {}) } : {}),
       tools: toolsFor(workspace),
       maxSteps,
-      toolTimeoutMs: 60_000,
+      // Execution tools allow up to 120s; leave 10s for process-tree cleanup.
+      toolTimeoutMs: 130_000,
     });
     agent.push({ role: 'system', content: systemFor(workspace) + projectContext });
     if (session.messages.length > 0) agent.push(...session.messages.filter((message) => message.role !== 'system'));
@@ -454,6 +455,27 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         sendJson(response, 200, { session: toMeta(record) });
         return;
       }
+    }
+
+    if (path === '/api/runs/acknowledge' && request.method === 'POST') {
+      const host = request.headers.host ?? '';
+      const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
+      const origin = request.headers.origin;
+      if (!['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '') ||
+          (origin !== undefined && origin !== `http://${host}`) || request.headers['sec-fetch-site'] === 'cross-site' ||
+          request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
+        sendJson(response, 403, { error: '只允许本地同源 JSON 请求。' });
+        return;
+      }
+      const body = await readJsonBody(request);
+      const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
+      const runId = typeof body?.['runId'] === 'string' ? body['runId'] : '';
+      if (body?.['confirmed'] !== true || !activeSessions.acknowledgeUnknown(id, runId)) {
+        sendJson(response, 409, { error: '请明确确认已核查副作用；运行标识必须匹配，且仅可解除结果不确定的阻塞。保存失败不能通过此操作解除。' });
+        return;
+      }
+      sendJson(response, 200, { ok: true });
+      return;
     }
 
     if (path === '/api/runs/cancel' && request.method === 'POST') {

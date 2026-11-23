@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const source = await readFile(new URL('../examples/web/app.js', import.meta.url), 'utf8');
+test('unknown outcome requires human confirmation; save failure has no unlock button', async () => {
+  let click: () => Promise<void>;
+  let confirmed = false;
+  const requests: any[] = [];
+  const notices: string[] = [];
+  let buttons = 0;
+  const context = vm.createContext({
+    state: { busy: false, sessionId: 's' },
+    appendSystemNotice: () => ({ article: { append() { buttons++; } } }),
+    showNotice: (_: unknown, text: string) => notices.push(text),
+    document: { createElement: () => ({ addEventListener(_: string, fn: () => Promise<void>) { click = fn; } }) },
+    confirm: () => confirmed,
+    api: async (path: string, options: any) => requests.push({ path, body: JSON.parse(options.body) }),
+    openSession: async () => {}, showStatus() {},
+  });
+  vm.runInContext(source.slice(source.indexOf('function showBlockedRun('), source.indexOf('// Minimal reconnect:')), context);
+  vm.runInContext("showBlockedRun('s', {reason:'save-failed',runId:'r'})", context);
+  assert.equal(buttons, 0);
+  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r'})", context);
+  assert.equal(buttons, 1);
+  await click!();
+  assert.equal(requests.length, 0);
+  confirmed = true;
+  await click!();
+  assert.deepEqual(requests, [{ path: '/api/runs/acknowledge', body: { sessionId: 's', runId: 'r', confirmed: true } }]);
+  assert.match(notices[0]!, /保存失败/);
+  assert.match(notices[1]!, /不要直接重跑/);
+});

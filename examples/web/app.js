@@ -8,6 +8,7 @@
 
 import { renderMarkdown } from './markdown.js';
 import { bindModelSettings } from './model-settings.js';
+import { createRunProgress, describeRunProgress, describeToolTarget, updateRunProgress } from './run-progress.js';
 
 const dom = {
   sidebar: document.getElementById('sidebar'),
@@ -359,10 +360,38 @@ async function openSession(sessionId, options = {}) {
     renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
     renderSessionList();
     if (options.quiet !== true) setSidebarOpen(false);
+    showBlockedRun(sessionId, data.blockedRun);
     if (data.activeRun) void observeRunningSession(sessionId);
   } catch (error) {
     showStatus(`打开会话失败：${error.message}`, true);
   }
+}
+
+function showBlockedRun(sessionId, blockedRun) {
+  if (!blockedRun) return;
+  const view = appendSystemNotice();
+  const unknown = blockedRun.reason === 'outcome-unknown';
+  showNotice(view, unknown
+    ? '工具超时，执行结果不确定。请先检查相关进程是否停止、文件或外部操作是否已生效；不要直接重跑旧命令。'
+    : '会话保存失败，结果可能未可靠保存。请先检查存储状态；此处不能直接解除保护。', true);
+  if (!unknown) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'button ghost';
+  button.textContent = '已人工核查，允许继续';
+  button.addEventListener('click', async () => {
+    if (state.busy || state.sessionId !== sessionId || !confirm('确认已检查相关进程和副作用，可以安全继续？此操作不会重跑旧命令，也不能撤销已发生的操作。')) return;
+    button.disabled = true;
+    try {
+      await api('/api/runs/acknowledge', { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
+      await openSession(sessionId, { quiet: true });
+      showStatus('保护已解除。请说明下一步；旧命令不会自动重跑。');
+    } catch (error) {
+      button.disabled = false;
+      showStatus(`解除失败：${error.message}`, true);
+    }
+  });
+  view.article.append(button);
 }
 
 // Minimal reconnect: poll status, then reload committed history. No delta replay yet.
@@ -374,6 +403,7 @@ async function observeRunningSession(sessionId) {
       if (!data.activeRun) {
         renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
         dom.sessionTitle.textContent = data.session.title;
+        showBlockedRun(sessionId, data.blockedRun);
         return;
       }
       showStatus(data.activeRun.cancelling ? '正在停止…' : '任务仍在运行，等待结果…');
@@ -762,11 +792,15 @@ async function send(text) {
   resizeInput();
   dom.usage.textContent = '';
 
+  const view = createAssistantView(dom.modelSelect.value || state.defaultModel);
+  view.progress = createRunProgress(state.sessionId === null);
+  startElapsed(view);
   if (state.sessionId === null) {
     try {
       await createSession();
     } catch (error) {
-      showNotice(appendSystemNotice(), `创建会话失败：${error.message}`, true);
+      showNotice(view, `创建会话失败：${error.message}`, true);
+      finalizeView(view);
       dom.input.value = message;
       pendingImages = images;
       renderImagePreviews();
@@ -776,14 +810,14 @@ async function send(text) {
     }
   }
 
-  const view = createAssistantView(dom.modelSelect.value || state.defaultModel);
-  startElapsed(view);
+  view.progress.phase = '正在连接';
+  view.lastActivity = performance.now();
+  paintProgress(view);
   if (state.sessions.length === 1) {
     dom.sessionTitle.textContent = message.length > 40 ? `${message.slice(0, 40)}…` : (message || '图片消息');
   }
 
   state.controller = new AbortController();
-  setBusy(true);
 
   try {
     for await (const event of streamChat(message, state.controller.signal, images)) {
@@ -949,8 +983,14 @@ function createAssistantView(model) {
   reasoningText.className = 'reasoning-text';
   reasoning.append(reasoningSummary, reasoningText);
 
+  const trace = document.createElement('details');
+  trace.className = 'tool-trace';
+  trace.hidden = true;
+  trace.open = true;
+  const traceSummary = document.createElement('summary');
   const tools = document.createElement('div');
   tools.className = 'tools';
+  trace.append(traceSummary, tools);
 
   const body = document.createElement('div');
   body.className = 'markdown streaming';
@@ -960,7 +1000,17 @@ function createAssistantView(model) {
   stats.className = 'stats';
   stats.hidden = true;
 
-  article.append(head, reasoning, tools, body, stats);
+  const activity = document.createElement('div');
+  activity.className = 'run-activity';
+  activity.hidden = true;
+  const phase = document.createElement('span');
+  phase.setAttribute('role', 'status');
+  const quiet = document.createElement('span');
+  quiet.className = 'run-quiet';
+  quiet.hidden = true;
+  quiet.textContent = '暂未收到新事件，仍在等待';
+  activity.append(phase, quiet);
+  article.append(head, activity, reasoning, trace, body, stats);
   dom.messages.append(article);
   scrollToBottom(true);
 
@@ -971,9 +1021,16 @@ function createAssistantView(model) {
     model: model ?? '',
     reasoning,
     reasoningText,
+    trace,
+    traceSummary,
     tools,
     body,
     stats,
+    activity,
+    phase,
+    quiet,
+    progress: null,
+    lastActivity: 0,
     text: '',
     reasoningBuffer: '',
     toolCards: new Map(),
@@ -986,43 +1043,56 @@ function createAssistantView(model) {
 
 function renderHistory(messages, runs = [], model = '') {
   dom.messages.replaceChildren();
-  const cards = new Map();
   const runByIndex = new Map(runs.map((run) => [run.messageIndex, run]));
+  let view;
+  const finishHistoryView = () => {
+    if (!view) return;
+    settleToolCards(view);
+    if (view.text !== '') {
+      view.body.innerHTML = renderMarkdown(view.text);
+      decorateCodeBlocks(view.body);
+    }
+    view = undefined;
+  };
 
   for (const [index, message] of messages.entries()) {
     if (message.role === 'user') {
+      finishHistoryView();
       appendUserMessage(message.content, message.images);
       continue;
     }
     if (message.role === 'assistant') {
+      if (view?.historyRunEnded) finishHistoryView();
       const hasText = typeof message.content === 'string' && message.content.trim() !== '';
       const calls = Array.isArray(message.toolCalls) ? message.toolCalls : [];
-      if (!hasText && calls.length === 0 && !message.reasoning) continue;
-
       const run = runByIndex.get(index);
+      if (!hasText && calls.length === 0 && !message.reasoning && !view) continue;
       // The model can change mid-session; an old answer keeps the model that
       // actually produced it.
-      const view = createAssistantView(run?.model ?? model);
-      view.finalized = true;
-      view.meta.textContent = run?.model ?? model;
-      view.body.classList.remove('streaming');
-      if (hasText) {
-        view.body.innerHTML = renderMarkdown(message.content);
-        decorateCodeBlocks(view.body);
+      if (!view) {
+        view = createAssistantView(run?.model ?? model);
+        view.finalized = true;
+        view.meta.textContent = view.model;
+        view.body.classList.remove('streaming');
       }
+      if (hasText) view.text += `${view.text ? '\n\n' : ''}${message.content}`;
       if (typeof message.reasoning === 'string' && message.reasoning !== '') {
         view.reasoning.hidden = false;
-        view.reasoningText.textContent = message.reasoning;
+        view.reasoningBuffer += `${view.reasoningBuffer ? '\n\n' : ''}${message.reasoning}`;
+        view.reasoningText.textContent = view.reasoningBuffer;
       }
-      for (const call of calls) {
-        const entry = addToolCard(view, call);
-        cards.set(call.id, entry);
+      for (const call of calls) addToolCard(view, call);
+      if (run !== undefined) {
+        view.meta.textContent = run.model ?? model;
+        renderStats(view, run);
+        paintToolTrace(view, run.durationMs);
+        // A terminal tool call can still have a following result message.
+        view.historyRunEnded = true;
       }
-      if (run !== undefined) renderStats(view, run);
       continue;
     }
     if (message.role === 'tool') {
-      const entry = cards.get(message.toolCallId);
+      const entry = view?.toolCards.get(message.toolCallId);
       if (entry !== undefined) {
         updateToolCard(entry, {
           isError: message.isError === true,
@@ -1032,6 +1102,7 @@ function renderHistory(messages, runs = [], model = '') {
       }
     }
   }
+  finishHistoryView();
 
   const lastRun = runs[runs.length - 1];
   if (lastRun !== undefined) dom.usage.textContent = describeRun(lastRun).join(' · ');
@@ -1041,13 +1112,24 @@ function renderHistory(messages, runs = [], model = '') {
   scrollToBottom(true);
 }
 
+function paintProgress(view) {
+  if (view.progress === null) return;
+  const label = describeRunProgress(view.progress);
+  if (view.phase.textContent !== label) view.phase.textContent = label;
+}
+
 /** Elapsed-time readout in the message header while a run is streaming. */
 function startElapsed(view) {
   if (view.startedAt !== 0 || view.finalized) return;
   view.startedAt = performance.now();
+  view.lastActivity = view.startedAt;
+  view.activity.hidden = false;
+  paintProgress(view);
   const paint = () => {
     if (view.finalized) return;
-    const elapsed = formatDuration(performance.now() - view.startedAt);
+    const now = performance.now();
+    const elapsed = formatDuration(now - view.startedAt);
+    view.quiet.hidden = now - view.lastActivity < 12_000;
     view.meta.textContent = view.model === '' ? elapsed : `${view.model} · ${elapsed}`;
   };
   paint();
@@ -1057,6 +1139,7 @@ function startElapsed(view) {
 function stopElapsed(view) {
   if (view.ticker !== 0) clearInterval(view.ticker);
   view.ticker = 0;
+  view.activity.hidden = true;
   view.meta.textContent = view.model;
 }
 
@@ -1105,6 +1188,12 @@ const FINISH_LABELS = {
 };
 
 function handleEvent(event, view) {
+  view.lastActivity = performance.now();
+  view.quiet.hidden = true;
+  if (view.progress !== null) {
+    updateRunProgress(view.progress, event);
+    paintProgress(view);
+  }
   switch (event.type) {
     case 'step-start': {
       if (event.step > 1 && view.text !== '' && !view.text.endsWith('\n')) view.text += '\n\n';
@@ -1125,14 +1214,14 @@ function handleEvent(event, view) {
       break;
     }
     case 'tool-call': {
-      const entry = addToolCard(view, event.call);
-      view.toolCards.set(event.call.id, entry);
+      addToolCard(view, event.call);
       scrollToBottom(false);
       break;
     }
     case 'tool-result': {
       const entry = view.toolCards.get(event.result.call.id) ?? addToolCard(view, event.result.call);
       updateToolCard(entry, event.result);
+      paintToolTrace(view);
       scrollToBottom(false);
       break;
     }
@@ -1149,7 +1238,20 @@ function handleEvent(event, view) {
   }
 }
 
+function paintToolTrace(view, durationMs = view.toolTraceDuration) {
+  view.toolTraceDuration = durationMs;
+  if (view.toolCards.size === 0) return;
+  const failed = [...view.toolCards.values()].filter(({ status }) => status.dataset.state === 'error').length;
+  view.traceSummary.textContent = [
+    `${view.toolCards.size} 次工具调用`,
+    failed ? `${failed} 次失败` : '',
+    typeof durationMs === 'number' ? `耗时 ${formatDuration(durationMs)}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
 function addToolCard(view, call) {
+  const existing = view.toolCards.get(call.id);
+  if (existing) return existing;
   const card = document.createElement('details');
   card.className = 'tool';
   card.dataset.callId = call.id;
@@ -1160,8 +1262,14 @@ function addToolCard(view, call) {
   name.textContent = call.name;
   const status = document.createElement('span');
   status.className = 'tool-status';
-  status.textContent = '运行中…';
-  summary.append(name, status);
+  status.dataset.state = 'pending';
+  status.textContent = '等待返回…';
+  const target = document.createElement('span');
+  target.className = 'tool-target';
+  target.textContent = describeToolTarget(call);
+  target.title = target.textContent;
+  target.hidden = target.textContent === '';
+  summary.append(name, target, status);
 
   const args = document.createElement('pre');
   args.textContent = JSON.stringify(call.arguments ?? {}, null, 2);
@@ -1172,7 +1280,11 @@ function addToolCard(view, call) {
   card.append(summary, args, output);
   view.tools.append(card);
 
-  return { card, status, output };
+  const entry = { status, output };
+  view.toolCards.set(call.id, entry);
+  view.trace.hidden = false;
+  paintToolTrace(view);
+  return entry;
 }
 
 function updateToolCard(entry, result) {
@@ -1182,10 +1294,20 @@ function updateToolCard(entry, result) {
     : `完成${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`;
   entry.output.hidden = false;
   entry.output.textContent = String(result.content ?? '');
-  if (result.isError) entry.card.open = true;
+}
+
+function settleToolCards(view) {
+  for (const { status } of view.toolCards.values()) {
+    if (status.dataset.state === 'pending') {
+      status.dataset.state = 'missing';
+      status.textContent = '未收到结果';
+    }
+  }
+  paintToolTrace(view);
 }
 
 function applyResult(view, result) {
+  paintToolTrace(view, result.durationMs);
   if (result.aborted) view.aborted = true;
   if (typeof result.error === 'string' && result.error !== '') {
     showNotice(view, `运行出错：${result.error}`, true);
@@ -1241,6 +1363,10 @@ function finalizeView(view) {
   // line, so the answer does not look like it finished instantly.
   if (view.stats.hidden && view.startedAt !== 0) {
     renderStats(view, { durationMs: performance.now() - view.startedAt });
+  }
+  settleToolCards(view);
+  if (view.toolTraceDuration === undefined && view.startedAt !== 0) {
+    paintToolTrace(view, performance.now() - view.startedAt);
   }
   stopElapsed(view);
 

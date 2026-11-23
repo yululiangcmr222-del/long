@@ -31,6 +31,13 @@ export class AgentRuntime {
     return state && { ...state };
   }
 
+  /** Explicit human acknowledgement, not proof that external effects stopped. */
+  acknowledgeUnknown(sessionId: string, runId: string): boolean {
+    const blocked = this.blocked.get(sessionId);
+    if (this.runs.has(sessionId) || blocked?.runId !== runId || blocked.reason !== 'outcome-unknown') return false;
+    return this.blocked.delete(sessionId);
+  }
+
   get size(): number { return this.runs.size; }
   has(sessionId: string): boolean { return this.runs.has(sessionId); }
   get(sessionId: string): ActiveRun | undefined {
