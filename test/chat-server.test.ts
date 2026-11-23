@@ -137,7 +137,7 @@ describe('chat server: static + info', () => {
       assert.match(page.headers.get('content-type') ?? '', /text\/html/);
       const html = await page.text();
       assert.match(html, /Long · Agent 工作台/);
-      for (const id of ['workspace-select', 'session-search', 'sidebar-backdrop', 'jump-bottom', 'model-select', 'stop']) {
+      for (const id of ['workspace-toggle', 'current-project', 'session-search', 'sidebar-backdrop', 'jump-bottom', 'model-select', 'stop']) {
         assert.match(html, new RegExp(`id="${id}"`));
       }
 
@@ -519,10 +519,19 @@ describe('chat server: run stats', () => {
       await pending;
 
       const status = await (await fetch(`${baseUrl}/api/sessions/${session.id}`)).json() as {
-        activeRun: { runId: string; cancelling: boolean };
+        activeRun: { runId: string; cancelling: boolean; preview: { input: { content: string }; events: { type: string }[] } };
       };
       assert.ok(status.activeRun);
+      assert.equal(status.activeRun.preview.input.content, 'disconnect me');
+      assert.ok(status.activeRun.preview.events.some((event) => event.type === 'step-start'));
       assert.equal(status.activeRun.cancelling, false, 'disconnect must not abort execution');
+      const workspaceId = workspaces.workspaces[0]?.id;
+      const listing = await (await fetch(`${baseUrl}/api/sessions?workspaceId=${workspaceId}`)).json() as { sessions: { id: string; running: boolean }[] };
+      assert.equal(listing.sessions.find((entry) => entry.id === session.id)?.running, true);
+      const otherDirectory = mkdtempSync(join(tmpdir(), 'harness-other-'));
+      temporaryDirs.push(otherDirectory);
+      assert.equal((await api(baseUrl, 'POST', '/api/workspaces', { path: otherDirectory })).status, 200);
+      assert.equal((await api(baseUrl, 'DELETE', `/api/workspaces/${workspaceId}`)).status, 409);
       const stale = await api(baseUrl, 'POST', '/api/runs/cancel', { sessionId: session.id, runId: 'stale' });
       assert.equal(stale.status, 409);
       if (cancel) {

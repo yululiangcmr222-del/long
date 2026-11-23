@@ -163,6 +163,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   const settingsToken = randomUUID();
   let settingsSaving = false;
   const activeSessions = new AgentRuntime();
+  // Process-local UI replay, discarded after persistence; never used to rerun tools.
+  const liveViews = new Map<string, { input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   const ready = Promise.all([
     registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace)),
     settings.load(),
@@ -444,6 +446,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         sendJson(response, 400, { error: '至少保留一个工作区。' });
         return;
       }
+      const sessions = await store.list(id);
+      if (sessions.some((session) => activeSessions.has(session.id))) {
+        sendJson(response, 409, { error: '项目仍有任务运行，请结束后再移除。' });
+        return;
+      }
       await registry.remove(id);
       toolsByWorkspace.delete(id);
       sendJson(response, 200, { ok: true });
@@ -457,7 +464,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           sendJson(response, 400, { error: 'workspaceId is required.' });
           return;
         }
-        sendJson(response, 200, { sessions: await store.list(workspaceId) });
+        const sessions = await store.list(workspaceId);
+        sendJson(response, 200, { sessions: sessions.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }
       if (request.method === 'POST') {
@@ -544,7 +552,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           messages: record.messages,
           runs: record.runs ?? [],
           blockedRun: activeSessions.getBlocked(id) ?? null,
-          activeRun: active ? { runId: active.runId, cancelling: active.cancelling } : null,
+          activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
         };
         sendJson(response, 200, { ...snapshot, contextBudget: await contextBudgetFor(record) });
         return;
@@ -663,6 +671,10 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       return;
     }
     // Loading instructions yields: recheck admission before starting the run.
+    if (!registry.get(session.workspaceId)) {
+      sendJson(response, 409, { error: 'workspace not found.' });
+      return;
+    }
     if (settingsSaving || activeSessions.has(sessionId)) {
       sendJson(response, 409, { error: '配置正在保存或会话正在运行。' });
       return;
@@ -697,6 +709,20 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       },
     });
 
+    const preview = { input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
+    liveViews.set(sessionId, preview);
+    // shortcut: retain up to 4 MiB per active run; use a journal for larger replay.
+    const stopPreview = handle.subscribe((event) => {
+      if (event.type === 'done' || preview.truncated) return;
+      const item = toClientEvent(event, Date.now() - startedAt);
+      const bytes = Buffer.byteLength(JSON.stringify(item));
+      if (preview.bytes + bytes > 4 * 1024 * 1024) { preview.truncated = true; return; }
+      preview.bytes += bytes;
+      const last = preview.events.at(-1);
+      if ((item['type'] === 'text-delta' || item['type'] === 'reasoning-delta') && last?.['type'] === item['type']) {
+        last['text'] = String(last['text']) + String(item['text']);
+      } else preview.events.push(item);
+    });
     response.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
@@ -719,6 +745,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         writeEvent(response, { type: 'error', message: '运行或会话保存失败，结果可能未可靠保存。' });
       }
     } finally {
+      stopPreview();
+      liveViews.delete(sessionId);
       unsubscribe();
       response.off('close', unsubscribe);
       if (!response.writableEnded && !response.destroyed) response.end();

@@ -19,7 +19,7 @@ test('unknown outcome requires human confirmation; save failure has no unlock bu
     api: async (path: string, options: any) => requests.push({ path, body: JSON.parse(options.body) }),
     openSession: async () => {}, showStatus() {},
   });
-  vm.runInContext(source.slice(source.indexOf('function showBlockedRun('), source.indexOf('// Minimal reconnect:')), context);
+  vm.runInContext(source.slice(source.indexOf('function showBlockedRun('), source.indexOf('// Restore the active run')), context);
   vm.runInContext("showBlockedRun('s', {reason:'save-failed',runId:'r'})", context);
   assert.equal(buttons, 0);
   vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r'})", context);

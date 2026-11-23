@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
+function functionSource(name: string): string {
+  const start = source.search(new RegExp(`(?:async )?function ${name}\\(`));
+  assert.ok(start >= 0);
+  const end = source.indexOf('\n}', start) + 2;
+  return source.slice(start, end);
+}
+
+test('sidebar keeps one primary new-chat entry and project actions in menus', () => {
+  const html = readFileSync(new URL('../examples/web/index.html', import.meta.url), 'utf8');
+  assert.equal((html.match(/id="new-session"/g) ?? []).length, 1);
+  assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId))"));
+  const render = functionSource('renderSessionList');
+  assert.ok(render.includes("{ label: '新建会话', disabled: state.creatingSession, action: () => newSession(workspace.id) }"));
+  assert.ok(!render.includes('project-new'));
+});
+
+test('leaving a running view disconnects its stream without cancelling the server task', () => {
+  let aborted = 0;
+  const state = { sessionRequest: 4, controller: { abort: () => aborted++ }, busy: true };
+  runInNewContext(`${functionSource('leaveCurrentView')}\nleaveCurrentView();`, {
+    state, setBusy: (busy: boolean) => { state.busy = busy; },
+  });
+  assert.equal(aborted, 1);
+  assert.equal(state.sessionRequest, 5);
+  assert.equal(state.controller, null);
+  assert.equal(state.busy, false);
+});
+
+test('a stale running-session poll cannot render or unlock the new view', async () => {
+  let resolve!: (value: unknown) => void;
+  const pending = new Promise((done) => { resolve = done; });
+  const state = { sessionRequest: 1, sessionId: 'a' };
+  const busy: boolean[] = [];
+  const unexpected = () => assert.fail('stale poll changed the view');
+  const polling = runInNewContext(`${functionSource('observeRunningSession')}\nobserveRunningSession('a');`, {
+    state, api: () => pending, setBusy: (value: boolean) => busy.push(value),
+    refreshSessions: () => {}, renderHistory: unexpected, renderSessionOverview: unexpected,
+    showNotice: unexpected, appendSystemNotice: unexpected, showStatus: unexpected,
+  });
+  state.sessionRequest++;
+  state.sessionId = 'b';
+  resolve({ activeRun: null });
+  await polling;
+  assert.deepEqual(busy, [true]);
+});
+
+test('reconnecting restores generated text without submitting another task', async () => {
+  const state = { sessionRequest: 1, sessionId: 'a', defaultModel: 'test' };
+  const events: unknown[] = [];
+  const inputs: string[] = [];
+  let calls = 0;
+  let notices = 0;
+  await runInNewContext(`${functionSource('observeRunningSession')}\nobserveRunningSession('a');`, {
+    state, api: async () => {
+      calls++;
+      return { session: { title: 'test' }, activeRun: calls <= 4 ? {
+        preview: { bytes: Math.min(calls, 2) * 10, truncated: calls >= 3, input: { content: 'hello' }, events: [{ type: 'text-delta', text: calls === 1 ? 'partial answer' : 'partial answer continued' }] },
+      } : null };
+    },
+    setBusy() {}, refreshSessions() {}, renderHistory() {}, renderSessionOverview() {},
+    showBlockedRun() {}, showStatus() {}, showNotice: () => notices++, dom: { sessionTitle: {} },
+    appendUserMessage: (text: string) => inputs.push(text),
+    createAssistantView: () => ({}), createRunProgress: () => ({}),
+    hideEmpty() {}, startElapsed() {}, stopElapsed() {},
+    handleEvent: (event: unknown) => events.push(event),
+    setTimeout: (callback: () => void) => callback(),
+  });
+  assert.deepEqual(inputs, ['hello']);
+  assert.equal(JSON.stringify(events), JSON.stringify([{ type: 'text-delta', text: 'partial answer' }, { type: 'text-delta', text: ' continued' }]));
+  assert.equal(calls, 5);
+  assert.equal(notices, 1, 'truncation with unchanged bytes must be reported exactly once');
+});
+
+test('new chat belongs to its project and clears the previous view without cancelling execution', () => {
+  const state = {
+    creatingSession: false, workspaces: [{ id: 'b', name: 'Beta', path: '/b' }],
+    workspaceId: 'a', sessionId: 'old', sessions: [],
+    sessionGroups: new Map([['b', []]]), collapsedWorkspaces: new Set(['b']),
+  };
+  const saved = new Map();
+  let left = 0;
+  let cleared = 0;
+  const dom = { currentProject: { textContent: '', title: '' }, input: { focus() {} } };
+  runInNewContext(`${functionSource('newSession')}\nnewSession('b');`, {
+    state, dom, storage: { set: (key: string, value: string) => saved.set(key, value) },
+    leaveCurrentView: () => left++, clearConversation: () => cleared++,
+    clearAttachments() {}, renderSessionList() {}, setSidebarOpen() {}, showStatus() {},
+  });
+  assert.equal(left, 1);
+  assert.equal(cleared, 1);
+  assert.equal(state.workspaceId, 'b');
+  assert.equal(state.sessionId, null);
+  assert.equal(saved.get('harness-workspace'), 'b');
+  assert.equal(dom.currentProject.textContent, 'Beta');
+  assert.equal(state.collapsedWorkspaces.has('b'), false);
+});
+
+test('sidebar refresh loads every directory and preserves the selected directory', async () => {
+  const state = {
+    sessionsRequest: 0, workspaces: [{ id: 'a' }, { id: 'b' }], workspaceId: 'b',
+    sessionId: 'b1', sessions: [] as { id: string }[], sessionGroups: new Map(),
+  };
+  const dom = { sessionTitle: { textContent: '' } };
+  let renders = 0;
+  await runInNewContext(`${functionSource('refreshSessions')}\nrefreshSessions();`, {
+    state, dom, renderSessionList: () => renders++,
+    api: async (url: string) => {
+      const id = new URL(url, 'http://localhost').searchParams.get('workspaceId');
+      return { sessions: [{ id: `${id}1`, workspaceId: id, title: id }] };
+    },
+  });
+  assert.equal(state.sessionGroups.size, 2);
+  assert.equal(state.sessions[0]?.id, 'b1');
+  assert.equal(dom.sessionTitle.textContent, 'b');
+  assert.equal(renders, 1);
+});
