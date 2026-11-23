@@ -1140,6 +1140,7 @@ function createAssistantView(model) {
     reasoningBuffer: '',
     toolCards: new Map(),
     finalized: false,
+    renderFrame: 0,
     aborted: false,
     startedAt: 0,
     ticker: 0,
@@ -1304,8 +1305,13 @@ function handleEvent(event, view) {
     }
     case 'text-delta': {
       view.text += event.text;
-      view.body.textContent = view.text;
-      scrollToBottom(false);
+      if (view.renderFrame === 0) {
+        view.renderFrame = requestAnimationFrame(() => {
+          view.renderFrame = 0;
+          view.body.innerHTML = renderMarkdown(view.text, { streaming: true });
+          scrollToBottom(false);
+        });
+      }
       break;
     }
     case 'reasoning-delta': {
@@ -1438,6 +1444,10 @@ function applyResult(view, result) {
 function finalizeView(view) {
   if (view.finalized) return;
   view.finalized = true;
+  if (view.renderFrame !== 0) {
+    cancelAnimationFrame(view.renderFrame);
+    view.renderFrame = 0;
+  }
 
   view.body.classList.remove('streaming');
   if (view.text.trim() === '') {
