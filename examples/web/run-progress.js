@@ -38,7 +38,7 @@ export function updateRunProgress(progress, event) {
   const previous = progress.phase;
   switch (event.type) {
     case 'context-status':
-      progress.phase = event.status === 'start' ? '正在压缩上下文' : '上下文已压缩，等待模型响应';
+      progress.phase = event.status === 'start' ? `压缩中${event.batch ? ` · ${event.batch}/${event.estimated ? '≈' : ''}${event.totalBatches ?? '?'} 批` : ''}` : '等待模型响应';
       break;
     case 'step-start':
       progress.step = event.step;
@@ -72,7 +72,7 @@ export function describeRunProgress(progress, now = Date.now()) {
   const phase = tools.length && progress.phase !== '运行出错'
     ? `${tools.slice(0, 2).join('；')}${tools.length > 2 ? ` 等 ${progress.pending.size} 项` : ''}`
     : progress.phase;
-  const waiting = !tools.length && progress.phase === '等待模型响应';
+  const waiting = !tools.length && (progress.phase === '等待模型响应' || progress.phase.startsWith('压缩中'));
   const elapsed = Math.max(0, Math.floor((now - progress.phaseStartedAt) / 1000));
   return `${phase}${waiting ? ` · ${elapsed}s` : ''}`;
 }

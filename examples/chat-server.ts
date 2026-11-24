@@ -703,12 +703,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         const resolved = settings.resolve(modelUsed);
         if (options.provider === undefined && resolved) session.model = modelKey(resolved.provider.id, resolved.model.id);
         if (result) {
-          const messageIndex = lastAssistantIndex(messages);
+          const assistantIndex = lastAssistantIndex(messages);
+          const messageIndex = assistantIndex >= baseCount ? assistantIndex : messages.length - 1;
           if (messageIndex >= baseCount) {
             session.runs = [...(session.runs ?? []), {
               messageIndex, model: modelUsed, steps: result.steps, usage: result.usage,
               durationMs: Date.now() - startedAt, finishReason: result.finishReason,
-              ...(result.aborted ? { aborted: true } : {}), at: new Date().toISOString(),
+              ...(result.aborted ? { aborted: true } : {}),
+              ...(result.error !== undefined ? { error: errorText(result.error) } : {}), at: new Date().toISOString(),
             }];
           }
         }

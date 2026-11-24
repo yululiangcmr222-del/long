@@ -56,6 +56,14 @@ test('finished tool traces collapse while preserving result rows', () => {
   assert.equal(view.trace.open, true, 'failed calls stay visible');
 });
 
+test('compaction progress distinguishes estimated and final batch totals', () => {
+  const progress = createRunProgress();
+  updateRunProgress(progress, { type: 'context-status', status: 'start', batch: 1, totalBatches: 3, estimated: true });
+  assert.equal(describeRunProgress(progress, progress.phaseStartedAt + 12000), '压缩中 · 1/≈3 批 · 12s');
+  updateRunProgress(progress, { type: 'context-status', status: 'start', batch: 3, totalBatches: 3, estimated: false });
+  assert.equal(describeRunProgress(progress, progress.phaseStartedAt), '压缩中 · 3/3 批 · 0s');
+});
+
 test('tool wait labels show elapsed time without inventing progress', () => {
   assert.equal(describeToolWait(0), '执行中 · 0s');
   assert.equal(describeToolWait(29999), '执行中 · 29s');

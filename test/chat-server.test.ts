@@ -320,6 +320,23 @@ describe('chat server: chat', () => {
     }
   });
 
+  test('persists first-request failures without an assistant message', async () => {
+    const server = await startServer();
+    server.provider.stream = async function* () { throw new Error('upstream request timed out'); };
+    try {
+      const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+      const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+      await (await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'hi' })).text();
+      const stored = await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json();
+      assert.equal(stored.runs.length, 1);
+      assert.equal(stored.runs[0].error, 'upstream request timed out');
+      assert.equal(stored.runs[0].finishReason, 'error');
+      assert.equal(stored.messages[stored.runs[0].messageIndex].role, 'user');
+    } finally {
+      await server.close();
+    }
+  });
+
   test('rejects unknown sessions and empty messages', async () => {
     const server = await startServer();
     try {

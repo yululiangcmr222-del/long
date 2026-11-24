@@ -1263,7 +1263,7 @@ function createAssistantView(model) {
   const quiet = document.createElement('span');
   quiet.className = 'run-quiet';
   quiet.hidden = true;
-  quiet.textContent = '暂未收到新事件，仍在等待';
+  quiet.textContent = '等待响应…';
   activity.append(phase, quiet);
   const changes = document.createElement('details');
   changes.className = 'file-changes';
@@ -1331,6 +1331,15 @@ function renderHistory(messages, runs = [], model = '') {
     if (message.role === 'user') {
       finishHistoryView();
       appendUserMessage(message.content, message.images);
+      const failedRun = runByIndex.get(index);
+      if (failedRun) {
+        view = createAssistantView(failedRun.model ?? model);
+        view.finalized = true;
+        view.meta.textContent = failedRun.model ?? model;
+        view.body.classList.remove('streaming');
+        renderStats(view, failedRun);
+        view.historyRunEnded = true;
+      }
       continue;
     }
     if (message.role === 'assistant') {
@@ -1452,6 +1461,7 @@ function renderStats(view, stats) {
   );
   view.stats.hidden = view.stats.children.length === 0;
   view.steps = stats.steps;
+  if (typeof stats.error === 'string' && stats.error) showNotice(view, `运行出错：${stats.error}`, true);
   paintToolTrace(view, stats.durationMs);
 }
 

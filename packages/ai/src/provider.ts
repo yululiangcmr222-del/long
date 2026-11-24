@@ -25,7 +25,7 @@ export interface ChatRequest {
  * them into a complete assistant message.
  */
 export type ProviderEvent =
-  | { type: 'context-status'; status: 'start' | 'complete' }
+  | { type: 'context-status'; status: 'start' | 'complete'; batch?: number; totalBatches?: number; estimated?: boolean }
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-delta'; text: string }
   | {

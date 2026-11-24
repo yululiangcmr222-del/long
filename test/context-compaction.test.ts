@@ -72,6 +72,64 @@ test('overflow retries once after a committed summary and cancellation does not 
   assert.equal(calls, 3);
 });
 
+test('oversized history is summarized in bounded batches before a single commit', async () => {
+  const messages: Message[] = [{ role: 'user', content: 'x'.repeat(400000) }, ...history.slice(1)];
+  let summaries = 0;
+  let commits = 0;
+  const provider: LLMProvider = { name: 'test', async *stream(request) {
+    if (!commits) {
+      summaries++;
+      assert.ok(JSON.stringify(request.messages).length < 150000);
+      if (summaries > 1) assert.match(request.messages[1]!.content, /previous batch/);
+    }
+    yield { type: 'text-delta', text: 'previous batch summary' };
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => { commits++; } });
+  const batches = [];
+  for await (const event of wrapped.stream({ model: 'test', messages })) {
+    if (event.type === 'context-status' && event.batch) batches.push(event);
+  }
+  assert.equal(batches.length, summaries);
+  assert.equal(batches.at(-1)?.totalBatches, summaries);
+  assert.equal(batches.at(-1)?.estimated, false);
+  assert.equal(batches[0]?.estimated, true);
+  assert.ok(summaries > 1 && summaries <= 4, 'pack the budget rather than many small batches');
+  assert.equal(commits, 1);
+  assert.equal(messages[0]!.content.length, 400000);
+});
+
+test('later batch failure never commits a partial summary', async () => {
+  let calls = 0;
+  const provider: LLMProvider = { name: 'test', async *stream() {
+    if (++calls === 2) throw new Error('upstream failed');
+    yield { type: 'text-delta', text: 'summary' };
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('partial commit') });
+  await assert.rejects(async () => {
+    for await (const event of wrapped.stream({ model: 'test', messages: [{ role: 'user', content: 'x'.repeat(400000) }, ...history] })) void event;
+  }, /upstream failed/);
+});
+
+test('summary timeout aborts provider without committing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let entered!: () => void;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const provider: LLMProvider = { name: 'test', async *stream(request) {
+    entered();
+    await new Promise((_, reject) => request.signal!.addEventListener('abort', () => reject(request.signal!.reason), { once: true }));
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('timeout commit') });
+  const pending = assert.rejects(async () => {
+    for await (const event of wrapped.stream({ model: 'test', messages: history })) void event;
+  }, /摘要请求超时/);
+  await ready;
+  t.mock.timers.tick(90000);
+  await pending;
+});
+
 test('small context skips summary and invalid checkpoints are rejected', async () => {
   let calls = 0;
   const provider: LLMProvider = { name: 'test', async *stream() { calls++; yield { type: 'finish', reason: 'stop' }; } };

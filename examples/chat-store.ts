@@ -58,6 +58,7 @@ export interface RunStats {
   durationMs: number;
   finishReason: string;
   aborted?: boolean;
+  error?: string;
   /** ISO timestamp of the run. */
   at: string;
 }
@@ -111,6 +112,7 @@ function parseRunStats(value: unknown): RunStats[] {
       at: typeof at === 'string' ? at : new Date().toISOString(),
     };
     if (candidate['aborted'] === true) normalized.aborted = true;
+    if (typeof candidate['error'] === 'string') normalized.error = candidate['error'];
     stats.push(normalized);
   }
   return stats;

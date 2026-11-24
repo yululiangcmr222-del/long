@@ -33,7 +33,7 @@ export interface AgentOptions {
  * the consumer stops iterating early.
  */
 export type AgentEvent =
-  | { type: 'context-status'; status: 'start' | 'complete' }
+  | { type: 'context-status'; status: 'start' | 'complete'; batch?: number; totalBatches?: number; estimated?: boolean }
   | { type: 'step-start'; step: number }
   | { type: 'text-delta'; step: number; text: string }
   | { type: 'reasoning-delta'; step: number; text: string }
