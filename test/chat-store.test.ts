@@ -73,6 +73,16 @@ describe('WorkspaceRegistry', () => {
 });
 
 describe('SessionStore', () => {
+  test('persists compaction separately from original history', async () => {
+    const store = new SessionStore(dataDir);
+    const record = await store.create('test');
+    record.messages = [{ role: 'user', content: 'original' }];
+    record.compaction = { summary: 'summary', firstKept: 1, tokensBefore: 50000 };
+    await store.save(record);
+    const restored = await new SessionStore(dataDir).get(record.id);
+    assert.deepEqual(restored?.compaction, record.compaction);
+    assert.equal(restored?.messages[0]?.content, 'original');
+  });
   test('readers always see complete JSON while a session is replaced', async () => {
     const store = new SessionStore(dataDir);
     const record = await store.create(workspaceId(sandbox), 'atomic replacement');

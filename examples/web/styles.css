@@ -282,7 +282,7 @@ body {
 }
 
 .markdown p {
-  margin: 0 0 10px;
+  margin: 0 0 16px;
 }
 
 .markdown > :last-child {
@@ -292,8 +292,8 @@ body {
 .markdown h1,
 .markdown h2,
 .markdown h3 {
-  margin: 18px 0 8px;
-  line-height: 1.35;
+  margin: 24px 0 12px;
+  line-height: 1.45;
 }
 
 .markdown h1 {
@@ -310,13 +310,15 @@ body {
 
 .markdown ul,
 .markdown ol {
-  margin: 0 0 10px;
-  padding-left: 22px;
+  margin: 0 0 16px;
+  padding-left: 24px;
 }
 
 .markdown li {
-  margin: 3px 0;
+  margin: 6px 0;
 }
+
+.markdown strong { font-weight: 600; }
 
 .markdown code {
   font: 0.88em/1.5 ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, monospace;
@@ -432,8 +434,13 @@ body {
 }
 
 .tool .tool-status[data-state='pending'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--accent);
+  font-variant-numeric: tabular-nums;
 }
+.tool .tool-status[data-state='pending']::before { content: ''; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 
 .tool .tool-status[data-state='error'] {
   color: var(--danger);
@@ -624,22 +631,18 @@ body {
   color: var(--muted);
 }
 
-.stats > span {
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-strong) 60%, transparent);
-  white-space: nowrap;
-}
-
-.stats > span:first-child {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
-}
+.stats > span { white-space: nowrap; }
+.stats > span + span::before { content: '·'; margin-right: 6px; opacity: .6; }
 
 .stats:empty {
   display: none;
 }
+
+.file-changes { color: var(--muted); font-size: 12px; }
+.file-changes summary { cursor: pointer; width: fit-content; }
+.file-changes ul { list-style: none; margin: 8px 0; padding: 0; }
+.file-changes li { padding: 3px 0; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; }
+.file-changes small { font-size: 10px; }
 
 .markdown.streaming::after {
   content: '▍';
@@ -1062,10 +1065,10 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .throughput { flex: none; color: var(--ok); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assistant-head .avatar { background: var(--accent-soft); color: var(--accent); width: 25px; height: 25px; border: 0; }
 .assistant-head .who { color: var(--text); font-weight: 600; }
-.markdown { font-size: 14px; line-height: 1.85; min-width: 0; }
+.markdown { font-size: 14px; line-height: 1.75; min-width: 0; }
 .markdown.streaming { white-space: pre-wrap; }
 .tool, .reasoning { background: var(--bg); }
-.tool summary { padding: 10px 12px; }
+.tool summary { padding: 6px 10px; }
 .composer { border-top: 0; padding-top: 4px; background: var(--surface); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 .composer-inner { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 14px 16px 10px; border-radius: 16px; box-shadow: 0 4px 24px rgb(0 0 0 / 4%); }
 .composer-inner:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -1185,25 +1188,22 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
   gap: 4px 8px;
   width: fit-content;
   max-width: 100%;
-  margin: 6px 0;
-  padding: 5px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 13px;
+  margin: 3px 0;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .run-activity::before {
   content: '';
-  width: 7px;
-  height: 7px;
+  width: 10px;
+  height: 10px;
   flex: 0 0 auto;
   align-self: center;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
   border-radius: 50%;
-  background: var(--accent);
-  animation: activity-pulse 1.6s ease-in-out infinite alternate;
+  animation: spin .8s linear infinite;
 }
 .run-quiet { color: var(--muted); font-size: 12px; }
-@keyframes activity-pulse { to { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .run-activity::before { animation: none; } }

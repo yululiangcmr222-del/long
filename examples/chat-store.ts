@@ -37,6 +37,7 @@ export interface SessionMeta {
 
 export interface SessionRecord extends SessionMeta {
   messages: Message[];
+  compaction?: import('./context-compaction.ts').CompactionRecord;
   /**
    * One entry per finished run, oldest first, so the UI can re-render the
    * token/duration line under each answer after a reload.
@@ -315,6 +316,7 @@ export class SessionStore {
         messageCount: Array.isArray(record.messages) ? record.messages.length : 0,
         messages: Array.isArray(record.messages) ? (record.messages as Message[]) : [],
         runs: parseRunStats(record.runs),
+        ...(record.compaction ? { compaction: record.compaction } : {}),
       };
     } catch {
       return undefined;

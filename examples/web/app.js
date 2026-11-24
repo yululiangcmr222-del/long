@@ -9,7 +9,7 @@
 import { renderMarkdown } from './markdown.js';
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindModelSettings } from './model-settings.js';
-import { createRunProgress, describeRunProgress, describeToolTarget, updateRunProgress } from './run-progress.js';
+import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from './run-progress.js';
 
 const dom = {
   sidebar: document.getElementById('sidebar'),
@@ -408,7 +408,7 @@ function renderSessionOverview(data) {
     ? '会话信息'
     : `上下文 ${percent(estimate.inputPercent)}${estimate.high ? ' · 预警' : ''}`);
   button.title = budget
-    ? `估算输入 ${format(budget.estimatedInputTokens)} Token · 上下文窗口 ${format(budget.contextWindow)}；点击查看会话信息`
+    ? `估算输入 ${format(budget.estimatedInputTokens)} Token · 上下文窗口 ${format(budget.contextWindow)}${budget.contextWindowSource === 'default' ? '（默认估算）' : ''}；点击查看会话信息`
     : '点击查看会话信息';
   if (estimate?.high) button.dataset.level = 'high';
 
@@ -429,7 +429,7 @@ function renderSessionOverview(data) {
   }
 
   group('当前上下文', [
-    ['输入估算', format(budget?.estimatedInputTokens)], ['窗口上限', format(budget?.contextWindow)],
+    ['输入估算', format(budget?.estimatedInputTokens)], ['窗口上限', `${format(budget?.contextWindow)}${budget?.contextWindowSource === 'default' ? '（默认 128K，非检测值）' : ''}`],
     ['输入占比', percent(estimate?.inputPercent)], ['输出预留', format(budget?.reservedOutputTokens)],
     ['含预留占比', percent(estimate?.budgetPercent)], ['85% 预警', estimate?.status ?? '暂无法判断'],
   ]);
@@ -1239,7 +1239,7 @@ function createAssistantView(model) {
   const trace = document.createElement('details');
   trace.className = 'tool-trace';
   trace.hidden = true;
-  trace.open = true;
+  trace.open = false;
   const traceSummary = document.createElement('summary');
   const tools = document.createElement('div');
   tools.className = 'tools';
@@ -1251,6 +1251,8 @@ function createAssistantView(model) {
   // Token / timing line under the corresponding answer.
   const stats = document.createElement('div');
   stats.className = 'stats';
+  stats.title = '此次回复：↑ 输入 Token · ↓ 输出 Token · R 缓存读取 Token（已包含在输入中）；多次模型调用合计。';
+  stats.setAttribute('aria-label', stats.title);
   stats.hidden = true;
 
   const activity = document.createElement('div');
@@ -1263,7 +1265,15 @@ function createAssistantView(model) {
   quiet.hidden = true;
   quiet.textContent = '暂未收到新事件，仍在等待';
   activity.append(phase, quiet);
-  article.append(head, activity, reasoning, trace, body, stats);
+  const changes = document.createElement('details');
+  changes.className = 'file-changes';
+  changes.hidden = true;
+  const changesSummary = document.createElement('summary');
+  const changesList = document.createElement('ul');
+  const changesNote = document.createElement('small');
+  changesNote.textContent = '仅记录文件工具操作，不含 shell / run_js 间接修改';
+  changes.append(changesSummary, changesList, changesNote);
+  article.append(head, activity, reasoning, trace, body, changes, stats);
   dom.messages.append(article);
   scrollToBottom(true);
 
@@ -1291,6 +1301,10 @@ function createAssistantView(model) {
     text: '',
     reasoningBuffer: '',
     toolCards: new Map(),
+    changes,
+    changesSummary,
+    changesList,
+    changedFiles: new Map(),
     finalized: false,
     renderFrame: 0,
     aborted: false,
@@ -1383,10 +1397,16 @@ function startElapsed(view) {
   const paint = () => {
     if (view.finalized) return;
     const now = performance.now();
+    paintProgress(view);
     const elapsed = formatDuration(now - view.startedAt);
     view.quiet.hidden = now - view.lastActivity < 12_000;
     view.meta.textContent = view.model === '' ? elapsed : `${view.model} · ${elapsed}`;
     paintThroughput(view);
+    for (const entry of view.toolCards.values()) {
+      if (entry.status.dataset.state === 'pending') {
+        entry.status.textContent = describeToolWait(now - entry.startedAt);
+      }
+    }
   };
   paint();
   view.ticker = setInterval(paint, 500);
@@ -1431,20 +1451,27 @@ function renderStats(view, stats) {
     }),
   );
   view.stats.hidden = view.stats.children.length === 0;
+  view.steps = stats.steps;
+  paintToolTrace(view, stats.durationMs);
+}
+
+function compactTokens(count) {
+  if (!Number.isFinite(count) || count < 0) return '—';
+  return Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(count);
 }
 
 function describeRun(stats) {
   const parts = [];
-  if (typeof stats.steps === 'number') parts.push(`${stats.steps} 轮模型调用`);
+
   const usage = stats.usage;
   if (usage !== undefined && usage !== null) {
-    parts.push(`本次累计输入 ${formatTokens(usage.inputTokens)}（含缓存）`);
-    parts.push(`累计输出 ${formatTokens(usage.outputTokens)}`);
+    parts.push(`↑ ${compactTokens(usage.inputTokens)}`);
+    parts.push(`↓ ${compactTokens(usage.outputTokens)}`);
     if (typeof usage.cacheReadTokens === 'number' && usage.cacheReadTokens > 0) {
-      parts.push(`其中缓存读取 ${formatTokens(usage.cacheReadTokens)}`);
+      parts.push(`R ${compactTokens(usage.cacheReadTokens)}`);
     }
   }
-  if (typeof stats.durationMs === 'number') parts.push(`耗时 ${formatDuration(stats.durationMs)}`);
+
   // Only abnormal endings get words; `stop` / `tool-calls` need none.
   const abnormal = FINISH_LABELS[stats.finishReason];
   if (abnormal !== undefined) parts.push(abnormal);
@@ -1521,9 +1548,11 @@ function handleEvent(event, view) {
 function paintToolTrace(view, durationMs = view.toolTraceDuration) {
   view.toolTraceDuration = durationMs;
   if (view.toolCards.size === 0) return;
+  view.trace.hidden = false;
   const failed = [...view.toolCards.values()].filter(({ status }) => status.dataset.state === 'error').length;
   view.traceSummary.textContent = [
-    `${view.toolCards.size} 次工具调用`,
+    view.steps ? `${view.steps} 轮调用` : '',
+    view.toolCards.size ? `${view.toolCards.size} 次工具调用` : '',
     failed ? `${failed} 次失败` : '',
     typeof durationMs === 'number' ? `耗时 ${formatDuration(durationMs)}` : '',
   ].filter(Boolean).join(' · ');
@@ -1543,7 +1572,8 @@ function addToolCard(view, call) {
   const status = document.createElement('span');
   status.className = 'tool-status';
   status.dataset.state = 'pending';
-  status.textContent = '等待返回…';
+  status.textContent = describeToolWait(0);
+  status.title = '计时从本页面收到工具调用起算；等待时间不代表执行进度，可用停止按钮请求取消';
   const target = document.createElement('span');
   target.className = 'tool-target';
   target.textContent = describeToolTarget(call);
@@ -1560,25 +1590,47 @@ function addToolCard(view, call) {
   card.append(summary, args, output);
   view.tools.append(card);
 
-  const entry = { status, output };
+  const entry = { status, output, call, view, startedAt: performance.now() };
   view.toolCards.set(call.id, entry);
   view.trace.hidden = false;
+  if (!view.finalized) view.trace.open = true;
   paintToolTrace(view);
   return entry;
 }
 
 function updateToolCard(entry, result) {
+  entry.status.removeAttribute('title');
   entry.status.dataset.state = result.isError ? 'error' : 'ok';
   entry.status.textContent = result.isError
     ? `失败${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`
     : `完成${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`;
   entry.output.hidden = false;
   entry.output.textContent = String(result.content ?? '');
+  if (!result.isError) recordFileChange(entry.view, entry.call);
+}
+
+function recordFileChange(view, call) {
+  // shortcut: explicit file tools only; use server-side snapshots to cover shell/run_js.
+  const args = call.arguments ?? {};
+  const operation = { write: '写入', edit: '编辑', delete: '删除', move: '移动' }[call.name];
+  if (!operation) return;
+  const path = call.name === 'move' ? args.from : args.path;
+  if (typeof path !== 'string' || !path || (call.name === 'move' && typeof args.to !== 'string')) return;
+  view.changedFiles.set(path, `${operation}  ${path}${call.name === 'move' ? ` → ${args.to}` : ''}`);
+  view.changesList.replaceChildren(...[...view.changedFiles.values()].map((text) => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  }));
+  view.changesSummary.textContent = `文件修改 · ${view.changedFiles.size} 项`;
+  view.changes.hidden = false;
 }
 
 function settleToolCards(view) {
+  view.trace.open = [...view.toolCards.values()].some(({ status }) => status.dataset.state === 'error');
   for (const { status } of view.toolCards.values()) {
     if (status.dataset.state === 'pending') {
+      status.removeAttribute('title');
       status.dataset.state = 'missing';
       status.textContent = '未收到结果';
     }

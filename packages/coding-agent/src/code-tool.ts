@@ -187,6 +187,7 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
       'files (fs, fsp, path), network (fetch), processes (cp), computation (any npm-free JS).',
       'Available in scope: fs, fsp, path, os, cp, require, fetch, process. Use `return` to send a value back.',
       'Prefer it for multi-step work (loops, branching, several files at once); prefer read/write for single simple operations.',
+      'Always provide description: a short task label in the user’s language explaining what this script will do, without secrets or code.',
       'console.* output is captured and returned separately. Runs with a timeout and a bounded heap.',
     ].join(' '),
     parameters: {
@@ -198,6 +199,11 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
             'Async function body JS. Example: `const f = await fsp.readFile("a.txt","utf8"); return { lines: f.split("\\n").length };`',
           minLength: 1,
         },
+        description: {
+          type: 'string',
+          description: 'Brief user-facing task label in the user’s language, e.g. 查询上海天气 or 运行测试. Describe intent, not progress; omit secrets and code.',
+          maxLength: 120,
+        },
         timeoutMs: {
           type: 'integer',
           description: `Timeout in milliseconds (default ${timeoutMs}, max 120000)`,
@@ -208,7 +214,7 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
       required: ['code'],
       additionalProperties: false,
     },
-    execute: async (args: { code: string; timeoutMs?: number }, context) => {
+    execute: async (args: { code: string; description?: string; timeoutMs?: number }, context) => {
       if (args.code.trim() === '') throw new Error('code 不能为空。');
       const result = await runCode(args.code, {
         cwd,

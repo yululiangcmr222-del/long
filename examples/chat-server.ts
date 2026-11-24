@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { AgentRuntime } from '@long/agent-runtime';
 import { loadProjectInstructions } from './project-instructions.ts';
 import { estimateContextBudget } from './context-budget.ts';
+import { compactingProvider, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -164,7 +165,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   let settingsSaving = false;
   const activeSessions = new AgentRuntime();
   // Process-local UI replay, discarded after persistence; never used to rerun tools.
-  const liveViews = new Map<string, { startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
+  const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   const ready = Promise.all([
     registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace)),
     settings.load(),
@@ -245,7 +246,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     try {
       const context = await projectContextFor(workspace);
       return estimateContextBudget(
-        [{ role: 'system', content: systemFor(workspace) + context }, ...session.messages.filter((message) => message.role !== 'system')],
+        projectContext([{ role: 'system', content: systemFor(workspace) + context }, ...session.messages.filter((message) => message.role !== 'system')], session.compaction),
         toolsFor(workspace).map(({ name, description, parameters }) => ({ name, description, parameters })),
         selected?.model,
       );
@@ -261,7 +262,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     const selected = options.provider === undefined ? settings.resolve(session.model ?? model) : undefined;
     const agent = new Agent({
       parallelToolCalls: 'read-only',
-      provider: selected ? connectionFor(selected.provider) : provider,
+      provider: compactingProvider(selected ? connectionFor(selected.provider) : provider, {
+        contextWindow: selected?.model.contextWindow,
+        record: session.compaction,
+        commit: async (compaction, messages) => {
+          await store.save({ ...session, messages: [...messages], compaction });
+          session.compaction = compaction;
+        },
+      }),
       model: selected?.model.id ?? session.model ?? model,
       ...(selected ? { extra: modelExtra(selected.model, session.thinking), ...(selected.model.temperature !== undefined ? { temperature: selected.model.temperature } : {}) } : {}),
       tools: toolsFor(workspace),
@@ -549,7 +557,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         const snapshot = {
           session: toMeta(record),
           workspace: registry.get(record.workspaceId) ?? null,
-          messages: record.messages,
+          messages: active ? record.messages.slice(0, liveViews.get(id)?.baseCount) : record.messages,
           runs: record.runs ?? [],
           blockedRun: activeSessions.getBlocked(id) ?? null,
           activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
@@ -709,7 +717,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       },
     });
 
-    const preview = { startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
+    const preview = { baseCount, startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
     liveViews.set(sessionId, preview);
     // shortcut: retain up to 4 MiB per active run; use a journal for larger replay.
     const stopPreview = handle.subscribe((event) => {

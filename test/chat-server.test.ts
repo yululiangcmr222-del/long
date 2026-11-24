@@ -309,7 +309,7 @@ describe('chat server: chat', () => {
       };
       assert.equal(stored.session.title, '你好');
       assert.ok(stored.contextBudget.estimatedInputTokens > 5, 'context budget is not the run usage');
-      assert.equal(stored.contextBudget.contextWindow, null);
+      assert.equal(stored.contextBudget.contextWindow, 131_072);
       assert.equal(stored.session.messageCount, 3);
       assert.deepEqual(
         stored.messages.map((message) => message.role),

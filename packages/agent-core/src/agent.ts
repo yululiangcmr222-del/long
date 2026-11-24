@@ -33,6 +33,7 @@ export interface AgentOptions {
  * the consumer stops iterating early.
  */
 export type AgentEvent =
+  | { type: 'context-status'; status: 'start' | 'complete' }
   | { type: 'step-start'; step: number }
   | { type: 'text-delta'; step: number; text: string }
   | { type: 'reasoning-delta'; step: number; text: string }
@@ -211,6 +212,7 @@ export class Agent {
           ...(signal ? { signal } : {}),
         })) {
           assembler.push(event);
+          if (event.type === 'context-status') yield event;
           if (event.type === 'text-delta') yield { type: 'text-delta', step, text: event.text };
           else if (event.type === 'reasoning-delta') yield { type: 'reasoning-delta', step, text: event.text };
         }

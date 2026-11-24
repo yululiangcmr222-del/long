@@ -25,10 +25,12 @@ export function estimateContextBudget(
       imageCount += message.images?.length ?? 0;
     }
   }
+  const hasContextWindow = typeof limits.contextWindow === 'number' && Number.isFinite(limits.contextWindow) && limits.contextWindow > 0;
   return {
     estimatedInputTokens: estimatedInputTokens + imageCount * ESTIMATED_TOKENS_PER_IMAGE,
     imageCount,
-    contextWindow: limits.contextWindow ?? null,
+    contextWindow: hasContextWindow ? limits.contextWindow : 131_072,
+    contextWindowSource: hasContextWindow ? 'model' : 'default',
     reservedOutputTokens: limits.maxOutputTokens ?? null,
   };
 }

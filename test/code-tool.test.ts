@@ -45,7 +45,7 @@ after(() => {
 
 describe('run_js', () => {
   test('returns a computed value', async () => {
-    const result = await registry.execute(call('run_js', { code: 'return 6 * 7;' }), context);
+    const result = await registry.execute(call('run_js', { code: 'return 6 * 7;', description: '计算结果' }), context);
     assert.equal(result.isError, false);
     const payload = JSON.parse(result.content) as CodeEnvelope;
     assert.equal(payload.ok, true);

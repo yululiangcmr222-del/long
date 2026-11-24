@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRunProgress, describeRunProgress, describeToolTarget, updateRunProgress } from '../examples/web/run-progress.js';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from '../examples/web/run-progress.js';
 
 test('run progress reflects received model events, not an estimated percentage', () => {
   const progress = createRunProgress(true);
   assert.equal(describeRunProgress(progress), '正在创建会话');
-  assert.equal(describeRunProgress(createRunProgress()), '正在连接');
+  assert.equal(describeRunProgress(createRunProgress()), '等待模型响应 · 0s');
   updateRunProgress(progress, { type: 'step-start', step: 1 });
-  assert.equal(describeRunProgress(progress), '第 1 轮 · 等待模型响应');
+  assert.equal(describeRunProgress(progress), '等待模型响应 · 0s');
   updateRunProgress(progress, { type: 'reasoning-delta' });
   assert.match(describeRunProgress(progress), /模型正在思考/);
   updateRunProgress(progress, { type: 'text-delta' });
@@ -20,16 +22,50 @@ test('run progress tracks distinct pending and returned calls across rounds', ()
   const list = { id: '2', name: 'list' };
   updateRunProgress(progress, { type: 'step-start', step: 1 });
   for (const call of [read, list]) updateRunProgress(progress, { type: 'tool-call', call });
-  assert.match(describeRunProgress(progress), /等待工具返回：read src\/main\.ts、list \./);
+  assert.match(describeRunProgress(progress), /读取文件：src\/main\.ts；查看目录：\./);
   for (const call of [read, read, list]) {
     updateRunProgress(progress, { type: 'tool-result', result: { call } });
   }
-  assert.equal(describeRunProgress(progress), '第 1 轮 · 工具已返回，等待下一步 · 2 个工具调用已返回');
+  assert.equal(describeRunProgress(progress), '等待模型响应 · 0s');
+  assert.equal(describeRunProgress(progress, progress.phaseStartedAt + 8000), '等待模型响应 · 8s');
   updateRunProgress(progress, { type: 'step-start', step: 2 });
-  assert.equal(describeRunProgress(progress), '第 2 轮 · 等待模型继续 · 2 个工具调用已返回');
+  assert.equal(describeRunProgress(progress), '等待模型响应 · 0s');
+});
+
+test('individual tool results do not collapse the trace', () => {
+  const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf("    case 'tool-result':", source.indexOf('function handleEvent('));
+  const end = source.indexOf("    case 'error':", start);
+  assert.ok(!source.slice(start, end).includes('trace.open'));
+});
+
+test('finished tool traces collapse while preserving result rows', () => {
+  const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function settleToolCards(');
+  const end = source.indexOf('\n}', start) + 2;
+  const pending = { dataset: { state: 'pending' }, textContent: '', removeAttribute() {} };
+  const done = { dataset: { state: 'ok' }, textContent: '完成' };
+  const view = { trace: { open: true }, toolCards: new Map([['a', { status: pending }], ['b', { status: done }]]) };
+  runInNewContext(`${source.slice(start, end)}\nsettleToolCards(view);`, { view, paintToolTrace() {} });
+  assert.equal(view.trace.open, false);
+  assert.equal(pending.dataset.state, 'missing');
+  assert.equal(done.textContent, '完成');
+  assert.equal(view.toolCards.size, 2);
+  done.dataset.state = 'error';
+  runInNewContext(`${source.slice(start, end)}\nsettleToolCards(view);`, { view, paintToolTrace() {} });
+  assert.equal(view.trace.open, true, 'failed calls stay visible');
+});
+
+test('tool wait labels show elapsed time without inventing progress', () => {
+  assert.equal(describeToolWait(0), '执行中 · 0s');
+  assert.equal(describeToolWait(29999), '执行中 · 29s');
+  assert.equal(describeToolWait(30000), '尚未返回 · 30s');
+  assert.equal(describeToolWait(120000), '尚未返回 · 120s');
 });
 
 test('tool rows show the main target without dumping contents or request headers', () => {
+  assert.equal(describeToolTarget({ name: 'run_js', arguments: { description: '查询上海天气', code: 'secret code' } }), '查询上海天气');
+  assert.equal(describeToolTarget({ name: 'run_js', arguments: { code: 'secret code' } }), 'JavaScript 脚本');
   assert.equal(describeToolTarget({ name: 'shell', arguments: { command: 'npm test\nsecond line', cwd: 'packages/app' } }), 'npm test … · packages/app');
   assert.equal(describeToolTarget({ name: 'read', arguments: { path: 'src/app.ts', offset: 42 } }), 'src/app.ts:42');
   assert.equal(describeToolTarget({ name: 'search', arguments: { pattern: 'TODO', glob: '*.ts' } }), 'TODO · . · *.ts');

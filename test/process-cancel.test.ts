@@ -11,7 +11,8 @@ for (const kind of ['shell', 'run_js']) {
   test(`${kind} cancellation stops delayed writes`, { timeout: 15000 }, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'long-cancel-'));
     const controller = new AbortController();
-    const code = `require('node:fs').writeFileSync('ready', 'yes'); setTimeout(() => require('node:fs').writeFileSync('late', 'bad'), 1200);`;
+    // Arm the write only after cancellation resolves, not on a race with Windows taskkill startup.
+    const code = `const disk = require('node:fs'); disk.writeFileSync('ready', 'yes'); const poll = setInterval(() => { if (disk.existsSync('go')) { clearInterval(poll); disk.writeFileSync('late', 'bad'); } }, 20);`;
     try {
       await writeFile(join(directory, 'worker.cjs'), code);
       const tool = kind === 'run_js' ? createCodeTool({ cwd: directory }) :
@@ -29,6 +30,7 @@ for (const kind of ['shell', 'run_js']) {
       controller.abort();
       const result = await pending as { aborted: boolean };
       assert.equal(result.aborted, true);
+      await writeFile(join(directory, 'go'), 'yes');
       await delay(1400);
       await assert.rejects(access(join(directory, 'late')));
     } finally {

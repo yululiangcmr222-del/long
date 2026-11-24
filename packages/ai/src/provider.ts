@@ -25,6 +25,7 @@ export interface ChatRequest {
  * them into a complete assistant message.
  */
 export type ProviderEvent =
+  | { type: 'context-status'; status: 'start' | 'complete' }
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-delta'; text: string }
   | {
