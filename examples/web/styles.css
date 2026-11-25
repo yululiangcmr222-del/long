@@ -238,6 +238,12 @@ body {
   align-items: flex-end;
 }
 
+.message-copy { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-family: inherit; font-size: 11px; cursor: pointer; opacity: 0; }
+.msg.user .message-copy { align-self: flex-end; }
+.msg:hover .message-copy, .msg:focus-within .message-copy { opacity: 1; }
+.message-copy:hover { background: var(--surface-strong); color: var(--accent); }
+@media (hover: none) { .message-copy { opacity: 1; min-height: 36px; min-width: 36px; } }
+
 .msg.user .bubble {
   max-width: min(78%, 620px);
   background: var(--accent);

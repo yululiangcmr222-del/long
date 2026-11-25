@@ -1325,6 +1325,35 @@ function hideEmpty() {
   dom.empty.hidden = true;
 }
 
+function messageCopyButton(getText) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'message-copy';
+  button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>';
+  const label = document.createElement('span');
+  label.setAttribute('role', 'status');
+  button.append(label);
+  button.title = '复制正文';
+  button.setAttribute('aria-label', '复制正文');
+  let timer;
+  button.addEventListener('click', async () => {
+    const text = getText();
+    if (!text.trim()) return;
+    clearTimeout(timer);
+    button.disabled = true;
+    try {
+      await navigator.clipboard.writeText(text);
+      label.textContent = '已复制';
+    } catch {
+      label.textContent = '复制失败';
+    } finally {
+      button.disabled = false;
+      timer = setTimeout(() => { label.textContent = ''; }, 1500);
+    }
+  });
+  return button;
+}
+
 function appendUserMessage(text, images = []) {
   const article = document.createElement('article');
   article.className = 'msg user';
@@ -1340,6 +1369,7 @@ function appendUserMessage(text, images = []) {
     bubble.append(image);
   }
   article.append(bubble);
+  if (text.trim()) article.append(messageCopyButton(() => text));
   dom.messages.append(article);
   scrollToBottom(true);
 }
@@ -1413,7 +1443,7 @@ function createAssistantView(model) {
   dom.messages.append(article);
   scrollToBottom(true);
 
-  return {
+  const view = {
     article,
     head,
     meta: head.querySelector('.meta'),
@@ -1448,6 +1478,11 @@ function createAssistantView(model) {
     startedAt: 0,
     ticker: 0,
   };
+  const copy = messageCopyButton(() => view.text);
+  copy.hidden = true;
+  view.copy = copy;
+  article.append(copy);
+  return view;
 }
 
 function renderHistory(messages, runs = [], model = '') {
@@ -1459,6 +1494,7 @@ function renderHistory(messages, runs = [], model = '') {
     settleToolCards(view);
     if (view.text !== '') {
       view.body.innerHTML = renderMarkdown(view.text);
+      view.copy.hidden = false;
       decorateCodeBlocks(view.body);
     }
     view = undefined;
@@ -1673,6 +1709,7 @@ function handleEvent(event, view) {
     }
     case 'text-delta': {
       view.text += event.text;
+      view.copy.hidden = !view.text.trim();
       if (view.renderFrame === 0) {
         view.renderFrame = requestAnimationFrame(() => {
           view.renderFrame = 0;
@@ -1861,6 +1898,7 @@ function finalizeView(view) {
   }
 
   view.body.classList.remove('streaming');
+  view.copy.hidden = !view.text.trim();
   if (view.text.trim() === '') {
     if (view.aborted) {
       view.body.textContent = '（已停止）';
