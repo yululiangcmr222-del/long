@@ -38,6 +38,7 @@ export type AgentEvent =
   | { type: 'step-start'; step: number }
   | { type: 'text-delta'; step: number; text: string }
   | { type: 'reasoning-delta'; step: number; text: string }
+  | { type: 'tool-call-delta'; step: number; index: number; id?: string; name?: string; argumentsDelta?: string }
   | { type: 'tool-call'; step: number; call: ToolCall }
   | { type: 'tool-result'; step: number; result: ToolResult }
   | {
@@ -235,6 +236,7 @@ export class Agent {
         })) {
           assembler.push(event);
           if (event.type === 'context-status') yield event;
+          if (event.type === 'tool-call-delta') yield { ...event, step };
           if (event.type === 'text-delta') yield { type: 'text-delta', step, text: event.text };
           else if (event.type === 'reasoning-delta') yield { type: 'reasoning-delta', step, text: event.text };
         }

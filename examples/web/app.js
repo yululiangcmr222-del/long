@@ -978,10 +978,16 @@ function resizeInput() {
 
 function setBusy(busy) {
   state.busy = busy;
-  if (!busy) state.activeRunId = null;
+  if (!busy) {
+    state.activeRunId = null;
+    steeringQueue = [];
+    renderSteeringQueue();
+  }
   renderImagePreviews();
   dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
   dom.send.textContent = busy ? '补充 ↑' : '发送 ↑';
+  dom.send.title = busy ? '补充消息' : '发送消息';
+  dom.send.setAttribute('aria-label', dom.send.title);
   document.querySelector('.main').classList.toggle('is-busy', busy);
   for (const control of [dom.workspaceToggle, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open')]) control.disabled = busy;
   for (const control of dom.workspaceForm.elements) control.disabled = busy;
@@ -1084,22 +1090,52 @@ async function addImages(files) {
   finally { readingImages = false; renderImagePreviews(); }
 }
 
+let steeringQueue = [];
+function renderSteeringQueue() {
+  const panel = document.getElementById('steering-queue');
+  panel.hidden = steeringQueue.length === 0;
+  panel.replaceChildren();
+  if (panel.hidden) return;
+  const heading = document.createElement('div');
+  heading.className = 'steering-heading';
+  heading.textContent = `Queued · ${steeringQueue.length}`;
+  panel.append(heading);
+  for (const item of steeringQueue) {
+    const row = document.createElement('div');
+    row.className = 'steering-item';
+    const badge = document.createElement('span');
+    badge.className = 'steering-badge';
+    badge.textContent = 'steer';
+    const text = document.createElement('span');
+    text.textContent = item.content;
+    row.append(badge, text);
+    panel.append(row);
+  }
+}
+
 let steeringRequest = false;
 async function sendSteering(content) {
   if (steeringRequest || !state.sessionId || !content) return;
   const sessionId = state.sessionId;
   const request = state.sessionRequest;
   steeringRequest = true;
+  const item = { content };
   try {
     const runId = state.activeRunId;
     if (!runId) throw new Error('正在连接任务，请稍后补充。');
+    steeringQueue.push(item);
+    renderSteeringQueue();
     await api('/api/runs/steer', { method: 'POST', body: JSON.stringify({ sessionId, runId, content }) });
     if (request !== state.sessionRequest) return;
     if (dom.input.value.trim() === content) dom.input.value = '';
     resizeInput();
     showStatus('补充已排队，下一步生效。');
   } catch (error) {
-    if (request === state.sessionRequest) showStatus(error.message, true);
+    if (request === state.sessionRequest) {
+      steeringQueue = steeringQueue.filter(entry => entry !== item);
+      renderSteeringQueue();
+      showStatus(error.message, true);
+    }
   } finally { steeringRequest = false; }
 }
 
@@ -1385,6 +1421,7 @@ function createAssistantView(model) {
     outputTokens: null,
     outputDuration: null,
     outputUnits: 0,
+    preparingTools: new Map(),
     model: model ?? '',
     reasoning,
     reasoningText,
@@ -1522,6 +1559,9 @@ function startElapsed(view) {
 }
 
 function stopElapsed(view) {
+  for (const entry of view.preparingTools.values()) entry.row.remove();
+  view.preparingTools.clear();
+  if (!view.toolCards.size) view.trace.hidden = true;
   if (view.ticker !== 0) clearInterval(view.ticker);
   view.ticker = 0;
   view.activity.hidden = true;
@@ -1533,10 +1573,17 @@ function paintThroughput(view) {
   const tokens = view.outputTokens ?? Math.ceil(view.outputUnits);
   const duration = view.outputDuration ?? (view.startedAt ? performance.now() - view.startedAt : 0);
   view.throughput.hidden = tokens === 0 && view.outputTokens === null;
-  const approximate = view.outputTokens === null ? '≈' : '';
-  const speed = duration > 0 ? ` · ${approximate}${(tokens * 1000 / duration).toFixed(1)} t/s` : '';
-  view.throughput.textContent = `↓ ${approximate}${formatTokens(tokens)}${speed}`;
-  view.throughput.title = '整轮平均输出速度，含工具等待；≈ 表示按文本估算，非精确分词';
+  const speed = duration > 0 ? ` · ${(tokens * 1000 / duration).toFixed(1)} t/s` : '';
+  const count = document.createElement('span');
+  count.textContent = `↓ ${formatTokens(tokens)}`;
+  const badge = document.createElement('span');
+  badge.className = 'throughput-speed';
+  badge.textContent = speed.replace(/^ · /, '');
+  badge.hidden = !speed;
+  view.throughput.replaceChildren(count, badge);
+  view.throughput.title = view.outputTokens === null
+    ? '输出量按流式文本估算；速度为整轮平均，含工具等待'
+    : '输出量来自模型用量统计；速度为整轮平均，含工具等待';
 }
 
 /**
@@ -1599,6 +1646,9 @@ const FINISH_LABELS = {
 function handleEvent(event, view) {
   if (event.type === 'run-start') { state.activeRunId = event.runId; return; }
   if (event.type === 'steer') {
+    const index = steeringQueue.findIndex(item => item.content === event.content);
+    if (index !== -1) steeringQueue.splice(index, 1);
+    renderSteeringQueue();
     const note = document.createElement('div');
     note.className = 'notice';
     note.textContent = `${event.applied ? '补充已接收' : '补充未执行，已保留到历史'}：${event.content}`;
@@ -1607,8 +1657,9 @@ function handleEvent(event, view) {
   }
   view.lastActivity = performance.now();
   view.quiet.hidden = true;
-  if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
-    for (const char of event.text) view.outputUnits += char.codePointAt(0) > 127 ? 1 : 0.25;
+  if (event.type === 'text-delta' || event.type === 'reasoning-delta' || event.type === 'tool-call-delta') {
+    const fragment = event.type === 'tool-call-delta' ? event.argumentsDelta ?? '' : event.text;
+    for (const char of fragment) view.outputUnits += char.codePointAt(0) > 127 ? 1 : 0.25;
   }
   if (view.progress !== null) {
     updateRunProgress(view.progress, event);
@@ -1638,7 +1689,25 @@ function handleEvent(event, view) {
       scrollToBottom(false);
       break;
     }
+    case 'tool-call-delta': {
+      let entry = view.preparingTools.get(event.index);
+      if (!entry) {
+        const row = document.createElement('div');
+        row.className = 'tool tool-preparing';
+        entry = { row, name: '' };
+        view.preparingTools.set(event.index, entry);
+        view.tools.append(row);
+        view.trace.hidden = false;
+        view.trace.open = true;
+        view.traceSummary.textContent = '准备工具调用';
+      }
+      if (event.name) entry.name = event.name;
+      entry.row.textContent = `${entry.name || '工具'} 正在生成参数…`;
+      break;
+    }
     case 'tool-call': {
+      for (const entry of view.preparingTools.values()) entry.row.remove();
+      view.preparingTools.clear();
       addToolCard(view, event.call);
       scrollToBottom(false);
       break;

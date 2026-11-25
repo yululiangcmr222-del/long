@@ -64,11 +64,17 @@ test('compaction progress distinguishes estimated and final batch totals', () =>
   assert.equal(describeRunProgress(progress, progress.phaseStartedAt), '压缩中 · 3/3 批 · 0s');
 });
 
+test('tool argument deltas replace the model-wait phase', () => {
+  const progress = createRunProgress();
+  updateRunProgress(progress, { type: 'tool-call-delta', index: 0, name: 'write', argumentsDelta: '{' });
+  assert.equal(describeRunProgress(progress), '正在生成工具参数');
+});
+
 test('tool wait labels show elapsed time without inventing progress', () => {
   assert.equal(describeToolWait(0), '执行中 · 0s');
   assert.equal(describeToolWait(29999), '执行中 · 29s');
-  assert.equal(describeToolWait(30000), '尚未返回 · 30s');
-  assert.equal(describeToolWait(120000), '尚未返回 · 120s');
+  assert.equal(describeToolWait(30000), '执行中 · 30s');
+  assert.equal(describeToolWait(120000), '执行中 · 120s');
 });
 
 test('tool rows show the main target without dumping contents or request headers', () => {

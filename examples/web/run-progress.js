@@ -27,7 +27,7 @@ export function describeToolTarget(call) {
 
 export function describeToolWait(elapsedMs) {
   const seconds = Math.max(0, Math.floor(elapsedMs / 1000));
-  return seconds < 30 ? `执行中 · ${seconds}s` : `尚未返回 · ${seconds}s`;
+  return `执行中 · ${seconds}s`;
 }
 
 export function createRunProgress(preparing = false) {
@@ -47,6 +47,7 @@ export function updateRunProgress(progress, event) {
       break;
     case 'reasoning-delta': progress.phase = '模型正在思考'; break;
     case 'text-delta': progress.phase = '正在生成回复'; break;
+    case 'tool-call-delta': progress.phase = '正在生成工具参数'; break;
     case 'tool-call':
       if (!progress.returned.has(event.call.id)) progress.pending.set(event.call.id, event.call);
       break;

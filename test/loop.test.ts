@@ -224,9 +224,12 @@ describe('Agent: tool calling', () => {
     // A step closes after its tool results, then the next step begins.
     assert.deepEqual(
       events.map((event) => event.type),
-      ['step-start', 'tool-call', 'tool-result', 'step-finish', 'step-start', 'text-delta', 'step-finish', 'done'],
+      ['step-start', 'tool-call-delta', 'tool-call-delta', 'tool-call-delta', 'tool-call', 'tool-result', 'step-finish', 'step-start', 'text-delta', 'step-finish', 'done'],
     );
 
+    const fragments = events.filter(event => event.type === 'tool-call-delta');
+    assert.ok(fragments.every(event => event.step === 1 && event.index === 0));
+    assert.equal(fragments.map(event => event.argumentsDelta ?? '').join(''), '{"query":"x"}');
     const call = events.find((event) => event.type === 'tool-call');
     assert.equal(call?.type === 'tool-call' ? call.call.name : undefined, 'search');
 
