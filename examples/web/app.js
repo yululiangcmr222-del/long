@@ -495,7 +495,7 @@ async function openSession(sessionId, options = {}) {
     }
     state.sessionId = sessionId;
     restoreComposerDraft();
-    setBusy(false);
+    setBusy(Boolean(data.activeRun));
     storage.set('harness-session', sessionId);
     dom.sessionTitle.textContent = data.session.title;
     let selectedModel = data.session.model ?? state.defaultModel;
@@ -507,11 +507,11 @@ async function openSession(sessionId, options = {}) {
     dom.modelSelect.value = selectedModel;
     dom.thinkingSelect.value = data.session.thinking ?? 'default';
     renderSessionOverview(data);
-    renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
+    if (data.activeRun) void observeRunningSession(sessionId, data);
+    else renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
     renderSessionList();
     if (options.quiet !== true) setSidebarOpen(false);
     showBlockedRun(sessionId, data.blockedRun);
-    if (data.activeRun) void observeRunningSession(sessionId);
   } catch (error) {
     if (isCurrent()) {
       state.sessionId = null;
@@ -550,7 +550,7 @@ function showBlockedRun(sessionId, blockedRun) {
 }
 
 // Restore the active run from its server-side preview without resubmitting it.
-async function observeRunningSession(sessionId) {
+async function observeRunningSession(sessionId, initialData = null) {
   let previewView;
   let previewBytes = -1;
   let previewTruncated = false;
@@ -561,7 +561,8 @@ async function observeRunningSession(sessionId) {
   setBusy(true);
   try {
     while (isCurrent()) {
-      const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      const data = initialData ?? await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      initialData = null;
       if (!isCurrent()) return;
       if (!data.activeRun) {
         if (previewView?.renderFrame) cancelAnimationFrame(previewView.renderFrame);
@@ -1439,7 +1440,10 @@ function createAssistantView(model) {
   const changesNote = document.createElement('small');
   changesNote.textContent = '仅记录文件工具操作，不含 shell / run_js 间接修改';
   changes.append(changesSummary, changesList, changesNote);
-  article.append(head, activity, reasoning, trace, body, changes, stats);
+  const footer = document.createElement('div');
+  footer.className = 'message-footer';
+  footer.append(stats);
+  article.append(head, activity, reasoning, trace, body, changes, footer);
   dom.messages.append(article);
   scrollToBottom(true);
 
@@ -1481,7 +1485,7 @@ function createAssistantView(model) {
   const copy = messageCopyButton(() => view.text);
   copy.hidden = true;
   view.copy = copy;
-  article.append(copy);
+  footer.append(copy);
   return view;
 }
 

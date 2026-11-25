@@ -671,6 +671,11 @@ body {
   color: var(--muted);
 }
 
+.message-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.message-footer .stats { margin-top: 0; }
+.message-footer .message-copy { align-self: center; flex-shrink: 0; }
+.message-footer:not(:has(> :not([hidden]))) { display: none; }
+
 .stats > span { white-space: nowrap; }
 .stats > span + span::before { content: '·'; margin-right: 6px; opacity: .6; }
 

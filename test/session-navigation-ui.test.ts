@@ -50,6 +50,23 @@ test('a stale running-session poll cannot render or unlock the new view', async 
   assert.deepEqual(busy, [true]);
 });
 
+test('switching restores the initial preview before polling again', async () => {
+  const state = { sessionRequest: 1, sessionId: 'a', defaultModel: 'test' };
+  let renders = 0;
+  let polls = 0;
+  const initialData = { session: { model: 'test' }, activeRun: { runId: 'run-a', preview: { bytes: 1, input: { content: 'hello' }, events: [] } } };
+  await runInNewContext(`${functionSource('observeRunningSession')}\nobserveRunningSession('a', initialData);`, {
+    state, initialData,
+    api: () => { polls++; assert.fail('unnecessary initial poll'); },
+    setBusy() {}, refreshSessions() {}, renderHistory: () => renders++,
+    hideEmpty() {}, appendUserMessage() {}, createAssistantView: () => ({}), createRunProgress: () => ({}),
+    startElapsed() {}, stopElapsed() {}, showStatus() {},
+    setTimeout: (callback: () => void) => { state.sessionRequest++; callback(); },
+  });
+  assert.equal(renders, 1);
+  assert.equal(polls, 0);
+});
+
 test('reconnecting restores generated text without submitting another task', async () => {
   const state = { sessionRequest: 1, sessionId: 'a', defaultModel: 'test' };
   const events: unknown[] = [];
