@@ -16,6 +16,8 @@ import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { AgentRuntime } from '@long/agent-runtime';
 import { loadProjectInstructions } from './project-instructions.ts';
+import { saveUpload } from './file-upload.ts';
+import { generateSessionTitle } from './session-title.ts';
 import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
@@ -164,6 +166,15 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   const settingsToken = randomUUID();
   let settingsSaving = false;
   const activeSessions = new AgentRuntime();
+  const generatedTitles = new Map<string, string>();
+  const sessionWrites = new Map<string, Promise<unknown>>();
+  async function withSessionWrite<T>(id: string, action: () => Promise<T>): Promise<T> {
+    const previous = sessionWrites.get(id) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(action);
+    sessionWrites.set(id, next);
+    try { return await next; }
+    finally { if (sessionWrites.get(id) === next) sessionWrites.delete(id); }
+  }
   // Process-local UI replay, discarded after persistence; never used to rerun tools.
   const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   const ready = Promise.all([
@@ -266,7 +277,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         contextWindow: selected?.model.contextWindow,
         record: session.compaction,
         commit: async (compaction, messages) => {
-          await store.save({ ...session, messages: [...messages], compaction });
+          await withSessionWrite(session.id, () => store.save({ ...session, title: generatedTitles.get(session.id) ?? session.title, messages: [...messages], compaction }));
           session.compaction = compaction;
         },
       }),
@@ -295,6 +306,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const path = url.pathname;
     await ready;
+
+    if (request.method === 'POST' && (path === '/api/uploads' || path === '/api/runs/steer' || path.endsWith('/generate-title'))) {
+      const origin = request.headers.origin;
+      if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json' ||
+          (origin !== undefined && origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
+        sendJson(response, 403, { error: '仅允许同源 JSON 请求。' }); return;
+      }
+    }
 
     if (path === '/api/model-settings') {
       const host = request.headers.host ?? '';
@@ -539,9 +558,34 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       return;
     }
 
+    if (path === '/api/runs/steer' && request.method === 'POST') {
+      const body = await readJsonBody(request);
+      const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
+      const runId = typeof body?.['runId'] === 'string' ? body['runId'] : '';
+      const content = typeof body?.['content'] === 'string' ? body['content'].trim() : '';
+      if (!content || content.length > 8000) { sendJson(response, 400, { error: '补充指令需为 1–8000 字。' }); return; }
+      if (!activeSessions.steer(id, runId, content)) {
+        sendJson(response, 409, { error: '任务已结束、正在停止或补充队列已满；文字已保留，请稍后发送。' }); return;
+      }
+      sendJson(response, 202, { queued: true });
+      return;
+    }
+
+    if (path === '/api/uploads' && request.method === 'POST') {
+      const body = await readJsonBody(request, 29_000_000);
+      const workspace = registry.get(typeof body?.['workspaceId'] === 'string' ? body['workspaceId'] : '');
+      if (!workspace) { sendJson(response, 400, { error: '无效工作区。' }); return; }
+      try {
+        const file = await saveUpload(workspace.path, body?.['name'], body?.['data']);
+        sendJson(response, 201, { path: file });
+      } catch (error) { sendJson(response, 400, { error: errorText(error) }); }
+      return;
+    }
+
     if (path.startsWith('/api/sessions/')) {
-      const id = decodeURIComponent(path.slice('/api/sessions/'.length));
-      if (request.method !== 'GET' && activeSessions.has(id)) {
+      const generateTitle = path.endsWith('/generate-title');
+      const id = decodeURIComponent(path.slice('/api/sessions/'.length, generateTitle ? -'/generate-title'.length : undefined));
+      if (!generateTitle && request.method !== 'GET' && activeSessions.has(id)) {
         sendJson(response, 409, { error: '会话正在运行。' });
         return;
       }
@@ -551,6 +595,25 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         return;
       }
 
+      if (generateTitle) {
+        if (request.method !== 'POST') { sendJson(response, 405, { error: 'Method not allowed.' }); return; }
+        const selected = options.provider === undefined ? settings.resolve(record.model ?? model) : undefined;
+        const title = await generateSessionTitle(selected ? connectionFor(selected.provider) : provider, selected?.model.id ?? record.model ?? model, record.messages.length ? record.messages : (liveViews.get(id) ? [liveViews.get(id)!.input] : []), selected ? modelExtra(selected.model, record.thinking) : undefined);
+        // Re-read after the model request; never overwrite newer messages or a manual rename.
+        const latest = await store.get(id);
+        if (!latest || latest.title !== record.title) {
+          sendJson(response, 409, { error: '会话已变化，请重新生成。' }); return;
+        }
+        const updated = await withSessionWrite(id, async () => {
+          const current = await store.get(id);
+          if (!current || current.title !== record.title) throw new Error('会话标题已变化，请重试。');
+          const saved = await store.rename(id, title);
+          generatedTitles.set(id, title);
+          return saved;
+        });
+        sendJson(response, 200, { session: updated ? toMeta(updated) : null });
+        return;
+      }
       if (request.method === 'GET') {
         // Capture run status before the asynchronous project-instructions read.
         const active = activeSessions.get(id);
@@ -596,14 +659,21 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           return;
         }
 
-        const updated = await store.update(id, patch);
+        const updated = await withSessionWrite(id, async () => {
+          const saved = await store.update(id, patch);
+          if (patch.title !== undefined) generatedTitles.delete(id);
+          return saved;
+        });
         // A new model means a new Agent; history lives in the session record.
         if (patch.model !== undefined || patch.thinking !== undefined) agents.delete(id);
         sendJson(response, 200, { session: updated === undefined ? null : toMeta(updated) });
         return;
       }
       if (request.method === 'DELETE') {
-        await store.delete(id);
+        await withSessionWrite(id, async () => {
+          await store.delete(id);
+          generatedTitles.delete(id);
+        });
         agents.delete(id);
         sendJson(response, 200, { ok: true });
         return;
@@ -715,7 +785,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           }
         }
         if (session.title === '新对话') session.title = deriveTitle(messages);
-        await store.save(session);
+        await withSessionWrite(session.id, async () => {
+          const generatedTitle = generatedTitles.get(session.id);
+          if (generatedTitle !== undefined) session.title = generatedTitle;
+          await store.save(session);
+        });
       },
     });
 

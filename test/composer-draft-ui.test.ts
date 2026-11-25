@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+
+test('composer drafts stay with their session and workspace', async () => {
+  const source = await readFile(new URL('../examples/web/app.js', import.meta.url), 'utf8');
+  const block = source.slice(source.indexOf('const composerDrafts = new Map();'), source.indexOf('function leaveCurrentView()'));
+  const state = { sessionId: 'a' as string | null, workspaceId: 'one' };
+  const input = { value: '' };
+  const context = { state, dom: { input }, resizeInput() {}, renderImagePreviews() {} };
+  runInNewContext(block + '\nrestoreComposerDraft();', context);
+  input.value = 'draft a';
+  state.sessionId = 'b';
+  runInNewContext('restoreComposerDraft();', context);
+  assert.equal(input.value, '');
+  input.value = 'draft b';
+  state.sessionId = 'a';
+  runInNewContext('restoreComposerDraft();', context);
+  assert.equal(input.value, 'draft a');
+  input.value = '';
+  state.sessionId = null;
+  runInNewContext('restoreComposerDraft();', context);
+  assert.equal(input.value, '');
+  input.value = 'workspace draft';
+  state.workspaceId = 'two';
+  runInNewContext('restoreComposerDraft();', context);
+  assert.equal(input.value, '');
+  state.sessionId = 'a';
+  runInNewContext('restoreComposerDraft();', context);
+  assert.equal(input.value, '');
+});

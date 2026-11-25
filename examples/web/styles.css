@@ -6,14 +6,14 @@
   --border: #e2e5ea;
   --text: #16181d;
   --muted: #6b7280;
-  --accent: #334b60;
-  --accent-soft: #edf2f6;
+  --accent: #7560bd;
+  --accent-soft: #eeebfa;
   --danger: #dc2626;
   --ok: #059669;
   --code-bg: #f3f4f6;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 8px 24px rgb(16 24 40 / 4%);
   --radius: 14px;
-  --max-width: 860px;
+  --max-width: 900px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -25,8 +25,8 @@
     --border: #272c35;
     --text: #e7eaf0;
     --muted: #9aa3b2;
-    --accent: #506c86;
-    --accent-soft: #202c38;
+    --accent: #8973d0;
+    --accent-soft: #2b253e;
     --danger: #f87171;
     --ok: #34d399;
     --code-bg: #101319;
@@ -282,7 +282,7 @@ body {
 }
 
 .markdown p {
-  margin: 0 0 16px;
+  margin: 0 0 1em;
 }
 
 .markdown > :last-child {
@@ -291,9 +291,16 @@ body {
 
 .markdown h1,
 .markdown h2,
-.markdown h3 {
-  margin: 24px 0 12px;
-  line-height: 1.45;
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 1.4em 0 0.55em;
+  line-height: 1.4;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
 }
 
 .markdown h1 {
@@ -304,8 +311,11 @@ body {
   font-size: 17px;
 }
 
-.markdown h3 {
-  font-size: 15px;
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  font-size: 1em;
 }
 
 .markdown ul,
@@ -314,8 +324,12 @@ body {
   padding-left: 24px;
 }
 
-.markdown li {
-  margin: 6px 0;
+.markdown li + li {
+  margin-top: 4px;
+}
+
+.markdown li :is(ul, ol) {
+  margin: 4px 0 0;
 }
 
 .markdown strong { font-weight: 600; }
@@ -444,6 +458,11 @@ body {
 
 .tool .tool-status[data-state='error'] {
   color: var(--danger);
+}
+
+.tool:has(.tool-status[data-state='error']) {
+  background: color-mix(in srgb, var(--danger) 3%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 15%, var(--border));
 }
 
 .tool pre {
@@ -644,24 +663,7 @@ body {
 .file-changes li { padding: 3px 0; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; }
 .file-changes small { font-size: 10px; }
 
-.markdown.streaming::after {
-  content: '▍';
-  margin-left: 1px;
-  color: var(--accent);
-  animation: blink 1s steps(2, start) infinite;
-}
-
-@keyframes blink {
-  to {
-    opacity: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .markdown.streaming::after {
-    animation: none;
-  }
-
   .messages {
     scroll-behavior: auto;
   }
@@ -1039,8 +1041,8 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .project-sessions > summary:hover { background: var(--surface-strong); }
 .workspace-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-group .session-list { overflow: visible; padding: 0 0 6px 18px; }
-.session.active { box-shadow: none; background: var(--surface-strong); }
-.session.active .session-title { color: var(--text); font-weight: 500; }
+.session.active { box-shadow: none; background: var(--accent-soft); }
+.session.active .session-title { color: color-mix(in srgb, var(--accent) 65%, var(--text)); font-weight: 500; }
 .session-empty { padding: 24px 12px; text-align: center; font-size: 12px; color: var(--muted); }
 .sidebar-foot { padding: 12px 14px 16px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; border-top: 0; }
 #model-settings-open { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 8px; border: 0; background: transparent; box-shadow: none; text-align: left; font-size: 13px; font-weight: 400; }
@@ -1055,24 +1057,24 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .breadcrumb { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
 .breadcrumb span { margin: 0 8px; opacity: .5; }
 .brand-text p { font-size: 10px; }
-.messages { scroll-behavior: auto; padding-top: 32px; padding-bottom: 24px; }
+.messages { scroll-behavior: auto; padding-top: clamp(20px, 4vw, 40px); padding-bottom: 28px; }
 .empty { max-width: 660px; margin: clamp(24px, 7vh, 90px) auto 24px; text-align: left; }
 .welcome-mark { display: grid; place-items: center; width: 52px; height: 52px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 15%, var(--border)); border-radius: 16px; font-size: 32px; margin-bottom: 22px; }
 .empty h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.8px; font-weight: 650; margin-bottom: 12px; }
 .empty p { margin: 0 0 30px; max-width: none; font-size: 13px; }
-.msg { margin-bottom: 30px; gap: 12px; }
-.msg.user .bubble { background: var(--surface-strong); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 12px 18px; }
+.msg { margin-bottom: clamp(26px, 4vw, 36px); gap: 14px; }
+.msg.user .bubble { background: var(--surface-strong); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 12px 18px; font-size: 15px; }
 .throughput { flex: none; color: var(--ok); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assistant-head .avatar { background: var(--accent-soft); color: var(--accent); width: 25px; height: 25px; border: 0; }
 .assistant-head .who { color: var(--text); font-weight: 600; }
-.markdown { font-size: 14px; line-height: 1.75; min-width: 0; }
+.markdown { font-size: 15px; line-height: 1.8; min-width: 0; }
 .markdown.streaming { white-space: pre-wrap; }
 .tool, .reasoning { background: var(--bg); }
 .tool summary { padding: 6px 10px; }
 .composer { border-top: 0; padding-top: 4px; background: var(--surface); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 .composer-inner { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 14px 16px 10px; border-radius: 16px; box-shadow: 0 4px 24px rgb(0 0 0 / 4%); }
-.composer-inner:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent); }
-.composer textarea { width: 100%; min-height: 64px; font-size: 14px; padding: 0 0 12px; }
+.composer-inner:focus-within { box-shadow: 0 4px 24px rgb(0 0 0 / 4%); }
+.composer textarea { width: 100%; min-height: 64px; font-size: 16px; padding: 0 0 12px; }
 .composer-toolbar, .composer-options, .send-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .composer-toolbar { justify-content: space-between; }
 img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink: 0; }

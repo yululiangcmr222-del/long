@@ -190,8 +190,8 @@ async function loadInfo() {
     const info = await api('/api/info');
     if (dom.runtimeSafety) {
       dom.runtimeSafety.hidden = false;
-      dom.runtimeSafety.textContent = info.sandbox === 'workspace' ? '受限工作区' : '⚠ 本机执行 · 未隔离';
-      dom.runtimeSafety.title = info.sandbox === 'workspace' ? '命令执行已禁用' : '命令与脚本以服务进程权限运行';
+      dom.runtimeSafety.textContent = info.sandbox === 'workspace' ? '受限工作区' : '⚠ 未隔离';
+      dom.runtimeSafety.title = info.sandbox === 'workspace' ? '命令执行已禁用' : '本机执行，未启用沙箱隔离；命令与脚本以服务进程权限运行，可修改本机文件';
     }
     state.models = Array.isArray(info.models) && info.models.length > 0 ? info.models : [info.model];
     state.defaultModel = info.model;
@@ -237,7 +237,23 @@ async function loadWorkspaces() {
   }
 }
 
+const composerDrafts = new Map();
+let composerKey = null;
+function restoreComposerDraft() {
+  const key = state.sessionId ?? `new:${state.workspaceId}`;
+  if (key === composerKey) return;
+  if (composerKey !== null) {
+    if (dom.input.value) composerDrafts.set(composerKey, dom.input.value);
+    else composerDrafts.delete(composerKey);
+  }
+  composerKey = key;
+  dom.input.value = composerDrafts.get(key) ?? '';
+  resizeInput();
+  renderImagePreviews();
+}
+
 function leaveCurrentView() {
+  state.activeRunId = null;
   state.sessionRequest++;
   state.controller?.abort(); // Disconnect only; the server keeps the run alive.
   state.controller = null;
@@ -255,6 +271,7 @@ async function switchWorkspace(workspaceId, options = {}) {
   state.workspaceId = workspaceId;
   state.sessions = state.sessionGroups.get(workspaceId) ?? [];
   state.sessionId = null;
+  restoreComposerDraft();
   storage.set('harness-workspace', workspaceId);
   dom.currentProject.textContent = workspace.name;
   dom.currentProject.title = workspace.path;
@@ -360,6 +377,7 @@ function newSession(workspaceId) {
   state.workspaceId = workspaceId;
   state.sessions = state.sessionGroups.get(workspaceId) ?? [];
   state.sessionId = null;
+  restoreComposerDraft();
   state.collapsedWorkspaces.delete(workspaceId);
   storage.set('harness-workspace', workspaceId);
   storage.set('harness-session', '');
@@ -378,6 +396,8 @@ async function createSession() {
   });
   state.sessions.unshift(session);
   state.sessionId = session.id;
+  composerDrafts.delete(composerKey);
+  composerKey = session.id;
   storage.set('harness-session', session.id);
   dom.sessionTitle.textContent = session.title;
   renderSessionList();
@@ -474,6 +494,7 @@ async function openSession(sessionId, options = {}) {
       renderSessionOverview(null);
     }
     state.sessionId = sessionId;
+    restoreComposerDraft();
     setBusy(false);
     storage.set('harness-session', sessionId);
     dom.sessionTitle.textContent = data.session.title;
@@ -550,6 +571,7 @@ async function observeRunningSession(sessionId) {
         showBlockedRun(sessionId, data.blockedRun);
         return;
       }
+      state.activeRunId = data.activeRun.runId;
       const preview = data.activeRun.preview;
       if (preview && preview.bytes !== previewBytes) {
         previewBytes = preview.bytes;
@@ -657,8 +679,9 @@ function renderSessionList() {
       });
 
       const menu = rowMenu(`会话 ${session.title}`, [
+        { label: session.generatingTitle ? '生成中…' : '生成标题', disabled: session.generatingTitle, action: () => generateTitle(session) },
         { label: '重命名', disabled: state.busy || session.running, action: () => beginRename(session, title) },
-        { label: '删除会话', disabled: state.busy || session.running, action: () => void deleteSession(session.id) },
+        { label: '删除', disabled: state.busy || session.running, action: () => void deleteSession(session.id) },
       ]);
       item.append(button, menu);
       return item;
@@ -694,8 +717,8 @@ function renderSessionList() {
     }
     const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
     const menu = rowMenu(`项目 ${workspace.name}`, [
-      { label: '新建会话', disabled: state.creatingSession, action: () => newSession(workspace.id) },
-      { label: '从侧栏移除（不删除文件）', disabled: running || state.creatingSession || state.workspaces.length <= 1, action: () => void removeWorkspace(workspace.id) },
+      { label: '新会话', disabled: state.creatingSession, action: () => newSession(workspace.id) },
+      { label: '移除', title: '仅从侧栏移除，不删除文件', disabled: running || state.creatingSession || state.workspaces.length <= 1, action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);
@@ -725,6 +748,7 @@ function rowMenu(label, actions) {
     button.type = 'button';
     button.className = 'button ghost';
     button.textContent = action.label;
+    if (action.title) button.title = action.title;
     button.disabled = Boolean(action.disabled);
     button.addEventListener('click', () => {
       menu.open = false;
@@ -734,6 +758,25 @@ function rowMenu(label, actions) {
   }
   menu.append(summary, panel);
   return menu;
+}
+
+async function generateTitle(session) {
+  session.generatingTitle = true;
+  renderSessionList();
+  try {
+    const { session: updated } = await api(`/api/sessions/${encodeURIComponent(session.id)}/generate-title`, { method: 'POST' });
+    if (updated) {
+      const unchanged = session.title === updated.title;
+      session.title = updated.title;
+      if (session.id === state.sessionId) dom.sessionTitle.textContent = updated.title;
+      showStatus(unchanged ? '模型生成的标题与原名相同。' : '标题已更新。');
+    }
+  } catch (error) {
+    showStatus(`生成标题失败：${error.message}`, true);
+  } finally {
+    session.generatingTitle = false;
+    await refreshSessions();
+  }
 }
 
 function beginRename(session, titleElement) {
@@ -834,11 +877,15 @@ function bindEvents() {
     }
   });
 
+  dom.input.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); });
+  dom.input.addEventListener('drop', event => {
+    if (event.dataTransfer.files.length) { event.preventDefault(); void addFiles([...event.dataTransfer.files]); }
+  });
   document.getElementById('attach-image').addEventListener('click', () => {
     if (!state.busy) document.getElementById('image-input').click();
   });
   document.getElementById('image-input').addEventListener('change', (event) => {
-    void addImages([...event.target.files]);
+    void addFiles([...event.target.files]);
     event.target.value = '';
   });
   dom.input.addEventListener('paste', (event) => {
@@ -849,7 +896,7 @@ function bindEvents() {
   });
   dom.input.addEventListener('input', () => {
     resizeInput();
-    dom.send.disabled = state.busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+    dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
   });
 
   dom.stop.addEventListener('click', () => {
@@ -931,14 +978,16 @@ function resizeInput() {
 
 function setBusy(busy) {
   state.busy = busy;
+  if (!busy) state.activeRunId = null;
   renderImagePreviews();
-  dom.send.disabled = busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.textContent = busy ? '补充 ↑' : '发送 ↑';
   document.querySelector('.main').classList.toggle('is-busy', busy);
   for (const control of [dom.workspaceToggle, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open')]) control.disabled = busy;
   for (const control of dom.workspaceForm.elements) control.disabled = busy;
   renderSessionList();
   dom.stop.hidden = !busy;
-  dom.send.hidden = busy;
+  dom.send.hidden = false;
   dom.status.textContent = busy ? '生成中…' : '就绪';
 }
 
@@ -978,7 +1027,37 @@ function renderImagePreviews() {
     button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
     container.append(tile);
   });
-  dom.send.disabled = state.busy || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
+}
+
+async function addFiles(files) {
+  if (state.busy || readingImages || !state.workspaceId) return;
+  if (files.length > 4) { showStatus('一次最多选择 4 个文件。', true); return; }
+  const generation = attachmentGeneration;
+  const workspaceId = state.workspaceId;
+  for (const file of files) {
+    if (generation !== attachmentGeneration || state.workspaceId !== workspaceId) break;
+    if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { await addImages([file]); continue; }
+    readingImages = true;
+    renderImagePreviews();
+    try {
+      if (!file.size || file.size > 20 * 1024 * 1024) throw new Error('文件必须在 20 MiB 以内且不能为空。');
+      showStatus(`上传中：${file.name}`);
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = () => reject(new Error('文件读取失败。'));
+        reader.readAsDataURL(file);
+      });
+      const uploaded = await api('/api/uploads', { method: 'POST', body: JSON.stringify({ workspaceId, name: file.name, data }) });
+      if (generation === attachmentGeneration && state.workspaceId === workspaceId) {
+        dom.input.value += `${dom.input.value ? '\n' : ''}附件：${uploaded.path}`;
+        dom.input.dispatchEvent(new Event('input'));
+        showStatus(`已上传：${file.name}`);
+      }
+    } catch (error) { showStatus(error.message, true); }
+    finally { readingImages = false; renderImagePreviews(); }
+  }
 }
 
 async function addImages(files) {
@@ -1005,8 +1084,28 @@ async function addImages(files) {
   finally { readingImages = false; renderImagePreviews(); }
 }
 
+let steeringRequest = false;
+async function sendSteering(content) {
+  if (steeringRequest || !state.sessionId || !content) return;
+  const sessionId = state.sessionId;
+  const request = state.sessionRequest;
+  steeringRequest = true;
+  try {
+    const runId = state.activeRunId;
+    if (!runId) throw new Error('正在连接任务，请稍后补充。');
+    await api('/api/runs/steer', { method: 'POST', body: JSON.stringify({ sessionId, runId, content }) });
+    if (request !== state.sessionRequest) return;
+    if (dom.input.value.trim() === content) dom.input.value = '';
+    resizeInput();
+    showStatus('补充已排队，下一步生效。');
+  } catch (error) {
+    if (request === state.sessionRequest) showStatus(error.message, true);
+  } finally { steeringRequest = false; }
+}
+
 async function send(text) {
   const message = text.trim();
+  if (state.busy) { await sendSteering(message); return; }
   if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
   const images = [...pendingImages];
   if (state.workspaceId === null) return;
@@ -1170,6 +1269,7 @@ function parseSSEBlock(block) {
 /* ------------------------------------------------------------------ */
 
 function clearConversation() {
+  restoreComposerDraft();
   state.sessionRequest++;
   renderSessionOverview(null);
   dom.messages.replaceChildren(dom.empty);
@@ -1497,6 +1597,14 @@ const FINISH_LABELS = {
 };
 
 function handleEvent(event, view) {
+  if (event.type === 'run-start') { state.activeRunId = event.runId; return; }
+  if (event.type === 'steer') {
+    const note = document.createElement('div');
+    note.className = 'notice';
+    note.textContent = `${event.applied ? '补充已接收' : '补充未执行，已保留到历史'}：${event.content}`;
+    view.body.before(note);
+    return;
+  }
   view.lastActivity = performance.now();
   view.quiet.hidden = true;
   if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
@@ -1755,11 +1863,18 @@ function decorateCodeBlocks(container) {
 /* helpers                                                             */
 /* ------------------------------------------------------------------ */
 
+let scrollFrame = null;
+let forceScroll = false;
 function scrollToBottom(force) {
-  const distance = dom.messages.scrollHeight - dom.messages.scrollTop - dom.messages.clientHeight;
-  if (force || distance < 160) {
-    dom.messages.scrollTop = dom.messages.scrollHeight;
-  }
+  forceScroll ||= force;
+  if (scrollFrame !== null) return;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = null;
+    const height = dom.messages.scrollHeight;
+    const distance = height - dom.messages.scrollTop - dom.messages.clientHeight;
+    if (forceScroll || distance < 160) dom.messages.scrollTop = height;
+    forceScroll = false;
+  });
 }
 
 function formatDuration(milliseconds) {

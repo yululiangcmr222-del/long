@@ -16,7 +16,7 @@ test('sidebar keeps one primary new-chat entry and project actions in menus', ()
   assert.equal((html.match(/id="new-session"/g) ?? []).length, 1);
   assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId))"));
   const render = functionSource('renderSessionList');
-  assert.ok(render.includes("{ label: '新建会话', disabled: state.creatingSession, action: () => newSession(workspace.id) }"));
+  assert.ok(render.includes("{ label: '新会话', disabled: state.creatingSession, action: () => newSession(workspace.id) }"));
   assert.ok(!render.includes('project-new'));
 });
 
@@ -90,7 +90,7 @@ test('new chat belongs to its project and clears the previous view without cance
   runInNewContext(`${functionSource('newSession')}\nnewSession('b');`, {
     state, dom, storage: { set: (key: string, value: string) => saved.set(key, value) },
     leaveCurrentView: () => left++, clearConversation: () => cleared++,
-    clearAttachments() {}, renderSessionList() {}, setSidebarOpen() {}, showStatus() {},
+    clearAttachments() {}, restoreComposerDraft() {}, renderSessionList() {}, setSidebarOpen() {}, showStatus() {},
   });
   assert.equal(left, 1);
   assert.equal(cleared, 1);

@@ -34,6 +34,7 @@ export interface AgentOptions {
  */
 export type AgentEvent =
   | { type: 'context-status'; status: 'start' | 'complete'; batch?: number; totalBatches?: number; estimated?: boolean }
+  | { type: 'steer'; content: string; applied: boolean }
   | { type: 'step-start'; step: number }
   | { type: 'text-delta'; step: number; text: string }
   | { type: 'reasoning-delta'; step: number; text: string }
@@ -125,6 +126,23 @@ export class Agent {
     return this.registry;
   }
 
+  private readonly steering: string[] = [];
+  private acceptingSteering = false;
+
+  /** Queue a user correction; never mutate an in-flight request or tool batch. */
+  steer(content: string): boolean {
+    if (!this.acceptingSteering || this.steering.length >= 8 || !content.trim() || content.length > 8000) return false;
+    this.steering.push(content.trim());
+    return true;
+  }
+
+  private *drainSteering(applied: boolean): Generator<AgentEvent> {
+    for (const content of this.steering.splice(0)) {
+      this.conversation.push({ role: 'user', content });
+      yield { type: 'steer', content, applied };
+    }
+  }
+
   /** Drop the entire conversation (including the system prompt). */
   reset(): void {
     if (this.running) throw new HarnessError('Cannot reset a running Agent.');
@@ -150,6 +168,7 @@ export class Agent {
     if (this.running) throw new HarnessError('Agent is already running.');
     if (this.unsafeOutcome) throw new HarnessError('Previous tool outcome is unknown; automatic continuation is blocked.');
     this.running = true;
+    this.acceptingSteering = true;
     const start = this.conversation.length;
     try {
       yield* this.runLoop(input, options);
@@ -165,6 +184,8 @@ export class Agent {
       for (const result of this.skipToolCalls([...pending.values()], 'Run ended before a tool result was committed; execution outcome is unknown.')) {
         this.conversation.push(toolMessage(result));
       }
+      this.acceptingSteering = false;
+      for (const content of this.steering.splice(0)) this.conversation.push({ role: 'user', content });
       this.running = false;
     }
   }
@@ -195,6 +216,7 @@ export class Agent {
         break;
       }
 
+      yield* this.drainSteering(true);
       steps += 1;
       const step = steps;
       yield { type: 'step-start', step };
@@ -272,6 +294,7 @@ export class Agent {
           error = new HarnessError(turn.finishMessage ?? 'The provider reported an error.');
         }
         yield stepFinish(turn.finishReason);
+        if (finishReason === 'stop' && this.steering.length && step < this.maxSteps) continue;
         break;
       }
 
@@ -321,6 +344,8 @@ export class Agent {
       yield stepFinish('tool-calls');
     }
 
+    this.acceptingSteering = false;
+    yield* this.drainSteering(false);
     yield {
       type: 'done',
       result: {

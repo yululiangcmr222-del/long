@@ -121,6 +121,17 @@ describe('chat server: run limits', () => {
       }
     } finally { await server.close(); }
   });
+  test('new mutation endpoints reject cross-origin requests and stale steering', async () => {
+    const server = await startServer();
+    try {
+      for (const path of ['/api/uploads', '/api/runs/steer', '/api/sessions/missing/generate-title']) {
+        const response = await fetch(`${server.baseUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' });
+        assert.equal(response.status, 403);
+      }
+      assert.equal((await api(server.baseUrl, 'POST', '/api/runs/steer', { sessionId: 'missing', runId: 'stale', content: 'hello' })).status, 409);
+      assert.equal((await api(server.baseUrl, 'POST', '/api/runs/steer', { content: '' })).status, 400);
+    } finally { await server.close(); }
+  });
   test('rejects invalid step budgets before starting', () => {
     for (const maxSteps of [0, -1, 201, 1.5, NaN]) {
       assert.throws(() => createChatServer({ maxSteps }), /1–200/);
@@ -136,7 +147,7 @@ describe('chat server: static + info', () => {
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type') ?? '', /text\/html/);
       const html = await page.text();
-      assert.match(html, /Long · Agent 工作台/);
+      assert.match(html, /<title>Long<\/title>/);
       for (const id of ['workspace-toggle', 'current-project', 'session-search', 'sidebar-backdrop', 'jump-bottom', 'model-select', 'stop']) {
         assert.match(html, new RegExp(`id="${id}"`));
       }

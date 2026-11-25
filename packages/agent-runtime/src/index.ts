@@ -22,7 +22,7 @@ export interface StartRunOptions {
 
 /** Process-local execution owner. Not a journal or a crash recovery system. */
 export class AgentRuntime {
-  private readonly runs = new Map<string, { runId: string; controller: AbortController }>();
+  private readonly runs = new Map<string, { runId: string; controller: AbortController; agent: Agent; accepting: boolean }>();
   private readonly blocked = new Map<string, { runId: string; reason: 'save-failed' | 'outcome-unknown' }>();
 
   /** Process-local safety latch; never silently evicted to admit new work. */
@@ -44,6 +44,11 @@ export class AgentRuntime {
     const run = this.runs.get(sessionId);
     return run && { runId: run.runId, cancelling: run.controller.signal.aborted };
   }
+  steer(sessionId: string, runId: string, content: string): boolean {
+    const run = this.runs.get(sessionId);
+    return !!run && run.runId === runId && run.accepting && !run.controller.signal.aborted && run.agent.steer(content);
+  }
+
   cancel(sessionId: string, runId: string): boolean {
     const run = this.runs.get(sessionId);
     if (!run || run.runId !== runId) return false;
@@ -60,7 +65,7 @@ export class AgentRuntime {
     const runId = randomUUID();
     const listeners = new Set<(event: AgentEvent) => void>();
     let settled = false;
-    this.runs.set(options.sessionId, { runId, controller });
+    this.runs.set(options.sessionId, { runId, controller, agent: options.agent, accepting: true });
     const emit = (event: AgentEvent) => {
       for (const listener of listeners) {
         try { listener(event); } catch { listeners.delete(listener); }
@@ -72,10 +77,14 @@ export class AgentRuntime {
       try {
         try {
           for await (const event of options.agent.run(options.input, { signal: controller.signal })) {
-            if (event.type === 'done') result = event.result;
+            if (event.type === 'done') {
+              this.runs.get(options.sessionId)!.accepting = false;
+              result = event.result;
+            }
             else emit(event);
           }
         } finally {
+          this.runs.get(options.sessionId)!.accepting = false;
           if (options.agent.outcomeUnknown) this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown' });
           try {
             await options.persist(result);
