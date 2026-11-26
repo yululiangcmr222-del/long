@@ -1632,8 +1632,28 @@ function paintThroughput(view) {
  * Mirrors the composer footer: `步骤 · in/out tokens · cache · 耗时`, so a run
  * can be compared with the previous one at a glance.
  */
+function renderMessageTime(view, at) {
+  if (!at) return;
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return;
+  let time = view.head.querySelector('.message-time');
+  if (!time) {
+    time = document.createElement('time');
+    time.className = 'message-time';
+    view.head.querySelector('.who').after(time);
+  }
+  time.dateTime = date.toISOString();
+  time.title = `回复时间：${date.toLocaleString('zh-CN', { hour12: false })}`;
+  const today = date.toDateString() === new Date().toDateString();
+  time.textContent = date.toLocaleString('zh-CN', {
+    ...(today ? {} : { month: '2-digit', day: '2-digit', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }),
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
 function renderStats(view, stats) {
   if (stats === null || typeof stats !== 'object') return;
+  if (stats.at) renderMessageTime(view, stats.at);
   if (typeof stats.usage?.outputTokens === 'number') {
     view.outputTokens = stats.usage.outputTokens;
     view.outputDuration = stats.durationMs ?? null;
@@ -1894,6 +1914,7 @@ function applyResult(view, result) {
 }
 
 function finalizeView(view) {
+  if (!view.head.querySelector('.message-time')) renderMessageTime(view, new Date().toISOString());
   if (view.finalized) return;
   view.finalized = true;
   if (view.renderFrame !== 0) {

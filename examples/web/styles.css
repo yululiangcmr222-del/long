@@ -1089,21 +1089,22 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .empty h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.8px; font-weight: 650; margin-bottom: 12px; }
 .empty p { margin: 0 0 30px; max-width: none; font-size: 13px; }
 .msg { margin-bottom: clamp(26px, 4vw, 36px); gap: 14px; }
-.msg.user .bubble { background: var(--surface-strong); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 12px 18px; font-size: 15px; }
+.msg.user .bubble { background: var(--surface-strong); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 12px 18px; font-size: 14px; line-height: 1.75; }
 .throughput { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .throughput-speed { display: inline-block; margin-left: 7px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 65%, var(--text)); line-height: 19px; }
 .throughput-speed[hidden] { display: none; }
 .tool-preparing { padding: 6px 10px; color: var(--muted); font-size: 12px; }
 .assistant-head .avatar { background: var(--accent-soft); color: var(--accent); width: 25px; height: 25px; border: 0; }
 .assistant-head .who { color: var(--text); font-weight: 600; }
-.markdown { font-size: 15px; line-height: 1.8; min-width: 0; }
+.markdown { font-size: 14px; line-height: 1.75; min-width: 0; }
+.message-time { color: var(--muted); font-size: 10px; font-weight: 400; white-space: nowrap; }
 .markdown.streaming { white-space: pre-wrap; }
 .tool, .reasoning { background: var(--bg); }
 .tool summary { padding: 6px 10px; }
 .composer { border-top: 0; padding-top: 4px; background: var(--surface); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 .composer-inner { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 14px 16px 10px; border-radius: 16px; box-shadow: 0 4px 24px rgb(0 0 0 / 4%); }
 .composer-inner:focus-within { box-shadow: 0 4px 24px rgb(0 0 0 / 4%); }
-.composer textarea { width: 100%; min-height: 64px; font-size: 16px; padding: 0 0 12px; }
+.composer textarea { width: 100%; min-height: 64px; font-size: 14px; padding: 0 0 12px; }
 .composer-toolbar, .composer-options, .send-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .send-actions { flex-shrink: 0; }
 .send-actions .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 9px; font-size: 12px; font-weight: 500; line-height: 1; }
