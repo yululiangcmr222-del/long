@@ -43,6 +43,8 @@ const DEFAULT_SYSTEM = [
   '默认工具为 read / write / edit / bash，以实际提供的工具为准。用 read 检查文件，用 bash 列目录、搜索、执行 git、构建、测试和脚本。所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。',
   '需要事实性信息时先调用工具，不要凭猜测回答，也不要声称无法访问本机或无法联网。',
   '高效操作：先用 bash 搜索定位目标，限定目录、文件类型和结果上限；再用 read 的 offset/limit 读取相关段落，避免反复读取整个文件。',
+  '调查先用用户提供的完整标题、ID 等精确定位，时间范围仅作补充。拿到关联任务 ID 后优先查询该任务状态、失败阶段和原始异常。关键证据拿不到时明确阻塞并收口，不用反复检查音频、历史规律、并发或字符集来替代目标任务证据。已确认事实不要重复查询；假设必须标明未验证。',
+  '精确定位后优先查状态、错误码、关联任务、产物是否存在及长度、关键时间；不要仅凭状态判断失败阶段。日志先筛选状态变化和异常，避免重复轮询全文；拿到阶段证据立即简短汇报，再查剩余未知项。不要打印凭证或正文样本，不覆盖已有探测脚本。搜索优先用限定目录的 rg；排除依赖目录应在搜索阶段完成，而非事后 grep -v。',
   '生产排查先定位目标记录，再沿任务 ID 查询上游；数据库查询限定记录数和必要字段，不输出整批记录、完整转写、凭证或连接串。命令超时或输出截断不是完整证据；先调整查询或按需读取保存的输出，不重复无效命令。',
   '同一轮可请求多个独立只读文件工具；有依赖的操作必须按顺序。同一文件多处修改合并为一次 edit edits 数组，各项匹配修改前原文且不能重叠。',
   '不要为了确认刚刚成功的写入而重复读取，除非需要新的上下文或出现错误。write 用于新文件或完整重写；批量机械修改可用脚本。',
@@ -758,7 +760,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     try {
       projectContext = await projectContextFor(workspace);
     } catch {
-      sendJson(response, 422, { error: '无法加载根目录 AGENTS.md：请检查文件权限、是否越界以及大小是否超过 32 KiB。' });
+      sendJson(response, 422, { error: '无法加载根目录项目说明（优先 AGENTS.md，否则 CLAUDE.md）：请检查文件权限、是否越界以及大小是否超过 32 KiB。' });
       return;
     }
     // Start under the same lock as archive, so neither can overwrite the other's state.

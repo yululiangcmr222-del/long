@@ -345,6 +345,19 @@ describe('Agent: tool calling', () => {
     await assert.rejects(agent.runToCompletion('retry'), /outcome is unknown/);
   });
 
+  test('passes compact tool view alongside structured history to the provider', async () => {
+    const provider = new MockProvider([toolCallTurn([{ id: 'lookup', name: 'compact', arguments: {} }]), textTurn('done')]);
+    const agent = new Agent({ provider, model: 'mock', tools: [{ name: 'compact', description: 'test', parameters: { type: 'object' },
+      execute: () => ({ body: 'evidence', extra: false }), renderForModel: () => 'evidence' }] });
+    const result = await agent.runToCompletion('go');
+    const requested = provider.requests[1]!.messages.find((m) => m.role === 'tool');
+    assert.ok(requested?.role === 'tool');
+    assert.equal(requested.modelContent, 'evidence');
+    assert.equal(JSON.parse(requested.content).body, 'evidence');
+    const saved = result.messages.find((m) => m.role === 'tool')!;
+    assert.equal(JSON.parse(saved.content).body, 'evidence');
+  });
+
   test('reserves the final turn for a tool-free report without claiming completion', async () => {
     const provider = new MockProvider([
       toolCallTurn([{ id: 'lookup', name: 'search', arguments: { query: 'evidence' } }]),
@@ -356,10 +369,12 @@ describe('Agent: tool calling', () => {
     assert.equal(result.steps, 2);
     assert.match(result.text, /root cause still unknown/);
     assert.equal(provider.requests[1]!.tools, undefined);
-    assert.equal(provider.requests[1]!.extra?.['max_tokens'], 2048);
+    assert.equal(provider.requests[1]!.extra?.['max_tokens'], 8192);
     assert.match(String(provider.requests[1]!.messages.at(-1)?.content), /禁止调用工具/);
     assert.ok(provider.requests[1]!.signal);
     assert.deepEqual(result.messages.slice(0, -1), provider.requests[1]!.messages);
+    const notice = result.messages.at(-2);
+    assert.ok(notice?.role === 'user' && notice.internal);
   });
 
   test('summary sends only the configured token-limit field', async () => {
@@ -369,14 +384,22 @@ describe('Agent: tool calling', () => {
     await agent.runToCompletion('investigate');
     assert.equal(provider.requests[0]!.maxOutputTokens, undefined);
     assert.equal(provider.requests[0]!.extra?.['max_tokens'], undefined);
-    assert.equal(provider.requests[0]!.extra?.['max_completion_tokens'], 2048);
+    assert.equal(provider.requests[0]!.extra?.['max_completion_tokens'], 8192);
   });
 
-  test('a failed final report still reports the step limit', async () => {
+  test('preserves truncation of the final report', async () => {
+    const provider = new MockProvider([[{ type: 'text-delta', text: 'Partial report' }, { type: 'finish', reason: 'length' }]]);
+    const result = await new Agent({ provider, model: 'mock', maxSteps: 1, summarizeAtLimit: true }).runToCompletion('investigate');
+    assert.equal(result.finishReason, 'length');
+    assert.equal(result.text, 'Partial report');
+  });
+
+  test('a failed final report exposes the failure instead of hiding it behind the step limit', async () => {
     const provider = new MockProvider([() => { throw new Error('summary unavailable'); }]);
     const agent = new Agent({ provider, model: 'mock', maxSteps: 1, summarizeAtLimit: true });
     const result = await agent.runToCompletion('investigate');
-    assert.equal(result.finishReason, 'max-steps');
+    assert.equal(result.finishReason, 'error');
+    assert.match(String(result.error), /阶段总结失败/);
     assert.equal(result.aborted, false);
   });
 

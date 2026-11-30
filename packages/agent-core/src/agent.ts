@@ -227,14 +227,14 @@ export class Agent {
       yield { type: 'step-start', step };
 
       const summarizing = this.summarizeAtLimit && step === this.maxSteps;
-      if (summarizing) this.conversation.push({ role: 'user', content: '执行预算已用尽。禁止调用工具，仅根据已有证据，用用户的语言总结：已确认事实、尚未确认的问题、阻塞原因和下一步。不要声称任务已完成或编造根因。' });
+      if (summarizing) this.conversation.push({ role: 'user', internal: true, content: '[系统执行预算通知，非用户发言] 执行预算已用尽，禁止调用工具。直接给出简短阶段报告（约 300–500 字）：结论、关键证据、未确认问题及下一步。不要重新逐条推演全部历史，不要复述本通知，不要编造根因或把未完成任务说成已完成。' });
       const summaryExtra = { ...this.extra };
       const summaryTokenKey = summaryExtra['max_completion_tokens'] !== undefined ? 'max_completion_tokens' : 'max_tokens';
       delete summaryExtra['max_tokens'];
       delete summaryExtra['max_completion_tokens'];
-      summaryExtra[summaryTokenKey] = 2048;
+      summaryExtra[summaryTokenKey] = 8192;
       const requestSignal = summarizing
-        ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(30_000)])
+        ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(60_000)])
         : signal;
       const assembler = new TurnAssembler();
       let turnError: unknown;
@@ -261,8 +261,9 @@ export class Agent {
 
       if (turnError !== undefined) {
         if (summarizing && !signal?.aborted) {
-          finishReason = 'max-steps';
-          yield { type: 'error', step, error: turnError };
+          finishReason = 'error';
+          error = new HarnessError(`阶段总结失败：${errorMessage(turnError)}`);
+          yield { type: 'error', step, error };
         } else if (isAbortError(turnError) || signal?.aborted) {
           aborted = true;
           finishReason = 'aborted';
@@ -309,7 +310,7 @@ export class Agent {
       }
 
       if (turn.toolCalls.length === 0) {
-        finishReason = summarizing ? 'max-steps' : turn.finishReason;
+        finishReason = summarizing && turn.finishReason === 'stop' ? 'max-steps' : turn.finishReason;
         if (finishReason === 'error') {
           error = new HarnessError(turn.finishMessage ?? 'The provider reported an error.');
         }
@@ -499,6 +500,7 @@ function toolMessage(result: ToolResult): Message {
     toolCallId: result.call.id,
     toolName: result.call.name,
     content: result.content,
+    ...(result.modelContent !== undefined ? { modelContent: result.modelContent } : {}),
     isError: result.isError,
   };
 }

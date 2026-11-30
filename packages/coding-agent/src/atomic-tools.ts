@@ -162,6 +162,10 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'read',
+      renderForModel: (value) => {
+        const result = value as { path: string; offset: number; lines: number; totalLines: number; truncated: boolean; content: string };
+        return `[${result.path}: offset=${result.offset}, lines=${result.lines}, total=${result.totalLines}${result.truncated ? ', more lines available' : ''}]\n${result.content}`;
+      },
       description:
         'Read a UTF-8 text file. Use offset/limit to page through large files; binary files are rejected.',
       parameters: {
@@ -514,6 +518,20 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
+        renderForModel: (value) => {
+          const result = value as ShellResult;
+          const status = [
+            result.exitCode !== 0 ? `exitCode=${result.exitCode}` : '',
+            result.timedOut ? 'timedOut=true' : '',
+            result.aborted ? 'aborted=true' : '',
+            result.stdoutTruncated ? 'stdoutTruncated=true' : '',
+            result.stderrTruncated ? 'stderrTruncated=true' : '',
+            result.outputFileTruncated ? 'outputFileTruncated=true' : '',
+            result.outputFile ? `outputFile=${result.outputFile}` : '',
+            result.warning ?? '',
+          ].filter(Boolean);
+          return [result.stdout, result.stderr ? `[stderr]\n${result.stderr}` : '', status.length ? `[${status.join('; ')}]` : ''].filter(Boolean).join('\n');
+        },
         description: [
           'Run a shell command and return its exit code, stdout and stderr.',
           'Always Bash, including Git Bash on Windows: use ls, grep, find and Bash quoting, never CMD syntax. Use read to inspect files and bash for listing, searching, git, builds and scripts.',

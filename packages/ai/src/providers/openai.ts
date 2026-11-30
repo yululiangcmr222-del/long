@@ -235,7 +235,7 @@ export function toWireMessages(messages: readonly Message[]): JsonObject[] {
         return wire;
       }
       case 'tool':
-        return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
+        return { role: 'tool', tool_call_id: message.toolCallId, content: message.modelContent ?? message.content };
     }
   });
 }

@@ -36,6 +36,8 @@ export interface SystemMessage {
 export interface UserMessage {
   role: 'user';
   content: string;
+  /** Harness control message: retained for context, not a user-authored UI message. */
+  internal?: boolean;
   /** Image URLs or base64 data URLs for vision-capable models. */
   images?: string[];
 }
@@ -54,6 +56,8 @@ export interface ToolMessage {
   toolCallId: string;
   toolName: string;
   content: string;
+  /** Compact tool view for model requests; content retains the original UI result. */
+  modelContent?: string;
   isError: boolean;
 }
 

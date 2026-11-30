@@ -1553,6 +1553,7 @@ function renderHistory(messages, runs = [], model = '') {
   };
 
   for (const [index, message] of messages.entries()) {
+    if (message.role === 'user' && message.internal) continue;
     if (message.role === 'user') {
       finishHistoryView();
       appendUserMessage(message.content, message.images);

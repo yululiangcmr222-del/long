@@ -13,7 +13,7 @@ export function estimateContextBudget(
   let imageCount = 0;
   let estimatedInputTokens = tools.length ? estimateText(JSON.stringify(tools)) : 0;
   for (const message of messages) {
-    estimatedInputTokens += 4 + estimateText(message.content);
+    estimatedInputTokens += 4 + estimateText(message.role === 'tool' ? message.modelContent ?? message.content : message.content);
     if (message.role === 'assistant') {
       if (message.reasoning) estimatedInputTokens += estimateText(message.reasoning);
       for (const call of message.toolCalls) {

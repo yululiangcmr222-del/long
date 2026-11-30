@@ -61,7 +61,10 @@ export function compactingProvider(provider: LLMProvider, options: {
         if (firstKept <= previous) throw new Error('上下文过大，但没有可安全压缩的旧消息；请新建会话或缩小输入。');
         const text = transcript.slice(previous, firstKept).map(message => {
           if (message.role === 'assistant') return `[Assistant] ${message.content}\n${JSON.stringify(message.toolCalls.map(({ name, arguments: args }) => ({ name, arguments: args })))}`;
-          if (message.role === 'tool') return `[Tool ${message.toolName}] ${message.content.slice(0, 2000)}${message.content.length > 2000 ? '\n[truncated]' : ''}`;
+          if (message.role === 'tool') {
+            const content = message.modelContent ?? message.content;
+            return `[Tool ${message.toolName}] ${content.slice(0, 2000)}${content.length > 2000 ? '\n[truncated]' : ''}`;
+          }
           return `[User] ${message.content}`;
         }).join('\n\n');
         let mergedSummary = record?.summary ?? '(none)';

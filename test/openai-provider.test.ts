@@ -296,7 +296,7 @@ describe('OpenAICompatibleProvider: streaming', () => {
       { role: 'system', content: 'be nice' },
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'search', arguments: { q: 'x' }, rawArguments: '{"q":"x"}' }] },
-      { role: 'tool', toolCallId: 'c1', toolName: 'search', content: 'ok', isError: false },
+      { role: 'tool', toolCallId: 'c1', toolName: 'search', content: '{"body":"ok"}', modelContent: 'ok', isError: false },
     ];
     await withServer(
       (_request, response) => {

@@ -29,6 +29,23 @@ after(() => {
   rmSync(workspace, { recursive: true, force: true });
 });
 
+test('compact model views preserve file text and shell diagnostics', async () => {
+  const body = 'quotes " and \\ slash\n第二行';
+  writeFileSync(join(workspace, 'model-view.txt'), body);
+  const read = await registry.execute(call('read', { path: 'model-view.txt' }), context);
+  assert.equal(JSON.parse(read.content).content, body);
+  assert.ok(read.modelContent?.endsWith(body));
+  const bash = createAtomicTools({ workspace }).find((tool) => tool.name === 'bash')!;
+  const value = { command: 'private command', cwd: workspace, exitCode: 1, stdout: body, stderr: 'failure',
+    timedOut: true, aborted: true, stdoutTruncated: true, stderrTruncated: true,
+    outputFile: '/tmp/output.log', outputFileTruncated: true, warning: 'incomplete output' };
+  const compact = bash.renderForModel!(value);
+  for (const text of [body, 'failure', 'exitCode=1', 'timedOut=true', 'aborted=true', 'stdoutTruncated=true', 'stderrTruncated=true', 'outputFileTruncated=true', '/tmp/output.log', 'incomplete output']) assert.ok(compact.includes(text));
+  assert.ok(!compact.includes(value.command));
+  assert.equal(bash.renderForModel!({ ...value, stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, aborted: false,
+    stdoutTruncated: false, stderrTruncated: false, outputFile: undefined, outputFileTruncated: false, warning: undefined }), 'ok');
+});
+
 test('file tools expose generic names without legacy aliases', async () => {
   const names = registry.specs().map((tool) => tool.name);
   for (const name of ['read', 'write', 'edit', 'list', 'search', 'stat', 'move', 'delete']) {
