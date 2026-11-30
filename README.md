@@ -59,6 +59,10 @@ Model settings can contain plaintext API keys. Prefer a named environment variab
 
 Cancellation is cooperative: it cannot undo a file change or a remote request. If a tool’s outcome is unknown, inspect its effects before continuing. Active runs and their safety blocks do not survive a server restart; restarting is not a recovery procedure.
 
+## License
+
+Long is distributed under the [MIT License](LICENSE).
+
 ## Development
 
 The Node.js runtime is split into four npm workspaces with no third-party runtime dependencies. The optional desktop client uses Electron.
