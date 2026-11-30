@@ -1,0 +1,25 @@
+name: Build Long desktop
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm --prefix desktop ci
+      - run: npm --prefix desktop run package -- --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Long-${{ matrix.os }}
+          path: |
+            dist/desktop/*.exe
+            dist/desktop/*.dmg
+          if-no-files-found: error

@@ -25,6 +25,18 @@ npm run check        # 类型检查、构建和完整测试
 
 离线 Web 演示可在 `.env` 中设置 `HARNESS_MODE=demo`。不要仅凭页面可用判断真实模型接入成功。
 
+## 桌面客户端（用户无需安装 Node.js）
+
+在 Windows 或 Mac 开发机上，从仓库根目录依次运行 `npm ci`、`npm --prefix desktop ci`、`npm --prefix desktop run package`。`dist/desktop/` 下会生成当前平台的 Windows `.exe` 安装包或 macOS `.dmg`。安装后用 Long 独立窗口访问聊天界面，不需要浏览器或终端。默认新工作区在应用用户数据目录，可在界面中选择可信项目。
+
+一次生成 Windows 和 macOS 两个安装包：先将桌面代码和 `.github/workflows/desktop.yml` 推送到 GitHub 默认分支，启用 Actions，安装 GitHub CLI 并用有仓库 Actions 写权限的账号执行 `gh auth login`。之后在仓库根目录运行 `npm run package:desktop` 即可触发 **Build Long desktop**；它在 Windows 和 macOS 两台 runner 上分别构建。完成后在该次 Actions 运行的 Artifacts 中下载 `Long-windows-latest` 和 `Long-macos-latest`。默认构建远端默认分支，不含未提交改动。未配置发布证书时系统可能提示开发者未经验证。
+
+## 便携 ZIP（用户需安装 Node.js）
+
+在已执行 `npm ci` 的开发机上运行 `npm run build`，再运行 `python scripts/package.py`（需要 Python 3；macOS 通常使用 `python3`）。将生成的 `dist/Long.zip` 发给用户。
+
+用户先安装 Node.js 22.18 或更新版本，然后完整解压 ZIP。Windows 双击 `Start.cmd`；macOS 双击 `Start.command`，或在解压后的 `Long` 目录中运行 `sh Start.command`。保持终端开启，在浏览器访问 http://127.0.0.1:3210 。无需 Python、npm 安装或编译；第一次使用请配置自己的模型。按 Ctrl+C 停止服务。
+
 ## 模型配置
 
 启动后打开网页“模型设置”，添加 provider、Base URL、密钥或密钥环境变量名称及模型 ID，再选择默认模型。多个 provider 用 `provider/modelId` 区分模型。

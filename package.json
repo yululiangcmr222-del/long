@@ -20,6 +20,7 @@
     "pretypecheck": "npm run build:packages",
     "typecheck": "tsc -p tsconfig.json",
     "build": "npm run build:packages",
+    "package:desktop": "gh workflow run desktop.yml",
     "pretest": "npm run build",
     "predemo": "npm run build:packages",
     "prechat": "npm run build:packages",
