@@ -1486,7 +1486,7 @@ function createAssistantView(model) {
   const changesSummary = document.createElement('summary');
   const changesList = document.createElement('ul');
   const changesNote = document.createElement('small');
-  changesNote.textContent = '仅记录文件工具操作，不含 shell / run_js 间接修改';
+  changesNote.textContent = '仅记录文件工具操作，不含 bash / shell / run_js 间接修改';
   changes.append(changesSummary, changesList, changesNote);
   const footer = document.createElement('div');
   footer.className = 'message-footer';

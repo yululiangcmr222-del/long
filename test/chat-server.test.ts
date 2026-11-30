@@ -177,9 +177,7 @@ describe('chat server: static + info', () => {
       assert.equal(info['sandbox'], 'open');
       assert.equal(info['shell'], true);
       assert.ok((info['tools'] as string[]).includes('read'));
-      for (const tool of ['run_js', 'shell', 'http_request']) {
-        assert.ok((info['tools'] as string[]).includes(tool), `${tool} should be available locally`);
-      }
+      assert.deepEqual([...(info['tools'] as string[])].sort(), ['bash', 'edit', 'read', 'write']);
     } finally {
       await server.close();
     }
@@ -193,7 +191,7 @@ describe('chat server: restricted mode', () => {
       const info = await (await fetch(`${server.baseUrl}/api/info`)).json();
       assert.equal(info.sandbox, 'workspace');
       assert.equal(info.shell, false);
-      for (const name of ['shell', 'run_js', 'http_request']) {
+      for (const name of ['bash', 'shell', 'run_js', 'http_request']) {
         assert.ok(!info.tools.includes(name));
       }
       assert.ok(info.tools.includes('read'));
@@ -718,10 +716,12 @@ describe('workspace + tool configuration', () => {
   });
 
   test('resolves presets and explicit tool lists', () => {
-    assert.equal(resolveToolSelection({}, {}).only, undefined);
+    assert.deepEqual(resolveToolSelection({}, {}).only, ['read', 'write', 'edit', 'bash']);
+    assert.equal(resolveToolSelection({ profile: 'full' }, {}).only, undefined);
+    assert.deepEqual(resolveToolSelection({}, { HARNESS_TOOLS: 'read,shell' }).only, ['read', 'bash']);
     assert.deepEqual(resolveToolSelection({ profile: 'code' }, {}).only, ['run_js']);
     assert.deepEqual(resolveToolSelection({}, { HARNESS_TOOLS: 'read, search' }).only, ['read', 'search']);
-    assert.equal(resolveToolSelection({}, { HARNESS_PROFILE: 'nope' }).profile, 'full');
+    assert.equal(resolveToolSelection({}, { HARNESS_PROFILE: 'nope' }).profile, 'coding');
   });
 });
 

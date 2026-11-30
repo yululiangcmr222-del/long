@@ -16,8 +16,11 @@
  * - destructive operations (delete, move) are explicit, never implicit
  */
 import { spawn } from 'node:child_process';
+import { resolveBash } from './bash-path.ts';
 import { killProcessTree } from './process-control.ts';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, openSync, writeSync, closeSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { StringDecoder } from 'node:string_decoder';
 import {
   appendFile,
   mkdir,
@@ -75,6 +78,9 @@ export interface ShellResult {
   stderrTruncated: boolean;
   timedOut: boolean;
   aborted?: boolean;
+  outputFile?: string;
+  outputFileTruncated?: boolean;
+  warning?: string;
 }
 
 const DEFAULT_SKIP_DIRS = new Set([
@@ -97,7 +103,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
   const restrict = options.restrictToWorkspace !== false;
   const maxReadBytes = options.maxReadBytes ?? 512 * 1024;
   const maxWriteBytes = options.maxWriteBytes ?? 1024 * 1024;
-  const maxOutputBytes = options.maxOutputBytes ?? 64 * 1024;
+  const maxOutputBytes = options.maxOutputBytes ?? 16 * 1024;
   const maxResponseBytes = options.maxResponseBytes ?? 256 * 1024;
   const shellTimeoutMs = options.shellTimeoutMs ?? 30_000;
   const maxSearchFiles = options.maxSearchFiles ?? 2_000;
@@ -174,7 +180,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         if (!info.isFile()) throw new Error(`不是文件：${args.path}`);
         if (info.size > maxReadBytes) {
           throw new Error(
-            `文件 ${info.size} 字节，超过单次读取上限 ${maxReadBytes}；offset/limit 不会绕过文件大小限制，请用 shell 定向读取。`,
+            `文件 ${info.size} 字节，超过单次读取上限 ${maxReadBytes}；offset/limit 不会绕过文件大小限制，请用 bash 定向读取。`,
           );
         }
         const buffer = await readFile(filePath);
@@ -440,7 +446,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
       defineTool({
         name: 'http_request',
         description:
-          'Send an HTTP(S) request and return status, headers and raw body text (default 16 KiB). Check truncated before drawing conclusions. For HTML pages, prefer run_js or shell to extract relevant text before returning it; do not return entire HTML documents. Increase maxBytes only when raw content is needed.',
+          'Send an HTTP(S) request and return status, headers and raw body text (default 16 KiB). Check truncated before drawing conclusions. For HTML pages, prefer bash to extract relevant text before returning it; do not return entire HTML documents. Increase maxBytes only when raw content is needed.',
         parameters: {
           type: 'object',
           properties: {
@@ -507,14 +513,12 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
   if (options.allowShell !== false) {
     tools.push(
       defineTool({
-        name: 'shell',
+        name: 'bash',
         description: [
           'Run a shell command and return its exit code, stdout and stderr.',
-          process.platform === 'win32'
-            ? `Shell: ${process.env['ComSpec'] || 'cmd.exe'} (not PowerShell or Bash). For cmd use & or &&, not ;. Invoke powershell.exe explicitly for PowerShell syntax.`
-            : 'Shell: /bin/sh (not necessarily Bash). Invoke bash explicitly for Bash-only syntax.',
+          'Always Bash, including Git Bash on Windows: use ls, grep, find and Bash quoting, never CMD syntax. Use read to inspect files and bash for listing, searching, git, builds and scripts.',
           'The general escape hatch: system information, package managers, git, builds, tests, anything without a dedicated tool.',
-          'Commands are non-interactive, time out, and output is truncated; a non-zero exit code is data, not a tool failure.',
+          'Commands are non-interactive and time out. Long output returns a head/tail preview and outputFile for follow-up reading (read with offset/limit, or bash when outside the workspace). Check warning and truncation flags before drawing conclusions; a non-zero exit code is data, not a tool failure. Do not dump credentials or bulk database records; select only needed fields and records.',
         ].join(' '),
         parameters: {
           type: 'object',
@@ -551,7 +555,8 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     );
   }
 
-  return options.only === undefined ? tools : tools.filter((tool) => options.only?.includes(tool.name) === true);
+  const only = options.only?.map(name => name === 'shell' ? 'bash' : name);
+  return only === undefined ? tools : tools.filter(tool => only.includes(tool.name));
 }
 
 /** Resolve `input` against the workspace and refuse anything that escapes it. */
@@ -745,9 +750,20 @@ export function runShell(
   options: { cwd: string; timeoutMs: number; maxOutputBytes: number; signal?: AbortSignal },
 ): Promise<ShellResult> {
   options.signal?.throwIfAborted();
-  return new Promise<ShellResult>((resolvePromise) => {
-    const child = spawn(command, {
-      shell: true,
+  const bash = resolveBash();
+  return new Promise<ShellResult>((resolvePromise, reject) => {
+    const directory = mkdtempSync(resolve(tmpdir(), 'long-shell-'));
+    const outputFile = resolve(directory, 'output.log');
+    let fd: number;
+    try { fd = openSync(outputFile, 'wx', 0o600); }
+    catch (error) { rmSync(directory, { recursive: true, force: true }); reject(error); return; }
+    let savedBytes = 0;
+    let outputFileTruncated = false;
+    let outputError = '';
+    const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
+    const previewBytes = Math.max(0, Math.floor(options.maxOutputBytes / 2));
+    const child = spawn(bash, ['-c', command], {
+      stdio: ['ignore', 'pipe', 'pipe'],
       cwd: options.cwd,
       windowsHide: true,
       detached: process.platform !== 'win32',
@@ -775,7 +791,31 @@ export function runShell(
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
+      stdout = truncateBytes(stdout + decoders.stdout.end(), previewBytes);
+      stderr = truncateBytes(stderr + decoders.stderr.end(), previewBytes);
+      const markGap = (text: string): string => {
+        const middle = Math.floor(text.length / 2);
+        return text.slice(0, middle) + '\n[... output omitted ...]\n' + text.slice(middle);
+      };
+      if (stdoutTruncated) stdout = markGap(stdout);
+      if (stderrTruncated) stderr = markGap(stderr);
+      try { closeSync(fd); } catch (error) { outputError = String(error); }
+      const truncated = stdoutTruncated || stderrTruncated;
+      if (!truncated && !outputError) {
+        try { rmSync(directory, { recursive: true, force: true }); }
+        catch (error) { outputError = `Temporary output cleanup failed: ${String(error)}`; }
+      }
+      const warning = [
+        timedOut ? 'Command timed out; results are incomplete. Adjust the command before retrying.' : '',
+        aborted ? 'Command aborted; results are incomplete.' : '',
+        exitCode !== 0 ? `Command exited with code ${exitCode}; inspect stderr.` : '',
+        truncated ? 'Output is a head/tail preview; read outputFile for details.' : '',
+        outputFileTruncated ? 'Saved output reached the 16 MiB limit and is also incomplete.' : '',
+        outputError ? `Could not save complete output: ${outputError}` : '',
+      ].filter(Boolean).join(' ');
       resolvePromise({
+        ...(warning ? { warning } : {}),
+        ...(truncated || outputError ? { outputFile, outputFileTruncated } : {}),
         command,
         cwd: options.cwd,
         exitCode,
@@ -789,23 +829,34 @@ export function runShell(
       });
     }
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (stdoutTruncated) return;
-      stdout += chunk.toString('utf8');
-      if (Buffer.byteLength(stdout, 'utf8') > options.maxOutputBytes) {
-        stdout = truncateBytes(stdout, options.maxOutputBytes);
-        stdoutTruncated = true;
+    function capture(stream: 'stdout' | 'stderr', chunk: Buffer): void {
+      // shortcut: cap persisted output at 16 MiB; use explicit redirection for larger exports.
+      const remaining = Math.max(0, 16 * 1024 * 1024 - savedBytes);
+      const saved = chunk.subarray(0, remaining);
+      if (saved.length < chunk.length) outputFileTruncated = true;
+      if (!outputError) {
+        try {
+          let offset = 0;
+          while (offset < saved.length) {
+            const written = writeSync(fd, saved, offset, saved.length - offset);
+            if (written === 0) throw new Error('Output write made no progress');
+            offset += written;
+            savedBytes += written;
+          }
+        }
+        catch (error) { outputError = String(error); }
       }
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      if (stderrTruncated) return;
-      stderr += chunk.toString('utf8');
-      if (Buffer.byteLength(stderr, 'utf8') > options.maxOutputBytes) {
-        stderr = truncateBytes(stderr, options.maxOutputBytes);
-        stderrTruncated = true;
+      const text = decoders[stream].write(chunk);
+      if (stream === 'stdout') {
+        stdoutTruncated ||= Buffer.byteLength(stdout + text) > previewBytes;
+        stdout = truncateBytes(stdout + text, previewBytes);
+      } else {
+        stderrTruncated ||= Buffer.byteLength(stderr + text) > previewBytes;
+        stderr = truncateBytes(stderr + text, previewBytes);
       }
-    });
+    }
+    child.stdout.on('data', (chunk: Buffer) => capture('stdout', chunk));
+    child.stderr.on('data', (chunk: Buffer) => capture('stderr', chunk));
 
     child.on('error', (error: Error) => finish(null, { error: error.message }));
     child.on('close', (code: number | null) => finish(code));
@@ -813,8 +864,11 @@ export function runShell(
 }
 
 function truncateBytes(text: string, maxBytes: number): string {
-  const buffer = Buffer.from(text, 'utf8').subarray(0, maxBytes);
-  return buffer.toString('utf8');
+  const buffer = Buffer.from(text, 'utf8');
+  if (buffer.length <= maxBytes) return text;
+  const half = Math.floor(maxBytes / 2);
+  return buffer.subarray(0, half).toString('utf8').replace(/\uFFFD$/, '')
+    + buffer.subarray(buffer.length - half).toString('utf8').replace(/^\uFFFD+/, '');
 }
 
 // Re-exported for callers that want to detect empty directories themselves.

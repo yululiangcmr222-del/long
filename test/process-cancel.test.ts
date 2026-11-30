@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createAtomicTools } from '@long/coding-agent';
 import { createCodeTool } from '@long/coding-agent';
 
-for (const kind of ['shell', 'run_js']) {
+for (const kind of ['bash', 'run_js']) {
   test(`${kind} cancellation stops delayed writes`, { timeout: 15000 }, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'long-cancel-'));
     const controller = new AbortController();
@@ -16,7 +16,7 @@ for (const kind of ['shell', 'run_js']) {
     try {
       await writeFile(join(directory, 'worker.cjs'), code);
       const tool = kind === 'run_js' ? createCodeTool({ cwd: directory }) :
-        createAtomicTools({ workspace: directory }).find((tool) => tool.name === 'shell')!;
+        createAtomicTools({ workspace: directory }).find((tool) => tool.name === 'bash')!;
       const pending = tool.execute(kind === 'run_js' ? { code: `${code}\nawait new Promise(r => setTimeout(r, 10000));` } :
         { command: `"${process.execPath}" worker.cjs` }, {
         toolCallId: 'cancel', signal: controller.signal, messages: [],

@@ -16,6 +16,8 @@ export interface AgentOptions {
   tools?: readonly ToolDefinition<any>[] | ToolRegistry;
   /** Maximum model turns per run (each turn may execute tools). Default `24`. */
   maxSteps?: number;
+  /** Reserve the last turn for a bounded, tool-free progress report. */
+  summarizeAtLimit?: boolean;
   temperature?: number;
   maxOutputTokens?: number;
   /** Per-tool timeout; the tool sees an aborted `signal`. Default `60000` ms. */
@@ -88,6 +90,7 @@ export class Agent {
   private readonly model: string;
   private readonly registry: ToolRegistry;
   private readonly maxSteps: number;
+  private readonly summarizeAtLimit: boolean;
   private readonly temperature: number | undefined;
   private readonly maxOutputTokens: number | undefined;
   private readonly toolTimeoutMs: number;
@@ -107,6 +110,7 @@ export class Agent {
       ? options.tools
       : new ToolRegistry((options.tools ?? []) as readonly ToolDefinition<any>[]);
     this.maxSteps = Math.max(1, options.maxSteps ?? 24);
+    this.summarizeAtLimit = options.summarizeAtLimit ?? false;
     this.temperature = options.temperature;
     this.maxOutputTokens = options.maxOutputTokens;
     this.toolTimeoutMs = options.toolTimeoutMs ?? 60_000;
@@ -222,17 +226,28 @@ export class Agent {
       const step = steps;
       yield { type: 'step-start', step };
 
+      const summarizing = this.summarizeAtLimit && step === this.maxSteps;
+      if (summarizing) this.conversation.push({ role: 'user', content: '执行预算已用尽。禁止调用工具，仅根据已有证据，用用户的语言总结：已确认事实、尚未确认的问题、阻塞原因和下一步。不要声称任务已完成或编造根因。' });
+      const summaryExtra = { ...this.extra };
+      const summaryTokenKey = summaryExtra['max_completion_tokens'] !== undefined ? 'max_completion_tokens' : 'max_tokens';
+      delete summaryExtra['max_tokens'];
+      delete summaryExtra['max_completion_tokens'];
+      summaryExtra[summaryTokenKey] = 2048;
+      const requestSignal = summarizing
+        ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(30_000)])
+        : signal;
       const assembler = new TurnAssembler();
       let turnError: unknown;
       try {
         for await (const event of this.provider.stream({
           model: this.model,
           messages: [...this.conversation],
-          ...(this.registry.size > 0 ? { tools: this.registry.specs() } : {}),
+          ...(!summarizing && this.registry.size > 0 ? { tools: this.registry.specs() } : {}),
           ...(this.temperature !== undefined ? { temperature: this.temperature } : {}),
-          ...(this.maxOutputTokens !== undefined ? { maxOutputTokens: this.maxOutputTokens } : {}),
-          ...(this.extra !== undefined ? { extra: this.extra } : {}),
-          ...(signal ? { signal } : {}),
+          ...(summarizing
+            ? { extra: summaryExtra }
+            : { ...(this.maxOutputTokens !== undefined ? { maxOutputTokens: this.maxOutputTokens } : {}), ...(this.extra ? { extra: this.extra } : {}) }),
+          ...(requestSignal ? { signal: requestSignal } : {}),
         })) {
           assembler.push(event);
           if (event.type === 'context-status') yield event;
@@ -245,7 +260,10 @@ export class Agent {
       }
 
       if (turnError !== undefined) {
-        if (isAbortError(turnError) || signal?.aborted) {
+        if (summarizing && !signal?.aborted) {
+          finishReason = 'max-steps';
+          yield { type: 'error', step, error: turnError };
+        } else if (isAbortError(turnError) || signal?.aborted) {
           aborted = true;
           finishReason = 'aborted';
         } else {
@@ -291,11 +309,11 @@ export class Agent {
       }
 
       if (turn.toolCalls.length === 0) {
-        finishReason = turn.finishReason;
+        finishReason = summarizing ? 'max-steps' : turn.finishReason;
         if (finishReason === 'error') {
           error = new HarnessError(turn.finishMessage ?? 'The provider reported an error.');
         }
-        yield stepFinish(turn.finishReason);
+        yield stepFinish(finishReason);
         if (finishReason === 'stop' && this.steering.length && step < this.maxSteps) continue;
         break;
       }

@@ -345,6 +345,41 @@ describe('Agent: tool calling', () => {
     await assert.rejects(agent.runToCompletion('retry'), /outcome is unknown/);
   });
 
+  test('reserves the final turn for a tool-free report without claiming completion', async () => {
+    const provider = new MockProvider([
+      toolCallTurn([{ id: 'lookup', name: 'search', arguments: { query: 'evidence' } }]),
+      textTurn('Confirmed evidence; root cause still unknown.'),
+    ]);
+    const agent = new Agent({ provider, model: 'mock', tools: [searchTool], maxSteps: 2, summarizeAtLimit: true, extra: { max_tokens: 128000 } });
+    const result = await agent.runToCompletion('investigate');
+    assert.equal(result.finishReason, 'max-steps');
+    assert.equal(result.steps, 2);
+    assert.match(result.text, /root cause still unknown/);
+    assert.equal(provider.requests[1]!.tools, undefined);
+    assert.equal(provider.requests[1]!.extra?.['max_tokens'], 2048);
+    assert.match(String(provider.requests[1]!.messages.at(-1)?.content), /禁止调用工具/);
+    assert.ok(provider.requests[1]!.signal);
+    assert.deepEqual(result.messages.slice(0, -1), provider.requests[1]!.messages);
+  });
+
+  test('summary sends only the configured token-limit field', async () => {
+    const provider = new MockProvider([textTurn('Progress report')]);
+    const agent = new Agent({ provider, model: 'mock', maxSteps: 1, summarizeAtLimit: true,
+      maxOutputTokens: 9999, extra: { max_completion_tokens: 128000, max_tokens: 9999 } });
+    await agent.runToCompletion('investigate');
+    assert.equal(provider.requests[0]!.maxOutputTokens, undefined);
+    assert.equal(provider.requests[0]!.extra?.['max_tokens'], undefined);
+    assert.equal(provider.requests[0]!.extra?.['max_completion_tokens'], 2048);
+  });
+
+  test('a failed final report still reports the step limit', async () => {
+    const provider = new MockProvider([() => { throw new Error('summary unavailable'); }]);
+    const agent = new Agent({ provider, model: 'mock', maxSteps: 1, summarizeAtLimit: true });
+    const result = await agent.runToCompletion('investigate');
+    assert.equal(result.finishReason, 'max-steps');
+    assert.equal(result.aborted, false);
+  });
+
   test('stops after maxSteps while the model keeps calling tools', async () => {
     const provider = new MockProvider(
       [toolCallTurn([{ id: 'call_s', name: 'search', arguments: { query: 'loop' } }])],

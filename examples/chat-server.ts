@@ -40,10 +40,10 @@ const DEFAULT_SYSTEM = [
   '你是一个简洁、可靠的助手。',
   '回答用用户的语言；需要时先给出结论，再补充关键细节。',
   '如果调用了工具，把工具结果自然融入回答，不要复述原始 JSON。',
-  '你可以使用底层工具：list / read / write / edit / stat / move / delete / search 操作文件，',
-  'http_request 访问网络，shell 执行任意命令，run_js 执行 JS（可一次完成多步）。查询磁盘、进程、git、构建、测试，优先用 shell。',
+  '默认工具为 read / write / edit / bash，以实际提供的工具为准。用 read 检查文件，用 bash 列目录、搜索、执行 git、构建、测试和脚本。所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。',
   '需要事实性信息时先调用工具，不要凭猜测回答，也不要声称无法访问本机或无法联网。',
-  '高效操作：先用 search 定位目标，指定 glob 和结果上限；再用 read 的 offset/limit 读取相关段落，避免反复读取整个文件。',
+  '高效操作：先用 bash 搜索定位目标，限定目录、文件类型和结果上限；再用 read 的 offset/limit 读取相关段落，避免反复读取整个文件。',
+  '生产排查先定位目标记录，再沿任务 ID 查询上游；数据库查询限定记录数和必要字段，不输出整批记录、完整转写、凭证或连接串。命令超时或输出截断不是完整证据；先调整查询或按需读取保存的输出，不重复无效命令。',
   '同一轮可请求多个独立只读文件工具；有依赖的操作必须按顺序。同一文件多处修改合并为一次 edit edits 数组，各项匹配修改前原文且不能重叠。',
   '不要为了确认刚刚成功的写入而重复读取，除非需要新的上下文或出现错误。write 用于新文件或完整重写；批量机械修改可用脚本。',
   '完成一组修改后集中执行相关测试或构建，失败时针对错误修复；不要用大量零碎文件调用代替合适的命令。执行工具不可用时如实说明，不声称已验证。',
@@ -66,20 +66,21 @@ export interface ChatServerOptions {
   mode?: 'demo' | 'live';
   /** Models offered to the UI. Defaults to `HARNESS_MODELS` (comma separated) or the default model. */
   models?: string[];
-  /** Expose the `shell` tool. Defaults to `HARNESS_SHELL !== 'off'`. */
+  /** Expose the `bash` tool. Defaults to `HARNESS_SHELL !== 'off'`. */
   allowShell?: boolean;
   /** Confine file tools only; does not sandbox shell or code. Defaults to true. */
   restrictToWorkspace?: boolean;
   /** Disable shell, code and network and force file confinement. Defaults to LONG_SANDBOX=on. */
   restrictedMode?: boolean;
-  /** Tool set preset. Defaults to `HARNESS_PROFILE` or `full`. */
+  /** Tool set preset. Defaults to `HARNESS_PROFILE` or `coding`. */
   profile?: ToolProfile;
 }
 
 /** Presets for which low-level tools the agent gets. */
-export type ToolProfile = 'full' | 'code' | 'read' | 'files';
+export type ToolProfile = 'coding' | 'full' | 'code' | 'read' | 'files';
 
 const TOOL_PROFILES: Record<ToolProfile, readonly string[] | undefined> = {
+  coding: ['read', 'write', 'edit', 'bash'],
   full: undefined,
   code: ['run_js'],
   read: ['list', 'read', 'stat', 'search'],
@@ -106,13 +107,13 @@ export function resolveToolSelection(
 ): { profile: ToolProfile; only?: string[] } {
   const explicit = (env['HARNESS_TOOLS'] ?? '')
     .split(',')
-    .map((name) => name.trim())
+    .map((name) => name.trim() === 'shell' ? 'bash' : name.trim())
     .filter((name) => name !== '');
 
-  const requested = options.profile ?? env['HARNESS_PROFILE'] ?? 'full';
-  const profile: ToolProfile = requested in TOOL_PROFILES ? (requested as ToolProfile) : 'full';
+  const requested = options.profile ?? env['HARNESS_PROFILE'] ?? 'coding';
+  const profile: ToolProfile = requested in TOOL_PROFILES ? (requested as ToolProfile) : 'coding';
   if (profile !== requested) {
-    console.warn(`Unknown HARNESS_PROFILE "${requested}", using "full".`);
+    console.warn(`Unknown HARNESS_PROFILE "${requested}", using "coding".`);
   }
 
   if (explicit.length > 0) return { profile, only: explicit };
@@ -241,8 +242,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
 
   const systemFor = (workspace: WorkspaceInfo): string =>
     `${options.system ?? DEFAULT_SYSTEM}\n\n工作区根目录：${workspace.path}。${restrictedMode
-      ? '受限工作区模式已开启：仅可使用提供的文件工具访问此目录，禁止越界访问。shell、run_js 和网络工具不可用。不要声称执行了命令或测试；如需运行测试，说明当前限制并提供用户可手动执行的命令。'
-      : '本机执行模式（无系统沙箱）：命令与脚本以服务进程权限运行。默认在当前工作区完成任务，不要修改无关目录。文件工具的路径检查不约束 shell 或 run_js。执行删除、覆盖或其他破坏性命令前，应先说明影响并取得用户确认。'}`;
+      ? '受限工作区模式已开启：仅可使用提供的文件工具访问此目录，禁止越界访问。bash、run_js 和网络工具不可用。不要声称执行了命令或测试；如需运行测试，说明当前限制并提供用户可手动执行的命令。'
+      : '本机执行模式（无系统沙箱）：命令与脚本以服务进程权限运行。默认在当前工作区完成任务，不要修改无关目录。文件工具的路径检查不约束 bash 或 run_js。执行删除、覆盖或其他破坏性命令前，应先说明影响并取得用户确认。'}`;
 
   async function projectContextFor(workspace: WorkspaceInfo): Promise<string> {
     const instructions = await loadProjectInstructions(workspace.path);
@@ -285,6 +286,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       ...(selected ? { extra: modelExtra(selected.model, session.thinking), ...(selected.model.temperature !== undefined ? { temperature: selected.model.temperature } : {}) } : {}),
       tools: toolsFor(workspace),
       maxSteps,
+      summarizeAtLimit: true,
       // Execution tools allow up to 120s; leave 10s for process-tree cleanup.
       toolTimeoutMs: 130_000,
     });

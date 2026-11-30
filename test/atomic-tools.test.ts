@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { ToolRegistry } from '@long/agent-core';
 import { createAtomicTools, globToRegExp } from '@long/coding-agent';
@@ -151,7 +151,7 @@ describe('workspace confinement', () => {
   });
 
   test('rejects a shell cwd outside the workspace', async () => {
-    const result = await registry.execute(call('shell', { command: 'echo hi', cwd: '..' }), context);
+    const result = await registry.execute(call('bash', { command: 'echo hi', cwd: '..' }), context);
     assert.equal(result.isError, true);
     assert.match(result.content, /超出工作区/);
   });
@@ -159,14 +159,14 @@ describe('workspace confinement', () => {
 
 describe('shell', () => {
   test('describes the actual platform shell rather than implying PowerShell', () => {
-    const shell = createAtomicTools().find((tool) => tool.name === 'shell')!;
-    assert.match(shell.description, process.platform === 'win32' ? /ComSpec|cmd\.exe|not PowerShell/ : /\/bin\/sh/);
+    const shell = createAtomicTools().find((tool) => tool.name === 'bash')!;
+    assert.match(shell.description, /Always Bash/);
     assert.ok(!JSON.stringify(shell.parameters).includes('Get-PSDrive'));
   });
 
   test('captures stdout and the exit code', async () => {
     const result = await registry.execute(
-      call('shell', { command: 'node -e "console.log(\'hello from shell\')"' }),
+      call('bash', { command: 'node -e "console.log(\'hello from shell\')"' }),
       context,
     );
     assert.equal(result.isError, false);
@@ -182,7 +182,7 @@ describe('shell', () => {
   });
 
   test('returns non-zero exit codes as data, not tool failure', async () => {
-    const result = await registry.execute(call('shell', { command: 'node -e "process.exit(3)"' }), context);
+    const result = await registry.execute(call('bash', { command: 'node -e "process.exit(3)"' }), context);
     assert.equal(result.isError, false);
     const payload = JSON.parse(result.content) as { exitCode: number };
     assert.equal(payload.exitCode, 3);
@@ -191,7 +191,7 @@ describe('shell', () => {
   test('kills a command that exceeds its timeout', async () => {
     const started = Date.now();
     const result = await registry.execute(
-      call('shell', { command: 'node -e "setTimeout(() => console.log(\'late\'), 5000)"', timeoutMs: 400 }),
+      call('bash', { command: 'node -e "setTimeout(() => console.log(\'late\'), 5000)"', timeoutMs: 400 }),
       context,
     );
     assert.equal(result.isError, false);
@@ -204,17 +204,42 @@ describe('shell', () => {
   test('truncates large output', async () => {
     const small = new ToolRegistry(createAtomicTools({ workspace, maxOutputBytes: 100 }));
     const result = await small.execute(
-      call('shell', { command: 'node -e "console.log(\'x\'.repeat(5000))"' }),
+      call('bash', { command: 'node -e "console.log(\'x\'.repeat(5000))"' }),
       context,
     );
-    const payload = JSON.parse(result.content) as { stdout: string; stdoutTruncated: boolean };
-    assert.equal(payload.stdoutTruncated, true);
-    assert.ok(payload.stdout.length <= 100);
+    const payload = JSON.parse(result.content);
+    try {
+      assert.equal(payload.stdoutTruncated, true);
+      assert.ok(Buffer.byteLength(payload.stdout.replace('\n[... output omitted ...]\n', '') + payload.stderr) <= 100);
+      assert.match(payload.stdout, /output omitted/);
+      assert.match(payload.warning, /head\/tail/);
+      assert.equal(readFileSync(payload.outputFile, 'utf8').trim(), 'x'.repeat(5000));
+      assert.equal(payload.outputFileTruncated, false);
+    } finally { rmSync(dirname(payload.outputFile), { recursive: true, force: true }); }
+  });
+
+  test('runs Bash arrays and Unix find on every platform', async () => {
+    const result = await registry.execute(call('bash', { command: 'items=(one two); printf "%s\\n" "${items[1]}"; find . -maxdepth 0' }), context);
+    const payload = JSON.parse(result.content);
+    assert.equal(payload.exitCode, 0);
+    assert.match(payload.stdout, /two\r?\n\.\r?\n/);
+  });
+
+  test('keeps both ends of output and preserves stderr in the saved file', async () => {
+    const small = new ToolRegistry(createAtomicTools({ workspace, maxOutputBytes: 100 }));
+    const result = await small.execute(call('bash', { command: 'node -e "process.stdout.write(\'HEAD\'+\'x\'.repeat(5000)+\'TAIL\');process.stderr.write(\'ERROR\')"' }), context);
+    const payload = JSON.parse(result.content);
+    try {
+      assert.ok(payload.stdout.startsWith('HEAD'));
+      assert.ok(payload.stdout.endsWith('TAIL'));
+      assert.equal(payload.stderr, 'ERROR');
+      assert.match(readFileSync(payload.outputFile, 'utf8'), /ERROR/);
+    } finally { rmSync(dirname(payload.outputFile), { recursive: true, force: true }); }
   });
 
   test('omits the shell tool when allowShell is false', () => {
     const sandboxed = new ToolRegistry(createAtomicTools({ workspace, allowShell: false }));
-    assert.ok(!sandboxed.names().includes('shell'));
+    assert.ok(!sandboxed.names().includes('bash'));
     assert.ok(sandboxed.names().includes('read'));
   });
 

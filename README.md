@@ -52,22 +52,26 @@ npm run check        # 类型检查、构建和完整测试
 | HARNESS_WORKSPACES | 多工作区，用分号分隔 |
 | HARNESS_DATA_DIR | 配置和会话存储目录 |
 | HARNESS_MAX_STEPS | Web 单次模型轮数，默认 48，允许 1–200 |
-| HARNESS_PROFILE | 已有工具档案 full/code/read/files，默认 full |
+| HARNESS_PROFILE | 工具档案 coding/full/code/read/files，默认 coding（read/write/edit/bash） |
 | HARNESS_TOOLS | 逗号分隔工具名，优先于档案 |
-| HARNESS_SHELL=off | 只关闭 shell，不会自动关闭 run_js 或 HTTP |
+| HARNESS_SHELL=off | 关闭 bash；显式启用的 run_js 或 HTTP 不受影响 |
 | LONG_SANDBOX=on | 限制文件目录并关闭 shell/run_js/HTTP；不是 OS 沙箱，也不是只读模式 |
 
-具体环境示例见 [.env.example](.env.example)。已有环境变量优先于 `.env` 文件。未来的 read-only/coding/coding-js、信任审批和显式 shell 配置尚未实现，不要按规划名称配置当前程序。
+具体环境示例见 [.env.example](.env.example)。已有环境变量优先于 `.env` 文件。`read-only/coding-js` 档案和信任审批尚未实现，不要按规划名称配置当前程序。
 
 ## 工具与项目指令
 
-工具名称：`read/write/edit/list/search/stat/move/delete/shell/run_js/http_request`。旧 fs_* 名称不再支持，不迁移旧调用历史。
+默认工具为 `read/write/edit/bash`。`HARNESS_PROFILE=full` 可启用额外的 `list/search/stat/move/delete/run_js/http_request`；旧 `code/read/files` 档案保留。配置里的旧 `shell` 工具名映射为 `bash`，旧会话调用历史保留展示，但 CMD 命令不可直接重放。旧 fs_* 名称不再支持。
 
-`http_request` 默认只返回前 16 KiB 原始正文，`truncated` 表示内容不完整；可通过 `maxBytes` 显式提高上限（受宿主限制，默认最多 256 KiB）。查阅网页优先用 `run_js` 或 shell 提取相关文字，避免整页 HTML 占据后续上下文。shell 使用 Windows 的 ComSpec（通常 cmd.exe）或 Unix 的 `/bin/sh`，PowerShell/Bash 专用语法需显式调用对应解释器。运行统计显示本次任务各轮累计 token，输入包含缓存读取，不能再次相加。
+`http_request` 默认只返回前 16 KiB 原始正文，`truncated` 表示内容不完整；可通过 `maxBytes` 显式提高上限（受宿主限制，默认最多 256 KiB）。查阅网页优先用 `bash` 提取相关文字，避免整页 HTML 占据后续上下文。命令统一用 Bash：Windows 优先寻找 Git Bash，Linux/macOS 优先 `/bin/bash`，再搜索 PATH；可用 `LONG_BASH_PATH` 指定本机 Bash。找不到时明确报错，不回退 CMD/sh，也不自动使用旧 WSL 启动器。Windows 需安装 Git for Windows。
+
+Bash 默认保留最多 16 KiB 的 stdout/stderr 首尾内容（另附省略标记）；超长输出保存到系统临时目录的 `long-shell-*/output.log`，可按需读取（目录受限时用 bash）。保存文件最多 16 MiB，超过时明确标记不完整；超时、非零退出和截断会附带警告。临时输出可能包含敏感数据，按系统临时文件策略清理，不应主动输出凭证。
+
+Web 会话保留最后一轮预算用于无工具阶段总结（30 秒超时、最多 2048 输出 tokens），仍标记“达到步数上限”，不代表任务完成。运行统计显示本次任务各轮累计 token，输入包含缓存读取，不能再次相加。
 
 Web 每轮运行前加载工作区根目录 `AGENTS.md`，最大 32 KiB。缺失允许继续；过大、不可读或真实路径越出工作区会拒绝启动。不查找父目录、不继承子目录；来源路径传给模型，但尚无专门的来源 UI。项目指令不授予权限，当前也没有完整信任审批。
 
-**默认 full 配置仍可启用命令、JS 和网络，默认安全收敛尚未完成。** 文件工具的目录检查不能约束 shell/run_js；子进程以宿主权限运行，环境变量策略尚未完成。不要向不可信仓库或远程用户开放服务。
+**默认 coding 配置仍可通过 Bash 执行命令、脚本和访问网络，不是安全沙箱。** 文件工具的目录检查不能约束 shell/run_js；子进程以宿主权限运行，环境变量策略尚未完成。不要向不可信仓库或远程用户开放服务。
 
 ## 运行、停止与失败
 
