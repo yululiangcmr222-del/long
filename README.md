@@ -1,5 +1,7 @@
 # <img src="examples/web/dragon.svg" width="48" height="48" alt=""> Long
 
+**A local-first coding agent harness with web and desktop clients.**
+
 Long is a TypeScript coding agent that runs on your machine. Open a project in the web or desktop client, connect an OpenAI-compatible model, and follow its file edits and Bash commands as they happen. Conversations stay in local storage between runs; the model receives the conversation context and tool results it needs to respond.
 
 ## Quick start
