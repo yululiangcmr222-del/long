@@ -32,6 +32,7 @@ export interface SessionMeta {
   thinking?: string;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string;
   messageCount: number;
 }
 
@@ -244,9 +245,9 @@ export class SessionStore {
     return this.read(id);
   }
 
-  async save(record: SessionRecord): Promise<void> {
+  async save(record: SessionRecord, touch = true): Promise<void> {
     if (!SESSION_ID.test(record.id)) throw new Error('Invalid session id.');
-    record.updatedAt = new Date().toISOString();
+    if (touch) record.updatedAt = new Date().toISOString();
     record.messageCount = record.messages.length;
     const contents = JSON.stringify(record, null, 2);
     await mkdir(this.directory, { recursive: true });
@@ -275,14 +276,15 @@ export class SessionStore {
     }
   }
 
-  /** Update title and/or model in one write. */
-  async update(id: string, patch: { title?: string; model?: string; thinking?: string }): Promise<SessionRecord | undefined> {
+  async update(id: string, patch: { title?: string; model?: string; thinking?: string; archived?: boolean }): Promise<SessionRecord | undefined> {
     const record = await this.get(id);
     if (record === undefined) return undefined;
     if (patch.title !== undefined) record.title = patch.title;
     if (patch.model !== undefined) record.model = patch.model;
     if (patch.thinking !== undefined) record.thinking = patch.thinking;
-    await this.save(record);
+    if (patch.archived === true) record.archivedAt ??= new Date().toISOString();
+    if (patch.archived === false) delete record.archivedAt;
+    await this.save(record, patch.title !== undefined || patch.model !== undefined || patch.thinking !== undefined);
     return record;
   }
 
@@ -315,6 +317,7 @@ export class SessionStore {
         ...(typeof record.thinking === 'string' ? { thinking: record.thinking } : {}),
         createdAt: typeof record.createdAt === 'string' ? record.createdAt : new Date().toISOString(),
         updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : new Date().toISOString(),
+        ...(typeof record.archivedAt === 'string' && Number.isFinite(Date.parse(record.archivedAt)) ? { archivedAt: record.archivedAt } : {}),
         messageCount: Array.isArray(record.messages) ? record.messages.length : 0,
         messages: Array.isArray(record.messages) ? (record.messages as Message[]) : [],
         runs: parseRunStats(record.runs),
@@ -335,6 +338,7 @@ export function toMeta(record: SessionRecord): SessionMeta {
     ...(record.thinking !== undefined ? { thinking: record.thinking } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    ...(record.archivedAt !== undefined ? { archivedAt: record.archivedAt } : {}),
     messageCount: record.messageCount,
   };
 }

@@ -492,7 +492,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           return;
         }
         const sessions = await store.list(workspaceId);
-        sendJson(response, 200, { sessions: sessions.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
+        const visible = url.searchParams.get('includeArchived') === 'true' ? sessions : sessions.filter((session) => !session.archivedAt);
+        sendJson(response, 200, { sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }
       if (request.method === 'POST') {
@@ -630,7 +631,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       }
       if (request.method === 'PATCH') {
         const body = await readJsonBody(request);
-        const patch: { title?: string; model?: string; thinking?: string } = {};
+        const patch: Parameters<SessionStore['update']>[1] = {};
 
         if (body?.['title'] !== undefined) {
           const title = typeof body['title'] === 'string' ? body['title'].trim() : '';
@@ -654,28 +655,39 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           }
           patch.thinking = String(body['thinking']);
         }
-        if (patch.title === undefined && patch.model === undefined && patch.thinking === undefined) {
-          sendJson(response, 400, { error: '需要 title 或 model。' });
+        if (body?.['archived'] !== undefined) {
+          if (typeof body['archived'] !== 'boolean') {
+            sendJson(response, 400, { error: 'archived 必须为布尔值。' }); return;
+          }
+          patch.archived = body['archived'];
+        }
+        if (Object.keys(patch).length === 0) {
+          sendJson(response, 400, { error: '需要 title、model、thinking 或 archived。' });
           return;
         }
 
-        const updated = await withSessionWrite(id, async () => {
+        await withSessionWrite(id, async () => {
+          if (activeSessions.has(id)) {
+            sendJson(response, 409, { error: '会话正在运行。' }); return;
+          }
           const saved = await store.update(id, patch);
+          if (!saved) { sendJson(response, 404, { error: 'session not found.' }); return; }
           if (patch.title !== undefined) generatedTitles.delete(id);
-          return saved;
+          if (patch.model !== undefined || patch.thinking !== undefined || patch.archived === true) agents.delete(id);
+          sendJson(response, 200, { session: toMeta(saved) });
         });
-        // A new model means a new Agent; history lives in the session record.
-        if (patch.model !== undefined || patch.thinking !== undefined) agents.delete(id);
-        sendJson(response, 200, { session: updated === undefined ? null : toMeta(updated) });
         return;
       }
       if (request.method === 'DELETE') {
         await withSessionWrite(id, async () => {
+          if (activeSessions.has(id)) {
+            sendJson(response, 409, { error: '会话正在运行。' }); return;
+          }
           await store.delete(id);
           generatedTitles.delete(id);
+          agents.delete(id);
+          sendJson(response, 200, { ok: true });
         });
-        agents.delete(id);
-        sendJson(response, 200, { ok: true });
         return;
       }
     }
@@ -722,12 +734,15 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       return;
     }
 
-    const session = await store.get(sessionId);
-    if (session === undefined) {
+    const initial = await store.get(sessionId);
+    if (initial === undefined) {
       sendJson(response, 404, { error: 'session not found.' });
       return;
     }
-    const workspace = registry.get(session.workspaceId);
+    if (initial.archivedAt) {
+      sendJson(response, 409, { error: '请先恢复已归档的会话。' }); return;
+    }
+    const workspace = registry.get(initial.workspaceId);
     if (workspace === undefined) {
       sendJson(response, 409, { error: 'workspace not found.' });
       return;
@@ -737,10 +752,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       sendJson(response, 409, { error: '配置正在保存或会话正在运行。' });
       return;
     }
-    if (!isKnownModel(session.model ?? model)) {
-      sendJson(response, 409, { error: '此会话的模型已被移除，请先选择其他模型。' });
-      return;
-    }
     let projectContext = '';
     try {
       projectContext = await projectContextFor(workspace);
@@ -748,7 +759,39 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       sendJson(response, 422, { error: '无法加载根目录 AGENTS.md：请检查文件权限、是否越界以及大小是否超过 32 KiB。' });
       return;
     }
-    // Loading instructions yields: recheck admission before starting the run.
+    // Start under the same lock as archive, so neither can overwrite the other's state.
+    const admission = await withSessionWrite(sessionId, async () => {
+      const session = await store.get(sessionId);
+      if (!session) {
+        sendJson(response, 404, { error: 'session not found.' }); return;
+      }
+      if (session.archivedAt) {
+        sendJson(response, 409, { error: '请先恢复已归档的会话。' }); return;
+      }
+      if (!isKnownModel(session.model ?? model)) {
+        sendJson(response, 409, { error: '此会话的模型已被移除，请先选择其他模型。' }); return;
+      }
+      return startRun(session, workspace, images);
+    });
+    if (!admission) return;
+    const { handle, stopPreview, unsubscribe } = admission;
+    response.once('close', unsubscribe);
+    try {
+      await handle.completion;
+    } catch {
+      console.error('[chat] Run execution or persistence failed.');
+      if (!response.writableEnded && !response.destroyed) {
+        writeEvent(response, { type: 'error', message: '运行或会话保存失败，结果可能未可靠保存。' });
+      }
+    } finally {
+      stopPreview();
+      liveViews.delete(sessionId);
+      unsubscribe();
+      response.off('close', unsubscribe);
+      if (!response.writableEnded && !response.destroyed) response.end();
+    }
+
+    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[]) {
     if (!registry.get(session.workspaceId)) {
       sendJson(response, 409, { error: 'workspace not found.' });
       return;
@@ -820,20 +863,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         writeEvent(response, toClientEvent(event, Date.now() - startedAt));
       }
     });
-    response.once('close', unsubscribe);
-    try {
-      await handle.completion;
-    } catch {
-      console.error('[chat] Run execution or persistence failed.');
-      if (!response.writableEnded && !response.destroyed) {
-        writeEvent(response, { type: 'error', message: '运行或会话保存失败，结果可能未可靠保存。' });
-      }
-    } finally {
-      stopPreview();
-      liveViews.delete(sessionId);
-      unsubscribe();
-      response.off('close', unsubscribe);
-      if (!response.writableEnded && !response.destroyed) response.end();
+    return { handle, stopPreview, unsubscribe };
     }
   }
 

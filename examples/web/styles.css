@@ -1030,6 +1030,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .5; }
 .main { position: relative; background: var(--surface); min-height: 0; }
 .sidebar { width: 250px; background: var(--bg); }
 .sidebar-head { padding: 20px 14px 8px; border: 0; gap: 8px; }
+#archived-sessions[aria-pressed="true"] { border-color: currentColor; }
 .workspace-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
 .workspace-brand strong { font-size: 18px; letter-spacing: -.6px; }
 .brand-mark { display: grid; place-items: center; color: white; font-weight: 750; background: var(--accent); }

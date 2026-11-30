@@ -395,6 +395,7 @@ async function createSession() {
     body: JSON.stringify({ workspaceId: state.workspaceId, model: dom.modelSelect.value || state.defaultModel, thinking: dom.thinkingSelect.value }),
   });
   state.sessions.unshift(session);
+  document.getElementById('archived-sessions').setAttribute('aria-pressed', 'false');
   state.sessionId = session.id;
   composerDrafts.delete(composerKey);
   composerKey = session.id;
@@ -494,6 +495,7 @@ async function openSession(sessionId, options = {}) {
       renderSessionOverview(null);
     }
     state.sessionId = sessionId;
+    setArchivedView(Boolean(data.session.archivedAt));
     restoreComposerDraft();
     setBusy(Boolean(data.activeRun));
     storage.set('harness-session', sessionId);
@@ -614,6 +616,31 @@ async function observeRunningSession(sessionId, initialData = null) {
   }
 }
 
+function setArchivedView(archived) {
+  state.archived = archived;
+  document.getElementById('composer-inner').hidden = archived;
+  document.getElementById('restore-session').hidden = !archived;
+}
+
+async function setSessionArchived(sessionId, archived) {
+  if (!sessionId) return;
+  try {
+    const { session } = await api(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH', body: JSON.stringify({ archived }),
+    });
+    state.sessionsRequest++;
+    const sessions = state.sessionGroups.get(session.workspaceId);
+    const index = sessions?.findIndex((entry) => entry.id === sessionId) ?? -1;
+    if (index !== -1) sessions[index] = { ...sessions[index], ...session, archivedAt: session.archivedAt };
+    if (state.sessionId === sessionId) setArchivedView(Boolean(session.archivedAt));
+    renderSessionList();
+    showStatus(archived ? '会话已归档，仍可查看历史。' : '会话已恢复。');
+    void refreshSessions();
+  } catch (error) {
+    showStatus(`${archived ? '归档' : '恢复'}失败：${error.message}`, true);
+  }
+}
+
 async function deleteSession(sessionId) {
   if (state.busy) return;
   if (!window.confirm('删除这个会话？此操作无法撤销。')) return;
@@ -638,8 +665,12 @@ function renderSessionList() {
   const query = dom.sessionSearch.value.trim().toLocaleLowerCase();
   state.sessionGroups.set(state.workspaceId, state.sessions);
   const allSessions = state.workspaces.flatMap((w) => state.sessionGroups.get(w.id) ?? []);
-  const sessions = allSessions.filter((session) => session.title.toLocaleLowerCase().includes(query));
-  dom.sessionCount.textContent = String(allSessions.length);
+  const archiveToggle = document.getElementById('archived-sessions');
+  const archived = archiveToggle.getAttribute('aria-pressed') === 'true';
+  const visible = allSessions.filter((session) => Boolean(session.archivedAt) === archived);
+  if (archived) visible.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
+  const sessions = visible.filter((session) => session.title.toLocaleLowerCase().includes(query));
+  dom.sessionCount.textContent = String(visible.length);
   dom.sessionList.replaceChildren(
     ...sessions.map((session) => {
       const item = document.createElement('li');
@@ -680,8 +711,11 @@ function renderSessionList() {
       });
 
       const menu = rowMenu(`会话 ${session.title}`, [
-        { label: session.generatingTitle ? '生成中…' : '生成标题', disabled: session.generatingTitle, action: () => generateTitle(session) },
-        { label: '重命名', disabled: state.busy || session.running, action: () => beginRename(session, title) },
+        ...(archived ? [] : [
+          { label: session.generatingTitle ? '生成中…' : '生成标题', disabled: session.generatingTitle, action: () => generateTitle(session) },
+          { label: '重命名', disabled: state.busy || session.running, action: () => beginRename(session, title) },
+        ]),
+        { label: archived ? '恢复' : '归档', disabled: session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
         { label: '删除', disabled: state.busy || session.running, action: () => void deleteSession(session.id) },
       ]);
       item.append(button, menu);
@@ -690,7 +724,7 @@ function renderSessionList() {
   );
   for (const workspace of state.workspaces) {
     const rows = [...dom.sessionList.children].filter((row) => row.dataset.workspaceId === workspace.id);
-    if (query && rows.length === 0) continue;
+    if ((query || archived) && rows.length === 0) continue;
     const group = document.createElement('li');
     group.className = 'workspace-group';
     const details = document.createElement('details');
@@ -729,7 +763,7 @@ function renderSessionList() {
   if (sessions.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'session-empty';
-    empty.textContent = query ? '没有找到匹配的会话' : '还没有会话，开始一个新任务吧';
+    empty.textContent = query ? '没有找到匹配的会话' : archived ? '暂无已归档会话' : '还没有会话，开始一个新任务吧';
     dom.sessionList.append(empty);
   }
 }
@@ -844,6 +878,12 @@ function formatTime(value) {
 function bindEvents() {
   document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId));
   dom.sessionSearch.addEventListener('input', renderSessionList);
+  const archiveToggle = document.getElementById('archived-sessions');
+  archiveToggle.addEventListener('click', () => {
+    archiveToggle.setAttribute('aria-pressed', String(archiveToggle.getAttribute('aria-pressed') !== 'true'));
+    renderSessionList();
+  });
+  document.getElementById('restore-session').addEventListener('click', () => void setSessionArchived(state.sessionId, false));
   dom.sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
   document.getElementById('sidebar-close').addEventListener('click', () => setSidebarOpen(false));
   dom.jumpBottom.addEventListener('click', () => scrollToBottom(true));
@@ -1141,6 +1181,7 @@ async function sendSteering(content) {
 }
 
 async function send(text) {
+  if (state.archived) return;
   const message = text.trim();
   if (state.busy) { await sendSteering(message); return; }
   if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
@@ -1148,7 +1189,8 @@ async function send(text) {
   if (state.workspaceId === null) return;
   const request = ++state.sessionRequest;
   const isCurrent = () => request === state.sessionRequest;
-  state.creatingSession = state.sessionId === null;
+  const creatingSession = state.sessionId === null;
+  state.creatingSession = creatingSession;
 
   setBusy(true);
   hideEmpty();
@@ -1159,9 +1201,9 @@ async function send(text) {
   resizeInput();
 
   const view = createAssistantView(dom.modelSelect.value || state.defaultModel);
-  view.progress = createRunProgress(state.sessionId === null);
+  view.progress = createRunProgress(creatingSession);
   startElapsed(view);
-  if (state.sessionId === null) {
+  if (creatingSession) {
     try {
       await createSession();
     } catch (error) {
@@ -1183,7 +1225,7 @@ async function send(text) {
   view.progress.phase = '正在连接';
   view.lastActivity = performance.now();
   paintProgress(view);
-  if (state.sessions.length === 1) {
+  if (creatingSession) {
     dom.sessionTitle.textContent = message.length > 40 ? `${message.slice(0, 40)}…` : (message || '图片消息');
   }
 
@@ -1229,14 +1271,17 @@ async function refreshSessions() {
   const request = ++state.sessionsRequest;
   try {
     const groups = await Promise.all(state.workspaces.map(async (workspace) => {
-      const { sessions } = await api(`/api/sessions?workspaceId=${encodeURIComponent(workspace.id)}`);
+      const { sessions } = await api(`/api/sessions?workspaceId=${encodeURIComponent(workspace.id)}&includeArchived=true`);
       return [workspace.id, sessions];
     }));
     if (request !== state.sessionsRequest) return;
     state.sessionGroups = new Map(groups);
     state.sessions = state.sessionGroups.get(state.workspaceId) ?? [];
     const current = state.sessions.find((session) => session.id === state.sessionId);
-    if (current !== undefined && !state.busy) dom.sessionTitle.textContent = current.title;
+    if (current !== undefined && !state.busy) {
+      dom.sessionTitle.textContent = current.title;
+      if (Boolean(current.archivedAt) !== Boolean(state.archived)) setArchivedView(Boolean(current.archivedAt));
+    }
     renderSessionList();
   } catch {
     /* non critical */
@@ -1306,6 +1351,7 @@ function parseSSEBlock(block) {
 /* ------------------------------------------------------------------ */
 
 function clearConversation() {
+  setArchivedView(false);
   restoreComposerDraft();
   state.sessionRequest++;
   renderSessionOverview(null);

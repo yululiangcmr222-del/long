@@ -118,6 +118,44 @@ test('new chat belongs to its project and clears the previous view without cance
   assert.equal(state.collapsedWorkspaces.has('b'), false);
 });
 
+test('archive and restore keep the selected history open and toggle the composer', async () => {
+  const session = { id: 's', workspaceId: 'w', title: 'History' };
+  const sessions = [session] as (typeof session & { archivedAt?: string })[];
+  const state = { sessionId: session.id, sessionsRequest: 0, sessionGroups: new Map([['w', sessions]]) };
+  const composer = { hidden: false };
+  const restore = { hidden: true };
+  await runInNewContext(`${functionSource('setArchivedView')}\n${functionSource('setSessionArchived')}\n(async () => {
+    await setSessionArchived('s', true);
+    check(true);
+    await setSessionArchived('s', false);
+    check(false);
+  })();`, {
+    state, document: { getElementById: (id: string) => id === 'composer-inner' ? composer : restore },
+    api: async (_path: string, options: { body: string }) => ({
+      session: { ...session, ...(JSON.parse(options.body).archived ? { archivedAt: '2026-01-01T00:00:00.000Z' } : {}) },
+    }),
+    check: (archived: boolean) => {
+      assert.equal(state.sessionId, session.id);
+      assert.equal(Boolean(sessions[0]?.archivedAt), archived);
+      assert.equal(composer.hidden, archived);
+      assert.equal(restore.hidden, !archived);
+    },
+    renderSessionList() {}, showStatus() {}, refreshSessions() {},
+  });
+});
+
+test('sending in the last active session does not replace its title', async () => {
+  const state = { workspaceId: 'w', sessionId: 's', sessionRequest: 0, sessions: [{ id: 's' }] };
+  const dom = { input: { value: 'follow up', focus() {} }, modelSelect: {}, sessionTitle: { textContent: 'Original title' }, status: { classList: { remove() {} } } };
+  await runInNewContext(`${functionSource('send')}\nsend('follow up');`, {
+    state, dom, pendingImages: [], readingImages: false, AbortController, performance,
+    setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
+    createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
+    async *streamChat() {}, finalizeView() {}, refreshSessions() {}, observeRunningSession() {},
+  });
+  assert.equal(dom.sessionTitle.textContent, 'Original title');
+});
+
 test('sidebar refresh loads every directory and preserves the selected directory', async () => {
   const state = {
     sessionsRequest: 0, workspaces: [{ id: 'a' }, { id: 'b' }], workspaceId: 'b',

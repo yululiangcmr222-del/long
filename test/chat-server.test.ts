@@ -364,7 +364,7 @@ describe('chat server: chat', () => {
     }
   });
 
-  test('keeps history across a server restart', async () => {
+  test('keeps archived history across restart and allows chatting again after restore', async () => {
     const first = await startServer();
     const workspaces = (await (await fetch(`${first.baseUrl}/api/workspaces`)).json()) as {
       workspaces: Array<{ id: string }>;
@@ -373,6 +373,14 @@ describe('chat server: chat', () => {
       await api(first.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces.workspaces[0]?.id })
     ).json()) as { session: { id: string } };
     await (await api(first.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'first' })).text();
+    const sessionPath = `/api/sessions/${session.id}`;
+    const listPath = `/api/sessions?workspaceId=${workspaces.workspaces[0]?.id}`;
+    const before = await (await api(first.baseUrl, 'GET', sessionPath)).json();
+    assert.equal((await api(first.baseUrl, 'PATCH', sessionPath, { archived: 'true' })).status, 400);
+    const archived = await (await api(first.baseUrl, 'PATCH', sessionPath, { archived: true })).json();
+    assert.ok(archived.session.archivedAt);
+    assert.equal(archived.session.updatedAt, before.session.updatedAt);
+    assert.deepEqual((await (await api(first.baseUrl, 'GET', listPath)).json()).sessions, []);
     const dataDir = first.dataDir;
     await first.close();
 
@@ -381,14 +389,22 @@ describe('chat server: chat', () => {
     await new Promise<void>((resolve) => second.listen(0, '127.0.0.1', resolve));
     const { port } = second.address() as AddressInfo;
     try {
-      const stored = (await (
-        await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}`)
-      ).json()) as { messages: Array<{ role: string }>; session: { title: string } };
+      const base = `http://127.0.0.1:${port}`;
+      const stored = await (await api(base, 'GET', sessionPath)).json();
       assert.equal(stored.session.title, 'first');
-      assert.deepEqual(
-        stored.messages.map((message) => message.role),
-        ['system', 'user', 'assistant'],
-      );
+      assert.equal(stored.session.archivedAt, archived.session.archivedAt);
+      assert.deepEqual(stored.messages, before.messages);
+      assert.deepEqual(stored.runs, before.runs);
+      const archiveList = await (await api(base, 'GET', `${listPath}&includeArchived=true`)).json();
+      assert.deepEqual(archiveList.sessions.map((entry: { id: string }) => entry.id), [session.id]);
+      assert.equal((await api(base, 'POST', '/api/chat', { sessionId: session.id, message: 'second' })).status, 409);
+      const restored = await (await api(base, 'PATCH', sessionPath, { archived: false })).json();
+      assert.equal(restored.session.archivedAt, undefined);
+      assert.equal(restored.session.updatedAt, before.session.updatedAt);
+      const activeList = await (await api(base, 'GET', listPath)).json();
+      assert.equal(activeList.sessions[0]?.id, session.id);
+      const chat = await api(base, 'POST', '/api/chat', { sessionId: session.id, message: 'second' });
+      assert.ok(parseEvents(await chat.text()).some((event) => event.type === 'done'));
     } finally {
       second.closeAllConnections();
       await new Promise<void>((resolve) => second.close(() => resolve()));
@@ -556,6 +572,7 @@ describe('chat server: run stats', () => {
       const workspaceId = workspaces.workspaces[0]?.id;
       const listing = await (await fetch(`${baseUrl}/api/sessions?workspaceId=${workspaceId}`)).json() as { sessions: { id: string; running: boolean }[] };
       assert.equal(listing.sessions.find((entry) => entry.id === session.id)?.running, true);
+      assert.equal((await api(baseUrl, 'PATCH', `/api/sessions/${session.id}`, { archived: true })).status, 409);
       const otherDirectory = mkdtempSync(join(tmpdir(), 'harness-other-'));
       temporaryDirs.push(otherDirectory);
       assert.equal((await api(baseUrl, 'POST', '/api/workspaces', { path: otherDirectory })).status, 200);
