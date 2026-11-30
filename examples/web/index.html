@@ -16,10 +16,12 @@
           <div class="workspace-brand"><img class="brand-mark" src="/dragon.svg" alt="中国龙标识" /><strong>Long</strong><button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="关闭导航">×</button></div>
           <button id="new-session" class="button sidebar-new" type="button"><span>新会话</span><kbd>Alt N</kbd></button>
           <label class="session-search"><span aria-hidden="true">⌕</span><input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" /><kbd>Ctrl K</kbd></label>
-          <button id="archived-sessions" class="button ghost" type="button" aria-pressed="false">已归档</button>
         </div>
         <div class="section-label history-label"><span>工作区</span><button id="workspace-toggle" class="icon-button" type="button" aria-label="添加项目目录" title="添加项目目录"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 13v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l3 4h3M19 2v8m-4-4h8"/></svg></button><span id="session-count" hidden>0</span></div>
-        <ul id="session-list" class="session-list"></ul>
+        <div class="sidebar-history">
+          <ul id="session-list" class="session-list"></ul>
+          <button id="archived-sessions" type="button" aria-pressed="false" aria-controls="session-list"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM9 13h6"/></svg><span id="archive-label">已归档</span><span aria-hidden="true">·</span><span id="archive-count">0</span><span class="archive-chevron" aria-hidden="true">›</span></button>
+        </div>
         <div class="sidebar-foot">
           <button id="model-settings-open" class="button ghost" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--bg)"/><circle cx="15" cy="17" r="3" fill="var(--bg)"/></svg><span>设置</span></button>
           <span id="runtime-safety" class="runtime-safety" hidden></span>

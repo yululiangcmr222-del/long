@@ -667,6 +667,8 @@ function renderSessionList() {
   const allSessions = state.workspaces.flatMap((w) => state.sessionGroups.get(w.id) ?? []);
   const archiveToggle = document.getElementById('archived-sessions');
   const archived = archiveToggle.getAttribute('aria-pressed') === 'true';
+  document.getElementById('archive-count').textContent = String(allSessions.filter((session) => session.archivedAt).length);
+  document.getElementById('archive-label').textContent = archived ? '返回会话' : '已归档';
   const visible = allSessions.filter((session) => Boolean(session.archivedAt) === archived);
   if (archived) visible.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   const sessions = visible.filter((session) => session.title.toLocaleLowerCase().includes(query));

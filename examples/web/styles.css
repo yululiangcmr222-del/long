@@ -1030,7 +1030,6 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .5; }
 .main { position: relative; background: var(--surface); min-height: 0; }
 .sidebar { width: 250px; background: var(--bg); }
 .sidebar-head { padding: 20px 14px 8px; border: 0; gap: 8px; }
-#archived-sessions[aria-pressed="true"] { border-color: currentColor; }
 .workspace-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
 .workspace-brand strong { font-size: 18px; letter-spacing: -.6px; }
 .brand-mark { display: grid; place-items: center; color: white; font-weight: 750; background: var(--accent); }
@@ -1074,6 +1073,12 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .sidebar-foot { padding: 12px 14px 16px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; border-top: 0; }
 #model-settings-open { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 8px; border: 0; background: transparent; box-shadow: none; text-align: left; font-size: 13px; font-weight: 400; }
 #model-settings-open:hover { background: var(--surface-strong); }
+.sidebar-history { flex: 1; min-height: 0; overflow-y: auto; }
+.sidebar-history > .session-list { flex: none; overflow: visible; }
+#archived-sessions { display: flex; align-items: center; gap: 4px; width: calc(100% - 24px); margin: 4px 12px; padding: 7px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+#archived-sessions:hover { background: var(--surface-strong); color: var(--text); }
+#archived-sessions .archive-chevron { margin-left: auto; }
+#archived-sessions[aria-pressed="true"] .archive-chevron { transform: rotate(180deg); }
 .runtime-safety { padding: 0 8px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .local-label { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 6px; }
 .local-label i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
