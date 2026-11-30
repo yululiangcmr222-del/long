@@ -39,11 +39,11 @@ test('compact model views preserve file text and shell diagnostics', async () =>
   const value = { command: 'private command', cwd: workspace, exitCode: 1, stdout: body, stderr: 'failure',
     timedOut: true, aborted: true, stdoutTruncated: true, stderrTruncated: true,
     outputFile: '/tmp/output.log', outputFileTruncated: true, warning: 'incomplete output' };
-  const compact = bash.renderForModel!(value);
+  const compact = bash.renderForModel!(value, 100_000);
   for (const text of [body, 'failure', 'exitCode=1', 'timedOut=true', 'aborted=true', 'stdoutTruncated=true', 'stderrTruncated=true', 'outputFileTruncated=true', '/tmp/output.log', 'incomplete output']) assert.ok(compact.includes(text));
   assert.ok(!compact.includes(value.command));
   assert.equal(bash.renderForModel!({ ...value, stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, aborted: false,
-    stdoutTruncated: false, stderrTruncated: false, outputFile: undefined, outputFileTruncated: false, warning: undefined }), 'ok');
+    stdoutTruncated: false, stderrTruncated: false, outputFile: undefined, outputFileTruncated: false, warning: undefined }, 100_000), 'ok');
 });
 
 test('file tools expose generic names without legacy aliases', async () => {
@@ -81,6 +81,22 @@ describe('write / read', () => {
     assert.equal(payload.offset, 3);
     assert.equal(payload.content, 'line-3\nline-4');
     assert.equal(payload.truncated, true);
+    assert.ok(read.modelContent?.endsWith('line-4\n[Continue with offset=5]'));
+    const last = await registry.execute(call('read', { path: 'many.txt', offset: 5 }), context);
+    assert.ok(last.modelContent?.endsWith('line-10'));
+  });
+
+  test('character-limited reads resume at the first unseen line, including empty lines', async () => {
+    const small = new ToolRegistry(createAtomicTools({ workspace }), { maxResultChars: 100 });
+    const lines = ['', '中'.repeat(30), 'x'.repeat(40), ''];
+    writeFileSync(join(workspace, 'page.txt'), lines.join('\r\n'));
+    const page = async (offset: number) => (await small.execute(call('read', { path: 'page.txt', offset }), context)).modelContent;
+    assert.equal(await page(1), `[page.txt: offset=1, lines=2, total=4]\n\n${lines[1]}\n[Continue with offset=3]`);
+    assert.equal(await page(3), `[page.txt: offset=3, lines=2, total=4]\n${lines[2]}\n`);
+    assert.equal(await page(5), '[EOF: 4 lines]');
+    writeFileSync(join(workspace, 'page.txt'), `ok\n${'x'.repeat(101)}\nlast`);
+    assert.ok((await page(1))?.endsWith('ok\n[Continue with offset=2]'));
+    assert.match((await page(2))!, /Line 2.*Bash.*chunks/);
   });
 
   test('appends in append mode', async () => {

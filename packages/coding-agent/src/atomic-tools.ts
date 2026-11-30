@@ -162,9 +162,21 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'read',
-      renderForModel: (value) => {
-        const result = value as { path: string; offset: number; lines: number; totalLines: number; truncated: boolean; content: string };
-        return `[${result.path}: offset=${result.offset}, lines=${result.lines}, total=${result.totalLines}${result.truncated ? ', more lines available' : ''}]\n${result.content}`;
+      renderForModel: (value, maxChars) => {
+        const { path, offset, lines, totalLines, content } = value as {
+          path: string; offset: number; lines: number; totalLines: number; content: string;
+        };
+        if (!lines) return `[EOF: ${totalLines} lines]`;
+        // Include the continuation hint in the budget so the registry never cuts a page mid-line.
+        let end = content.length;
+        for (let count = lines; count > 0; count--) {
+          const header = `[${path}: offset=${offset}, lines=${count}, total=${totalLines}]\n`;
+          const next = offset + count;
+          const footer = next <= totalLines ? `\n[Continue with offset=${next}]` : '';
+          if (header.length + end + footer.length <= maxChars) return header + content.slice(0, end) + footer;
+          if (count > 1) end = content.lastIndexOf('\n', end - 1);
+        }
+        return `[Line ${offset} cannot fit in this page. Use Bash to read it in chunks.]`;
       },
       description:
         'Read a UTF-8 text file. Use offset/limit to page through large files; binary files are rejected.',

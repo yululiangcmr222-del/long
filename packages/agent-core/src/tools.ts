@@ -24,7 +24,7 @@ export interface ToolDefinition<A extends JsonObject = JsonObject> {
   parameters: JsonObject;
   execute(args: A, context: ToolContext): unknown | Promise<unknown>;
   /** Optional compact model view; structured content remains available to the UI. */
-  renderForModel?(value: unknown): string;
+  renderForModel?(value: unknown, maxChars: number): string;
 }
 
 /** Declare a tool with inferred argument types. */
@@ -275,7 +275,7 @@ export class ToolRegistry {
     try {
       const value = await tool.execute(call.arguments, context);
       const result = finish(renderToolResult(value), false);
-      if (tool.renderForModel) result.modelContent = this.truncate(tool.renderForModel(value));
+      if (tool.renderForModel) result.modelContent = this.truncate(tool.renderForModel(value, this.maxResultChars));
       return result;
     } catch (error) {
       return finish(`Tool "${call.name}" failed: ${errorMessage(error)}`, true);
