@@ -86,7 +86,7 @@
         <label>服务商 ID<input id="settings-provider-id" required pattern="[A-Za-z0-9_-]+" /></label></details>
         <div class="settings-actions"><button id="model-add" class="button ghost" type="button">＋ 手动添加模型</button><button id="models-discover" class="button ghost" type="button">保存配置并获取模型 →</button></div><p class="settings-note">此操作会先保存当前全部配置，再访问该服务。返回的模型自动填入模型列表，导入结果需再次保存。</p></section>
         <section id="settings-model-panel" class="settings-section" hidden><div class="settings-section-heading"><div><h3>模型</h3><p>从获取的列表选择，或手动填写模型 ID</p></div></div>
-        <label>模型 ID<input id="settings-model-id" required spellcheck="false" /></label>
+        <label>模型 ID<input id="settings-model-id" required placeholder="填写服务商提供的真实模型 ID" spellcheck="false" /></label>
         <label>模型显示名称<input id="settings-model-name" /></label>
         <details class="settings-advanced"><summary>高级参数 · 输出限制与推理</summary><div class="settings-grid"><label>上下文窗口（元数据）<input id="settings-context" type="number" min="1" placeholder="未指定" /></label><label>最大输出 Token<input id="settings-output" type="number" min="1" placeholder="服务端默认" /></label><label>Temperature<input id="settings-temperature" type="number" min="0" max="2" step="0.05" placeholder="不发送" /></label><label>推理强度<select id="settings-effort"><option value="">不发送</option><option>low</option><option>medium</option><option>high</option></select></label></div>
         <label>输出上限字段<select id="settings-token-param"><option>max_tokens</option><option>max_completion_tokens</option></select></label>

@@ -17,13 +17,14 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   function capture() {
     if (!draft || !provider()) return;
     const p = provider(), m = model();
-    const oldDefault = ref(p, m);
+    const oldDefault = m ? ref(p, m) : '';
     p.id = $('settings-provider-id').value.trim();
     p.name = $('settings-provider-name').value.trim();
     p.baseUrl = $('settings-base-url').value.trim();
     p.apiKeyEnv = $('settings-key-env').value.trim();
     if ($('settings-clear-key').checked) p.apiKey = '';
     else if (key.value.trim()) p.apiKey = key.value.trim();
+    if (!m) return;
     m.id = $('settings-model-id').value.trim();
     m.name = $('settings-model-name').value.trim() || m.id;
     for (const [field, id] of [['contextWindow', 'settings-context'], ['maxOutputTokens', 'settings-output'], ['temperature', 'settings-temperature']]) {
@@ -32,6 +33,25 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     if ($('settings-effort').value) m.reasoningEffort = $('settings-effort').value; else delete m.reasoningEffort;
     m.tokenParameter = $('settings-token-param').value;
     if (draft.defaultModel === oldDefault) draft.defaultModel = ref(p, m);
+  }
+  function leaveEditor() {
+    capture();
+    const p = provider(), m = model();
+    if (m && !m.id && !m.name && Object.keys(m).every((key) => ['id', 'name', 'tokenParameter'].includes(key)) && m.tokenParameter === 'max_tokens') {
+      p.models.splice(mi, 1); mi = 0;
+    }
+  }
+  function validateDraft() {
+    capture();
+    for (let i = 0; i < draft.providers.length; i++) {
+      const invalid = draft.providers[i].models.findIndex((m) => !m.id.trim());
+      if (invalid < 0) continue;
+      pi = i; mi = invalid; view = 'model'; render();
+      error.textContent = '请填写模型 ID，或删除未完成的模型。';
+      $('settings-model-id').focus();
+      return false;
+    }
+    return $('model-settings-form').reportValidity();
   }
   function renderNavigation() {
     const list = $('settings-provider-list');
@@ -51,14 +71,15 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
         button.disabled = saving;
         button.addEventListener('click', () => {
           if (saving) return;
-          capture(); pi = providerIndex; mi = modelIndex ?? 0;
-          view = modelIndex === null ? 'provider' : 'model';
+          const target = modelIndex === null ? null : p.models[modelIndex];
+          leaveEditor(); pi = providerIndex; mi = target ? Math.max(0, p.models.indexOf(target)) : 0;
+          view = target && p.models.includes(target) ? 'model' : 'provider';
           render();
         });
         list.append(button);
       };
       addEntry(p.name || p.id, null);
-      p.models.forEach((m, index) => addEntry(m.name || m.id, index));
+      p.models.forEach((m, index) => addEntry(m.name || m.id || '未填写模型 ID', index));
     });
   }
   function render() {
@@ -68,7 +89,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $('settings-empty').hidden = !empty || view === 'default';
     $('settings-default-panel').hidden = view !== 'default';
     for (const panel of ['settings-provider-panel', 'settings-model-panel']) {
-      for (const control of $(panel).querySelectorAll('input, select, button')) control.disabled = empty || !editable || saving;
+      for (const control of $(panel).querySelectorAll('input, select, button')) control.disabled = empty || (panel === 'settings-model-panel' && !m) || !editable || saving;
     }
     $('provider-delete').disabled = empty || !editable || saving;
     if (empty) {
@@ -78,7 +99,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       return;
     }
     $('settings-provider-panel').hidden = view !== 'provider';
-    $('settings-model-panel').hidden = view !== 'model';
+    $('settings-model-panel').hidden = view !== 'model' || !m;
     $('settings-provider-id').value = p.id;
     $('settings-provider-name').value = p.name;
     $('settings-base-url').value = p.baseUrl;
@@ -86,6 +107,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     key.value = p.apiKey || '';
     key.placeholder = p.hasApiKey ? '已保存，留空保留（更换地址除外）' : '可留空或使用环境变量';
     $('settings-clear-key').checked = p.apiKey === '';
+    if (!m) { renderDefaults(); return; }
     $('settings-model-id').value = m.id;
     $('settings-model-name').value = m.name || m.id;
     $('settings-context').value = m.contextWindow ?? '';
@@ -95,26 +117,26 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $('settings-token-param').value = m.tokenParameter || 'max_tokens';
     renderDefaults();
     $('provider-delete').disabled = !editable || saving;
-    $('model-delete').disabled = !editable || p.models.length === 1;
+    $('model-delete').disabled = !editable || saving;
   }
   function renderDefaults() {
-    const entries = draft.providers.flatMap((p) => p.models.map((m) => [ref(p, m), `${p.name} / ${m.name || m.id}`]));
+    const entries = draft.providers.flatMap((p) => p.models.filter((m) => m.id.trim()).map((m) => [ref(p, m), `${p.name} / ${m.name || m.id}`]));
     if (!entries.some(([key]) => key === draft.defaultModel)) draft.defaultModel = entries[0]?.[0] ?? '';
     fillSelect('settings-default-model', entries, draft.defaultModel);
   }
-  const newModel = (id = 'model-id') => ({ id, name: id, tokenParameter: 'max_tokens' });
+  const newModel = (id = '') => ({ id, name: id, tokenParameter: 'max_tokens' });
   for (const id of ['settings-provider-id', 'settings-provider-name', 'settings-model-id', 'settings-model-name']) {
     $(id).addEventListener('change', () => { capture(); renderDefaults(); });
   }
   $('settings-default-open').addEventListener('click', () => {
     if (saving || !draft) return;
-    capture(); view = 'default'; render();
+    leaveEditor(); view = 'default'; render();
   });
   $('settings-default-model').addEventListener('change', (e) => { capture(); draft.defaultModel = e.target.value; });
   $('provider-add').addEventListener('click', () => {
-    capture(); let n = 1;
+    leaveEditor(); let n = 1;
     while (draft.providers.some((p) => p.id === `provider-${n}`)) n++;
-    draft.providers.push({ id: `provider-${n}`, name: `Provider ${n}`, api: 'openai-completions', baseUrl: 'https://api.openai.com/v1', models: [newModel()] });
+    draft.providers.push({ id: `provider-${n}`, name: `Provider ${n}`, api: 'openai-completions', baseUrl: 'https://api.openai.com/v1', models: [] });
     pi = draft.providers.length - 1; mi = 0; view = 'provider'; render();
   });
   $('provider-delete').addEventListener('click', () => {
@@ -122,16 +144,19 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     capture(); draft.providers.splice(pi, 1); pi = 0; mi = 0; view = 'provider'; render();
   });
   $('model-add').addEventListener('click', () => {
-    capture(); let n = 1;
-    while (provider().models.some((m) => m.id === `model-${n}`)) n++;
-    provider().models.push(newModel(`model-${n}`)); mi = provider().models.length - 1; view = 'model'; render();
+    capture();
+    mi = provider().models.findIndex((m) => !m.id.trim());
+    if (mi < 0) { provider().models.push(newModel()); mi = provider().models.length - 1; }
+    view = 'model'; render(); $('settings-model-id').focus();
   });
   $('model-delete').addEventListener('click', () => {
-    if (provider().models.length < 2) return;
-    capture(); provider().models.splice(mi, 1); mi = 0; render();
+    if (!model()) return;
+    capture(); provider().models.splice(mi, 1); mi = 0;
+    if (!provider().models.length) view = 'provider';
+    render();
   });
   $('models-discover').addEventListener('click', async () => {
-    if (!editable || saving || !draft || !$('model-settings-form').reportValidity()) return;
+    if (!editable || saving || !draft || !validateDraft()) return;
     capture();
     saving = true;
     const p = provider();
@@ -194,7 +219,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     renderNavigation();
   }, true);
   $('model-settings-form').addEventListener('submit', async (event) => {
-    event.preventDefault(); if (!editable || saving || !draft) return;
+    event.preventDefault(); if (!editable || saving || !draft || !validateDraft()) return;
     capture(); saving = true;
     for (const control of $('model-settings-form').elements) control.disabled = true;
     error.textContent = '';

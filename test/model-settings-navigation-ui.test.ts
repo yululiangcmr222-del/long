@@ -30,7 +30,7 @@ test('provider and model navigation captures edits before switching and blocks s
     pi: 0, mi: 0, view: 'provider', saving: false,
     $: (id: string) => id === 'settings-provider-list' ? list : { setAttribute() {}, removeAttribute() {} },
     document: { createElement: () => ({ setAttribute() {}, addEventListener(_name: string, handler: () => void) { this.click = handler; }, click() {} }) },
-    capture: () => captures++, render: () => renders++,
+    leaveEditor: () => captures++, render: () => renders++,
   };
   runInNewContext(`${source.slice(start, end)}\nrenderNavigation();`, context);
   assert.equal(buttons.length, 4);

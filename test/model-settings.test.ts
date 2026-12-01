@@ -16,6 +16,13 @@ test('empty catalog can be configured, cleared and restored without fabricated d
     assert.deepEqual(store.value, { version: 2, providers: [], defaultModel: '' });
     await store.save(defaults);
     assert.equal(store.value.defaultModel, 'default/model-a');
+    const connectionOnly: import('../examples/model-settings.ts').ModelCatalog = JSON.parse(JSON.stringify(store.value));
+    connectionOnly.providers[0]!.models = [];
+    connectionOnly.defaultModel = '';
+    await store.save(connectionOnly);
+    assert.equal(store.resolve('default/model-a'), undefined);
+    assert.equal(store.value.defaultModel, '');
+    await assert.rejects(store.save({ ...connectionOnly, defaultModel: 'default/model-id' }));
     await store.save({ version: 2, providers: [], defaultModel: '' });
     const restored = new ModelSettingsStore(directory, defaults);
     await restored.load();

@@ -114,7 +114,7 @@ function normalize(input: unknown, previous?: ModelCatalog): ModelCatalog {
     }
     const apiKeyEnv = typeof p['apiKeyEnv'] === 'string' ? p['apiKeyEnv'].trim() : '';
     if (apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) throw new Error('环境变量名称无效。');
-    if (!Array.isArray(p['models']) || !p['models'].length || p['models'].length > 200) throw new Error('每个 Provider 需要 1–200 个模型。');
+    if (!Array.isArray(p['models']) || p['models'].length > 200) throw new Error('每个 Provider 最多支持 200 个模型。');
     const modelIds = new Set<string>();
     const models = p['models'].map((entry): ModelConfig => {
       const m = typeof entry === 'string' ? { id: entry } : object(entry);
@@ -138,6 +138,10 @@ function normalize(input: unknown, previous?: ModelCatalog): ModelCatalog {
     });
     return { id, name: text(p['name'] ?? id, 'Provider 名称'), api: 'openai-completions', baseUrl, apiKey, apiKeyEnv, models };
   });
+  if (providers.every((p) => p.models.length === 0)) {
+    if (data['defaultModel'] !== '') throw new Error('无模型时默认模型必须为空。');
+    return { version: 2, providers, defaultModel: '' };
+  }
   const defaultModel = text(data['defaultModel'], '默认模型', 400);
   if (!providers.some((p) => p.models.some((m) => modelKey(p.id, m.id) === defaultModel))) throw new Error('默认模型必须在模型列表中。');
   return { version: 2, providers, defaultModel };
