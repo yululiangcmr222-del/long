@@ -15,8 +15,8 @@ test('prompt anchoring holds during output and completion; latest opts into foll
   let bottom = 1150;
   const listeners = new Map<string, (event: any) => void>();
   const container = {
-    scrollTop: 0, clientHeight: 600, style: { paddingBottom: '' }, children: [] as unknown[],
-    getBoundingClientRect: () => ({ top: 0 }),
+    scrollTop: 0, clientHeight: 600, clientWidth: 780, clientLeft: 0, style: { paddingBottom: '' }, children: [] as unknown[],
+    getBoundingClientRect: () => ({ top: 0, left: 0 }),
     lastElementChild: { getBoundingClientRect: () => ({ top: 1000 - container.scrollTop, height: bottom - 1000 }) },
     addEventListener: (name: string, fn: (event: any) => void) => listeners.set(name, fn),
   };
@@ -43,9 +43,24 @@ test('prompt anchoring holds during output and completion; latest opts into foll
   container.scrollTop = 1200; listeners.get('scroll')!({});
   bottom = 2400; controller.update(); assert.equal(container.scrollTop, 1200);
   container.scrollTop = 1800; listeners.get('scroll')!({});
-  bottom = 2600; controller.update(); assert.equal(container.scrollTop, 2000, 'manually reaching the bottom resumes follow');
+  bottom = 2500; controller.update(); assert.equal(container.scrollTop, 1800, 'layout scroll near bottom must not resume follow');
+  listeners.get('wheel')!({ deltaY: 100 });
+  container.scrollTop = 1900; listeners.get('scroll')!({});
+  bottom = 2600; controller.update(); assert.equal(container.scrollTop, 1900, 'manual scrolling does not silently resume following');
+  assert.equal(jump.hidden, false, 'latest remains available while following is paused');
+  controller.latest(); assert.equal(container.scrollTop, 2000);
+  listeners.get('touchmove')!({});
+  bottom = 2700; controller.update(); assert.equal(container.scrollTop, 2000, 'touch scrolling pauses following');
   controller.beginTurn(anchor); controller.update();
   listeners.get('scroll')!({});
   bottom = 2800; controller.update(); assert.equal(container.scrollTop, 984, 'programmatic anchor scroll must not resume follow');
   controller.reset(); controller.update(); assert.equal(container.scrollTop, 2200);
+  container.scrollTop = 1700;
+  bottom = 3000; controller.update();
+  assert.equal(container.scrollTop, 1700, 'streaming paint must respect scrolling before the scroll event arrives');
+  controller.latest(); assert.equal(container.scrollTop, 2400);
+  listeners.get('pointerdown')!({ target: container, clientX: 100 });
+  bottom = 3100; controller.update(); assert.equal(container.scrollTop, 2500, 'ordinary content clicks do not pause following');
+  listeners.get('pointerdown')!({ target: container, clientX: 790 });
+  bottom = 3200; controller.update(); assert.equal(container.scrollTop, 2500, 'scrollbar interaction pauses immediately');
 });

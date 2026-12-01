@@ -25,6 +25,8 @@ export function createChatScroll(container, jump) {
       padding = nextPadding;
       container.style.paddingBottom = `${basePadding + padding}px`;
     }
+    // Catch manual scrolling before a delayed scroll event or streaming paint overwrites it.
+    if (container.scrollTop < previousTop - 1) { follow = false; pendingAnchor = false; }
     if (pendingAnchor && anchor) {
       container.scrollTop = Math.max(0, topOf(anchor) - 16);
       pendingAnchor = false;
@@ -33,7 +35,7 @@ export function createChatScroll(container, jump) {
       container.scrollTop = Math.max(0, bottom - container.clientHeight);
     }
     previousTop = container.scrollTop;
-    jump.hidden = bottom - container.scrollTop - container.clientHeight < 32;
+    jump.hidden = follow && bottom - container.scrollTop - container.clientHeight < 32;
   };
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(paint);
@@ -44,18 +46,29 @@ export function createChatScroll(container, jump) {
     follow = true;
     padding = 0;
     container.style.paddingBottom = '';
+    previousTop = container.scrollTop;
   };
   container.addEventListener('scroll', () => {
     const delta = container.scrollTop - previousTop;
     if (delta < -1) { follow = false; pendingAnchor = false; }
-    else if (delta > 1 && contentBottom() - container.scrollTop - container.clientHeight < 32) follow = true;
     previousTop = container.scrollTop;
-    jump.hidden = contentBottom() - container.scrollTop - container.clientHeight < 32;
+    jump.hidden = follow && contentBottom() - container.scrollTop - container.clientHeight < 32;
   }, { passive: true });
-  // Explicit gestures also cancel a pending anchor before its next paint.
+  // Scroll events also come from layout changes. Only latest() resumes following.
+  const pause = () => { follow = false; pendingAnchor = false; schedule(); };
   container.addEventListener('wheel', (event) => {
-    if (event.deltaY < 0) { follow = false; pendingAnchor = false; }
+    pendingAnchor = false;
+    if (event.deltaY < 0) pause();
   }, { passive: true });
+  container.addEventListener('touchmove', pause, { passive: true });
+  container.addEventListener('pointerdown', (event) => {
+    const rect = container.getBoundingClientRect();
+    const left = rect.left + container.clientLeft;
+    if (event.target === container && (event.clientX < left || event.clientX >= left + container.clientWidth)) pause();
+  }, { passive: true });
+  container.addEventListener('keydown', (event) => {
+    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) pause();
+  });
   const resize = new ResizeObserver(schedule);
   const observe = () => {
     resize.disconnect();
@@ -70,6 +83,7 @@ export function createChatScroll(container, jump) {
       anchor = element;
       follow = false;
       pendingAnchor = true;
+      previousTop = container.scrollTop;
       schedule();
     },
     update: paint,
@@ -77,7 +91,7 @@ export function createChatScroll(container, jump) {
       if (force && !anchor) follow = true;
       schedule();
     },
-    latest() { follow = true; pendingAnchor = false; paint(); },
+    latest() { follow = true; pendingAnchor = false; previousTop = container.scrollTop; paint(); },
     reset,
   };
 }
