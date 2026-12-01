@@ -1104,7 +1104,7 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 .breadcrumb { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
 .breadcrumb span { margin: 0 8px; opacity: .5; }
 .brand-text p { font-size: 10px; }
-.messages { scroll-behavior: auto; padding-top: clamp(20px, 4vw, 40px); padding-bottom: 28px; }
+.messages { scroll-behavior: auto; overflow-anchor: none; padding-top: clamp(20px, 4vw, 40px); padding-bottom: 28px; }
 .empty { max-width: 660px; margin: clamp(24px, 7vh, 90px) auto 24px; text-align: left; }
 .welcome-mark { display: grid; place-items: center; width: 52px; height: 52px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 15%, var(--border)); border-radius: 16px; font-size: 32px; margin-bottom: 22px; }
 .empty h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.8px; font-weight: 650; margin-bottom: 12px; }

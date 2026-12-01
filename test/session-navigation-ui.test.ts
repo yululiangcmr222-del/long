@@ -151,6 +151,7 @@ test('sending in the last active session does not replace its title', async () =
     state, dom, pendingImages: [], readingImages: false, AbortController, performance,
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
+    chatScroll: { beginTurn() {} },
     async *streamChat() {}, finalizeView() {}, refreshSessions() {},
     api: async () => ({ session: { title: 'Original title' }, activeRun: null }),
     renderSessionOverview() {}, showBlockedRun() {},
@@ -170,6 +171,7 @@ test('send observes a subsequent active run without rebuilding the completed vie
     state, dom, pendingImages: [], readingImages: false, AbortController, performance,
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
+    chatScroll: { beginTurn() {} },
     async *streamChat() {}, finalizeView() {}, refreshSessions() {}, api: async () => data,
     observeRunningSession: async (id: string, initial: unknown) => {
       assert.equal(id, 's'); assert.equal(initial, data); observed = true;

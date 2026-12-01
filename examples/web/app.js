@@ -9,6 +9,9 @@
 import { renderMarkdown } from './markdown.js';
 import { updateMarkdown } from './update-markdown.js';
 import { initSidebarResize } from './sidebar-resize.js';
+import { createChatScroll } from './chat-scroll.js';
+import { finishActivity } from './finish-activity.js';
+let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindModelSettings } from './model-settings.js';
 import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from './run-progress.js';
@@ -891,10 +894,8 @@ function bindEvents() {
   initSidebarResize(dom.sidebar, storage);
   dom.sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
   document.getElementById('sidebar-close').addEventListener('click', () => setSidebarOpen(false));
-  dom.jumpBottom.addEventListener('click', () => scrollToBottom(true));
-  dom.messages.addEventListener('scroll', () => {
-    dom.jumpBottom.hidden = dom.messages.scrollHeight - dom.messages.scrollTop - dom.messages.clientHeight < 160;
-  });
+  chatScroll = createChatScroll(dom.messages, dom.jumpBottom);
+  dom.jumpBottom.addEventListener('click', () => chatScroll.latest());
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -1199,7 +1200,8 @@ async function send(text) {
 
   setBusy(true);
   hideEmpty();
-  appendUserMessage(message, images);
+  const userMessage = appendUserMessage(message, images);
+  chatScroll?.beginTurn(userMessage);
   pendingImages = [];
   renderImagePreviews();
   dom.input.value = '';
@@ -1372,6 +1374,7 @@ function clearConversation() {
   restoreComposerDraft();
   state.sessionRequest++;
   renderSessionOverview(null);
+  chatScroll?.reset();
   dom.messages.replaceChildren(dom.empty);
   dom.empty.hidden = false;
   dom.sessionTitle.textContent = '新会话';
@@ -1436,6 +1439,7 @@ function appendUserMessage(text, images = []) {
   if (text.trim()) article.append(messageCopyButton(() => text));
   dom.messages.append(article);
   scrollToBottom(true);
+  return article;
 }
 
 function appendSystemNotice() {
@@ -1554,6 +1558,7 @@ function createAssistantView(model) {
 }
 
 function renderHistory(messages, runs = [], model = '') {
+  chatScroll?.reset();
   dom.messages.replaceChildren();
   const runByIndex = new Map(runs.map((run) => [run.messageIndex, run]));
   let view;
@@ -1669,7 +1674,7 @@ function stopElapsed(view) {
   if (!view.toolCards.size) view.trace.hidden = true;
   if (view.ticker !== 0) clearInterval(view.ticker);
   view.ticker = 0;
-  view.activity.remove();
+  finishActivity(view.activity);
   view.meta.textContent = view.model;
   paintThroughput(view);
 }
@@ -1808,9 +1813,8 @@ function handleEvent(event, view) {
           }
           view.lastRenderAt = now;
           view.renderFrame = 0;
-          const follow = dom.messages.scrollHeight - dom.messages.scrollTop - dom.messages.clientHeight < 160;
           updateMarkdown(view.body, view.text, { streaming: true });
-          if (follow) dom.messages.scrollTop = dom.messages.scrollHeight;
+          chatScroll?.update();
         };
         view.renderFrame = requestAnimationFrame(paint);
       }
@@ -2068,18 +2072,8 @@ function decorateCodeBlocks(container) {
 /* helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-let scrollFrame = null;
-let forceScroll = false;
 function scrollToBottom(force) {
-  forceScroll ||= force;
-  if (scrollFrame !== null) return;
-  scrollFrame = requestAnimationFrame(() => {
-    scrollFrame = null;
-    const height = dom.messages.scrollHeight;
-    const distance = height - dom.messages.scrollTop - dom.messages.clientHeight;
-    if (forceScroll || distance < 160) dom.messages.scrollTop = height;
-    forceScroll = false;
-  });
+  chatScroll?.request(force);
 }
 
 function formatDuration(milliseconds) {

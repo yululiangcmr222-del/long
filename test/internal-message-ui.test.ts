@@ -9,6 +9,7 @@ test('internal budget notices are not rendered as user messages', () => {
   const shown: string[] = [];
   runInNewContext(`${render}\nrenderHistory(messages);`, {
     dom: { messages: { replaceChildren() {}, children: shown } },
+    chatScroll: undefined,
     hideEmpty() {},
     scrollToBottom() {},
     appendUserMessage: (text: string) => shown.push(text),
