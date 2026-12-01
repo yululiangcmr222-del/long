@@ -8,6 +8,56 @@ import { ModelSettingsStore, modelExtra } from '../examples/model-settings.ts';
 import { createChatServer } from '../examples/chat-server.ts';
 
 const defaults = { baseUrl: 'https://example.com/v1', apiKey: 'secret-test', models: ['model-a'], defaultModel: 'model-a' };
+test('empty catalog can be configured, cleared and restored without fabricated defaults', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'long-empty-models-'));
+  try {
+    const store = new ModelSettingsStore(directory);
+    await store.load();
+    assert.deepEqual(store.value, { version: 2, providers: [], defaultModel: '' });
+    await store.save(defaults);
+    assert.equal(store.value.defaultModel, 'default/model-a');
+    await store.save({ version: 2, providers: [], defaultModel: '' });
+    const restored = new ModelSettingsStore(directory, defaults);
+    await restored.load();
+    assert.deepEqual(restored.value, store.value);
+    await assert.rejects(store.save({ version: 2, providers: [], defaultModel: 'missing' }));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('initial provider URL and model follow the selected credential', async () => {
+  const names = ['OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'OPENAI_BASE_URL', 'HARNESS_MODEL', 'HARNESS_MODELS', 'HARNESS_MODE'];
+  const previous = names.map(name => process.env[name]);
+  try {
+    for (const [openai, deepseek, expectedHost, expectedModel] of [
+      ['openai-test', undefined, 'api.openai.com', 'gpt-4.1'],
+      [undefined, 'deepseek-test', 'api.deepseek.com', 'deepseek-chat'],
+      ['openai-test', 'deepseek-test', 'api.openai.com', 'gpt-4.1'],
+    ]) {
+      for (const name of names) delete process.env[name];
+      if (openai) process.env['OPENAI_API_KEY'] = openai;
+      if (deepseek) process.env['DEEPSEEK_API_KEY'] = deepseek;
+      const directory = await mkdtemp(join(tmpdir(), 'long-initial-models-'));
+      const server = createChatServer({ dataDir: directory, workspace: directory });
+      try {
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const address = server.address(); assert.ok(address && typeof address !== 'string');
+        const config = await fetch(`http://127.0.0.1:${address.port}/api/model-settings`).then(response => response.json());
+        assert.equal(new URL(config.providers[0].baseUrl).hostname, expectedHost);
+        assert.equal(config.providers[0].models[0].id, expectedModel);
+        assert.equal(config.providers[0].apiKey, undefined);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+  }
+});
+
 test('legacy migration, redaction, independent credentials and endpoint changes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'long-models-'));
   try {
@@ -72,7 +122,8 @@ test('settings API authentication, model discovery and provider-specific chat ro
   const base = `http://127.0.0.1:${address.port}`;
   try {
     const config = await fetch(`${base}/api/model-settings`).then((res) => res.json());
-    assert.equal(config.providers[0].apiKey, undefined);
+    assert.deepEqual(config.providers, []);
+    assert.equal(config.defaultModel, '');
     assert.equal((await fetch(`${base}/api/model-settings`, { headers: { origin: 'https://evil.example' } })).status, 403);
     const body = JSON.stringify({ version: 2, defaultModel: 'one/shared', providers: ['one', 'two'].map((id) => ({
       id, name: id, baseUrl: `http://127.0.0.1:${upstreamAddress.port}/v1`, apiKey: `${id}-secret`,

@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 const source = readFileSync(new URL('../examples/web/model-settings.js', import.meta.url), 'utf8');
 test('editing a name does not replace the navigation button being clicked', () => {
   const start = source.indexOf("  for (const id of ['settings-provider-id'");
-  const end = source.indexOf("  $('settings-default-model').addEventListener", start);
+  const end = source.indexOf("  $('settings-default-open').addEventListener", start);
   const handlers: (() => void)[] = [];
   let captured = 0;
   runInNewContext(source.slice(start, end), {
@@ -28,7 +28,7 @@ test('provider and model navigation captures edits before switching and blocks s
   const context = {
     draft: { providers: [{ name: 'Alpha', models: [{ name: 'A' }] }, { name: 'Beta', models: [{ name: 'B' }] }] },
     pi: 0, mi: 0, view: 'provider', saving: false,
-    $: () => list,
+    $: (id: string) => id === 'settings-provider-list' ? list : { setAttribute() {}, removeAttribute() {} },
     document: { createElement: () => ({ setAttribute() {}, addEventListener(_name: string, handler: () => void) { this.click = handler; }, click() {} }) },
     capture: () => captures++, render: () => renders++,
   };

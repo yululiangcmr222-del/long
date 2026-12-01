@@ -8,14 +8,14 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   const save = $('model-settings-save');
   let draft, pi = 0, mi = 0, token = '', editable = false, saving = false, view = 'provider';
   const provider = () => draft.providers[pi];
-  const model = () => provider().models[mi];
+  const model = () => provider()?.models[mi];
   const ref = (p, m) => `${p.id}/${m.id}`;
   const fillSelect = (id, entries, value) => {
     $(id).replaceChildren(...entries.map(([key, label]) => new Option(label, key)));
     $(id).value = value;
   };
   function capture() {
-    if (!draft) return;
+    if (!draft || !provider()) return;
     const p = provider(), m = model();
     const oldDefault = ref(p, m);
     p.id = $('settings-provider-id').value.trim();
@@ -36,6 +36,9 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   function renderNavigation() {
     const list = $('settings-provider-list');
     list.replaceChildren();
+    $('settings-default-open').disabled = saving;
+    if (view === 'default') $('settings-default-open').setAttribute('aria-current', 'true');
+    else $('settings-default-open').removeAttribute('aria-current');
     draft.providers.forEach((p, providerIndex) => {
       const addEntry = (label, modelIndex) => {
         const button = document.createElement('button');
@@ -61,6 +64,19 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   function render() {
     const p = provider(), m = model();
     renderNavigation();
+    const empty = !p;
+    $('settings-empty').hidden = !empty || view === 'default';
+    $('settings-default-panel').hidden = view !== 'default';
+    for (const panel of ['settings-provider-panel', 'settings-model-panel']) {
+      for (const control of $(panel).querySelectorAll('input, select, button')) control.disabled = empty || !editable || saving;
+    }
+    $('provider-delete').disabled = empty || !editable || saving;
+    if (empty) {
+      $('settings-provider-panel').hidden = true;
+      $('settings-model-panel').hidden = true;
+      renderDefaults();
+      return;
+    }
     $('settings-provider-panel').hidden = view !== 'provider';
     $('settings-model-panel').hidden = view !== 'model';
     $('settings-provider-id').value = p.id;
@@ -78,18 +94,22 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $('settings-effort').value = m.reasoningEffort || '';
     $('settings-token-param').value = m.tokenParameter || 'max_tokens';
     renderDefaults();
-    $('provider-delete').disabled = !editable || draft.providers.length === 1;
+    $('provider-delete').disabled = !editable || saving;
     $('model-delete').disabled = !editable || p.models.length === 1;
   }
   function renderDefaults() {
     const entries = draft.providers.flatMap((p) => p.models.map((m) => [ref(p, m), `${p.name} / ${m.name || m.id}`]));
-    if (!entries.some(([key]) => key === draft.defaultModel)) draft.defaultModel = entries[0][0];
+    if (!entries.some(([key]) => key === draft.defaultModel)) draft.defaultModel = entries[0]?.[0] ?? '';
     fillSelect('settings-default-model', entries, draft.defaultModel);
   }
   const newModel = (id = 'model-id') => ({ id, name: id, tokenParameter: 'max_tokens' });
   for (const id of ['settings-provider-id', 'settings-provider-name', 'settings-model-id', 'settings-model-name']) {
     $(id).addEventListener('change', () => { capture(); renderDefaults(); });
   }
+  $('settings-default-open').addEventListener('click', () => {
+    if (saving || !draft) return;
+    capture(); view = 'default'; render();
+  });
   $('settings-default-model').addEventListener('change', (e) => { capture(); draft.defaultModel = e.target.value; });
   $('provider-add').addEventListener('click', () => {
     capture(); let n = 1;
@@ -98,7 +118,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     pi = draft.providers.length - 1; mi = 0; view = 'provider'; render();
   });
   $('provider-delete').addEventListener('click', () => {
-    if (draft.providers.length < 2 || !confirm('删除此 Provider？已有会话仍保留，需手动选择其他模型。')) return;
+    if (!draft.providers.length || !confirm('删除此 Provider？已有会话仍保留，需手动选择其他模型。')) return;
     capture(); draft.providers.splice(pi, 1); pi = 0; mi = 0; view = 'provider'; render();
   });
   $('model-add').addEventListener('click', () => {
@@ -109,19 +129,6 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   $('model-delete').addEventListener('click', () => {
     if (provider().models.length < 2) return;
     capture(); provider().models.splice(mi, 1); mi = 0; render();
-  });
-  $('provider-preset').addEventListener('change', (e) => {
-    const presets = {
-      openai: ['https://api.openai.com/v1', 'gpt-4.1'],
-      deepseek: ['https://api.deepseek.com/v1', 'deepseek-chat'],
-      openrouter: ['https://openrouter.ai/api/v1', 'provider/model-id'],
-      ollama: ['http://localhost:11434/v1', 'local-model-id'],
-    };
-    const preset = presets[e.target.value];
-    if (!preset) return;
-    capture(); const p = provider();
-    p.baseUrl = preset[0]; p.name = e.target.selectedOptions[0].textContent;
-    p.apiKey = ''; p.apiKeyEnv = ''; p.models = [newModel(preset[1])]; mi = 0; render();
   });
   $('models-discover').addEventListener('click', async () => {
     if (!editable || saving || !draft || !$('model-settings-form').reportValidity()) return;
@@ -170,7 +177,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       draft = { version: 2, providers: config.providers, defaultModel: config.defaultModel };
       pi = 0; mi = 0; view = 'provider';
       for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable;
-      render(); $('provider-preset').value = 'custom';
+      render();
       if (!editable) error.textContent = '固定 provider / 强制 demo 模式下只读。';
     } catch (err) { error.textContent = err.message; }
   });
@@ -179,6 +186,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   dialog.addEventListener('close', () => { key.value = ''; draft = undefined; });
   $('model-settings-form').addEventListener('invalid', (event) => {
     view = event.target.closest('#settings-model-panel') ? 'model' : 'provider';
+    $('settings-default-panel').hidden = true;
     $('settings-provider-panel').hidden = view !== 'provider';
     $('settings-model-panel').hidden = view !== 'model';
     const advanced = event.target.closest('details');

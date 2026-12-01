@@ -26,6 +26,7 @@
           <button id="model-settings-open" class="button ghost" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--bg)"/><circle cx="15" cy="17" r="3" fill="var(--bg)"/></svg><span>设置</span></button>
           <span id="runtime-safety" class="runtime-safety" hidden></span>
         </div>
+        <div id="sidebar-resize" class="sidebar-resize" role="separator" tabindex="0" aria-label="调整侧边栏宽度" aria-orientation="vertical" aria-controls="sidebar" aria-valuemin="220" aria-valuemax="420" aria-valuenow="250" title="拖动调整宽度，双击复原；方向键微调"></div>
       </aside>
       <section class="main">
         <header class="topbar">
@@ -71,13 +72,12 @@
       <form id="model-settings-form" class="model-settings-form">
         <div class="folder-header"><div><h2 id="model-settings-title">模型设置</h2></div><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭模型设置">×</button></div>
         <div class="settings-layout">
-        <nav class="settings-nav" aria-label="服务商与模型"><div id="settings-provider-list"></div><button id="provider-add" class="button ghost" type="button">＋ 添加服务商</button></nav>
+        <nav class="settings-nav" aria-label="服务商与模型"><button id="settings-default-open" class="settings-provider-entry" type="button">默认模型</button><div id="settings-provider-list"></div><button id="provider-add" class="button ghost" type="button">＋ 添加服务商</button></nav>
         <div class="settings-body">
         <div class="settings-columns">
-        <section id="settings-provider-panel" class="settings-section"><div class="settings-section-heading"><span>01</span><div><h3>服务连接</h3><p>选择服务商，填写地址和凭证</p></div></div>
-        <div class="settings-actions"><button id="provider-delete" class="button danger settings-delete" type="button">删除服务商</button></div>
-        <div class="settings-grid"><label>显示名称<input id="settings-provider-name" required /></label>
-        <label>服务预设<select id="provider-preset"><option value="custom">自定义</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="openrouter">OpenRouter</option><option value="ollama">Ollama（本地）</option></select></label></div>
+        <p id="settings-empty" class="settings-note" hidden>尚未配置模型连接。点击“＋ 添加服务商”添加自己的服务地址、API Key 和模型；Long 不提供内置模型服务。</p>
+        <section id="settings-provider-panel" class="settings-section"><div class="settings-section-heading"><div><h3>服务连接</h3><p>选择服务商，填写地址和凭证</p></div><button id="provider-delete" class="button danger settings-delete" type="button">删除服务商</button></div>
+        <label>显示名称<input id="settings-provider-name" required /></label>
         <label>接口地址 · Base URL<input id="settings-base-url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
         <label>API Key<input id="settings-api-key" type="password" autocomplete="new-password" placeholder="留空保留现有密钥" /></label>
         <details class="settings-advanced"><summary>高级连接选项</summary>
@@ -85,16 +85,16 @@
         <label class="settings-inline"><input id="settings-clear-key" type="checkbox" />清除已保存的密钥（本地服务可无需密钥）</label>
         <label>服务商 ID<input id="settings-provider-id" required pattern="[A-Za-z0-9_-]+" /></label></details>
         <div class="settings-actions"><button id="model-add" class="button ghost" type="button">＋ 手动添加模型</button><button id="models-discover" class="button ghost" type="button">保存配置并获取模型 →</button></div><p class="settings-note">此操作会先保存当前全部配置，再访问该服务。返回的模型自动填入模型列表，导入结果需再次保存。</p></section>
-        <section id="settings-model-panel" class="settings-section" hidden><div class="settings-section-heading"><span>02</span><div><h3>模型</h3><p>从获取的列表选择，或手动填写模型 ID</p></div></div>
+        <section id="settings-model-panel" class="settings-section" hidden><div class="settings-section-heading"><div><h3>模型</h3><p>从获取的列表选择，或手动填写模型 ID</p></div></div>
         <label>模型 ID<input id="settings-model-id" required spellcheck="false" /></label>
         <label>模型显示名称<input id="settings-model-name" /></label>
         <details class="settings-advanced"><summary>高级参数 · 输出限制与推理</summary><div class="settings-grid"><label>上下文窗口（元数据）<input id="settings-context" type="number" min="1" placeholder="未指定" /></label><label>最大输出 Token<input id="settings-output" type="number" min="1" placeholder="服务端默认" /></label><label>Temperature<input id="settings-temperature" type="number" min="0" max="2" step="0.05" placeholder="不发送" /></label><label>推理强度<select id="settings-effort"><option value="">不发送</option><option>low</option><option>medium</option><option>high</option></select></label></div>
         <label>输出上限字段<select id="settings-token-param"><option>max_tokens</option><option>max_completion_tokens</option></select></label>
         </details><div class="settings-actions"><button id="model-delete" class="button danger settings-delete" type="button">删除当前模型</button></div></section>
         </div>
-        <section class="settings-section settings-default"><div class="settings-section-heading"><span>03</span><div><h3>默认选择</h3><p>用于新会话，不更改已有会话</p></div></div>
+        <section id="settings-default-panel" class="settings-section settings-default" hidden><div class="settings-section-heading"><div><h3>默认选择</h3><p>用于新会话，不更改已有会话</p></div></div>
         <label>新会话默认模型<select id="settings-default-model"></select></label>
-        </section><details class="settings-advanced"><summary>协议支持与凭据安全</summary><p class="settings-note">每个 Provider 独立保存地址和凭证，同名模型互不冲突。仅支持 Chat Completions，不包含 OAuth、Responses 或 Anthropic 原生 API。reasoning_effort 仅对支持该字段的接口生效，不等于通用思考开关。上下文窗口目前仅记录，不自动压缩。明文密钥存于服务端数据目录，本机工具可能读取；更换地址不会沿用旧密钥。</p></details>
+        <details class="settings-advanced"><summary>协议支持与凭据安全</summary><p class="settings-note">每个 Provider 独立保存地址和凭证，同名模型互不冲突。仅支持 Chat Completions，不包含 OAuth、Responses 或 Anthropic 原生 API。reasoning_effort 仅对支持该字段的接口生效，不等于通用思考开关。上下文窗口目前仅记录，不自动压缩。明文密钥存于服务端数据目录，本机工具可能读取；更换地址不会沿用旧密钥。</p></details></section>
         </div>
         </div>
         <div class="settings-save-area"><p id="model-settings-error" role="status"></p>

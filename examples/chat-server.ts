@@ -160,12 +160,16 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
 
   const registry = new WorkspaceRegistry(dataDir);
   const store = new SessionStore(dataDir);
-  const settings = new ModelSettingsStore(dataDir, {
-    baseUrl: process.env['OPENAI_BASE_URL'] ?? 'https://api.openai.com/v1',
+  const hasInitialConfig = options.provider !== undefined || options.mode === 'demo' || process.env['HARNESS_MODE'] === 'demo' || options.model !== undefined || options.models !== undefined
+    || ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'HARNESS_MODEL', 'HARNESS_MODELS'].some((name) => Boolean(process.env[name]));
+  const useDeepSeek = process.env['OPENAI_API_KEY'] === undefined && Boolean(process.env['DEEPSEEK_API_KEY']);
+  const initialModel = options.model ?? process.env['HARNESS_MODEL'] ?? (useDeepSeek ? 'deepseek-chat' : 'gpt-4.1');
+  const settings = new ModelSettingsStore(dataDir, hasInitialConfig ? {
+    baseUrl: process.env['OPENAI_BASE_URL'] ?? (useDeepSeek ? 'https://api.deepseek.com/v1' : 'https://api.openai.com/v1'),
     apiKey: process.env['OPENAI_API_KEY'] ?? process.env['DEEPSEEK_API_KEY'] ?? '',
-    models: parseModelList(options.models ?? process.env['HARNESS_MODELS'], options.model ?? process.env['HARNESS_MODEL'] ?? 'deepseek-chat'),
-    defaultModel: options.model ?? process.env['HARNESS_MODEL'] ?? 'deepseek-chat',
-  });
+    models: parseModelList(options.models ?? process.env['HARNESS_MODELS'], initialModel),
+    defaultModel: initialModel,
+  } : undefined);
   const settingsToken = randomUUID();
   let settingsSaving = false;
   const activeSessions = new AgentRuntime();
@@ -212,8 +216,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     const config = settings.value;
     model = config.defaultModel;
     models = config.providers.flatMap((p) => p.models.map((m) => modelKey(p.id, m.id)));
-    const selected = settings.resolve(model)!;
-    provider = connectionFor(selected.provider);
+    const selected = settings.resolve(model);
+    provider = selected ? connectionFor(selected.provider) : createDemoProvider();
     Object.assign(info, { model, models, provider: provider.name, mode: provider instanceof MockProvider ? 'demo' : 'live' });
     agents.clear();
   }
@@ -773,7 +777,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         sendJson(response, 409, { error: '请先恢复已归档的会话。' }); return;
       }
       if (!isKnownModel(session.model ?? model)) {
-        sendJson(response, 409, { error: '此会话的模型已被移除，请先选择其他模型。' }); return;
+        sendJson(response, 409, { error: models.length ? '此会话的模型已被移除，请先选择其他模型。' : '尚未配置模型，请打开模型设置并添加连接。' }); return;
       }
       return startRun(session, workspace, images);
     });

@@ -24,9 +24,9 @@ export class ModelSettingsStore {
   private current: ModelCatalog;
   private queue: Promise<unknown> = Promise.resolve();
   private directory: string;
-  constructor(directory: string, defaults: ModelSettings) {
+  constructor(directory: string, defaults?: ModelSettings) {
     this.directory = directory;
-    this.current = normalize(defaults);
+    this.current = defaults ? normalize(defaults) : { version: 2, providers: [], defaultModel: '' };
   }
   async load(): Promise<void> {
     try {
@@ -90,7 +90,11 @@ function normalize(input: unknown, previous?: ModelCatalog): ModelCatalog {
       models: data['models'],
     }] };
   }
-  if (!Array.isArray(data['providers']) || !data['providers'].length || data['providers'].length > 30) throw new Error('需要 1–30 个 Provider。');
+  if (!Array.isArray(data['providers']) || data['providers'].length > 30) throw new Error('最多支持 30 个 Provider。');
+  if (!data['providers'].length) {
+    if (data['defaultModel'] !== '') throw new Error('无连接时默认模型必须为空。');
+    return { version: 2, providers: [], defaultModel: '' };
+  }
   const ids = new Set<string>();
   const providers = data['providers'].map((entry): ProviderConfig => {
     const p = object(entry);

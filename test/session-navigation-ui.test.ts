@@ -151,9 +151,32 @@ test('sending in the last active session does not replace its title', async () =
     state, dom, pendingImages: [], readingImages: false, AbortController, performance,
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
-    async *streamChat() {}, finalizeView() {}, refreshSessions() {}, observeRunningSession() {},
+    async *streamChat() {}, finalizeView() {}, refreshSessions() {},
+    api: async () => ({ session: { title: 'Original title' }, activeRun: null }),
+    renderSessionOverview() {}, showBlockedRun() {},
+    observeRunningSession() { assert.fail('finished stream must not restart observation'); },
+    renderHistory() { assert.fail('finished stream must not rebuild history'); },
+    showStatus(message: string) { assert.fail(message); },
   });
   assert.equal(dom.sessionTitle.textContent, 'Original title');
+});
+
+test('send observes a subsequent active run without rebuilding the completed view first', async () => {
+  const state = { workspaceId: 'w', sessionId: 's', sessionRequest: 0, sessions: [{ id: 's' }] };
+  const dom = { input: { value: '', focus() {} }, modelSelect: {}, status: { classList: { remove() {} } } };
+  const data = { activeRun: { runId: 'next' }, session: { title: 'Title' } };
+  let observed = false;
+  await runInNewContext(`${functionSource('send')}\nsend('hello');`, {
+    state, dom, pendingImages: [], readingImages: false, AbortController, performance,
+    setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
+    createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
+    async *streamChat() {}, finalizeView() {}, refreshSessions() {}, api: async () => data,
+    observeRunningSession: async (id: string, initial: unknown) => {
+      assert.equal(id, 's'); assert.equal(initial, data); observed = true;
+    },
+    showStatus(message: string) { assert.fail(message); },
+  });
+  assert.ok(observed);
 });
 
 test('sidebar refresh loads every directory and preserves the selected directory', async () => {

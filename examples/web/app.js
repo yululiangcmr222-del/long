@@ -7,6 +7,8 @@
  */
 
 import { renderMarkdown } from './markdown.js';
+import { updateMarkdown } from './update-markdown.js';
+import { initSidebarResize } from './sidebar-resize.js';
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindModelSettings } from './model-settings.js';
 import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from './run-progress.js';
@@ -886,6 +888,7 @@ function bindEvents() {
     renderSessionList();
   });
   document.getElementById('restore-session').addEventListener('click', () => void setSessionArchived(state.sessionId, false));
+  initSidebarResize(dom.sidebar, storage);
   dom.sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
   document.getElementById('sidebar-close').addEventListener('click', () => setSidebarOpen(false));
   dom.jumpBottom.addEventListener('click', () => scrollToBottom(true));
@@ -1265,7 +1268,19 @@ async function send(text) {
     dom.status.textContent = view.aborted ? '已停止' : '就绪';
     void refreshSessions();
     dom.input.focus();
-    await observeRunningSession(sessionId);
+    try {
+      const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      if (!isCurrent()) return;
+      // Keep the finished stream intact unless another run actually needs observing.
+      if (data.activeRun) await observeRunningSession(sessionId, data);
+      else {
+        renderSessionOverview(data);
+        dom.sessionTitle.textContent = data.session.title;
+        showBlockedRun(sessionId, data.blockedRun);
+      }
+    } catch (error) {
+      if (isCurrent()) showStatus(`无法同步会话状态：${error.message}`, true);
+    }
   }
 }
 
@@ -1491,7 +1506,7 @@ function createAssistantView(model) {
   const footer = document.createElement('div');
   footer.className = 'message-footer';
   footer.append(stats);
-  article.append(head, activity, reasoning, trace, body, changes, footer);
+  article.append(head, reasoning, trace, body, changes, footer, activity);
   dom.messages.append(article);
   scrollToBottom(true);
 
@@ -1526,6 +1541,7 @@ function createAssistantView(model) {
     changedFiles: new Map(),
     finalized: false,
     renderFrame: 0,
+    lastRenderAt: 0,
     aborted: false,
     startedAt: 0,
     ticker: 0,
@@ -1653,7 +1669,7 @@ function stopElapsed(view) {
   if (!view.toolCards.size) view.trace.hidden = true;
   if (view.ticker !== 0) clearInterval(view.ticker);
   view.ticker = 0;
-  view.activity.hidden = true;
+  view.activity.remove();
   view.meta.textContent = view.model;
   paintThroughput(view);
 }
@@ -1784,11 +1800,19 @@ function handleEvent(event, view) {
       view.text += event.text;
       view.copy.hidden = !view.text.trim();
       if (view.renderFrame === 0) {
-        view.renderFrame = requestAnimationFrame(() => {
+        const paint = (now) => {
+          // Batch small token chunks instead of reflowing the reply every frame.
+          if (now - view.lastRenderAt < 80) {
+            view.renderFrame = requestAnimationFrame(paint);
+            return;
+          }
+          view.lastRenderAt = now;
           view.renderFrame = 0;
-          view.body.innerHTML = renderMarkdown(view.text, { streaming: true });
-          scrollToBottom(false);
-        });
+          const follow = dom.messages.scrollHeight - dom.messages.scrollTop - dom.messages.clientHeight < 160;
+          updateMarkdown(view.body, view.text, { streaming: true });
+          if (follow) dom.messages.scrollTop = dom.messages.scrollHeight;
+        };
+        view.renderFrame = requestAnimationFrame(paint);
       }
       break;
     }
@@ -1980,7 +2004,7 @@ function finalizeView(view) {
       view.body.textContent = '（没有返回内容）';
     }
   } else {
-    view.body.innerHTML = renderMarkdown(view.text);
+    updateMarkdown(view.body, view.text);
     decorateCodeBlocks(view.body);
   }
 
