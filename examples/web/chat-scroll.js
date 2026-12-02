@@ -31,19 +31,19 @@ export function createChatScroll(container, jump) {
       container.scrollTop = Math.max(0, topOf(anchor) - 16);
       pendingAnchor = false;
     } else if (follow) {
-      // Ignore the artificial blank area when following the latest output.
-      container.scrollTop = Math.max(0, bottom - container.clientHeight);
+      // Keep the prompt at the top until real output fills the viewport.
+      container.scrollTop = Math.max(0, anchor ? topOf(anchor) - 16 : 0, bottom - container.clientHeight);
     }
     previousTop = container.scrollTop;
-    jump.hidden = follow && bottom - container.scrollTop - container.clientHeight < 32;
+    jump.hidden = bottom - container.scrollTop - container.clientHeight < 32;
   };
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(paint);
   };
-  const reset = () => {
+  const reset = (following = true) => {
     anchor = null;
     pendingAnchor = false;
-    follow = true;
+    follow = following;
     padding = 0;
     container.style.paddingBottom = '';
     previousTop = container.scrollTop;
@@ -51,10 +51,11 @@ export function createChatScroll(container, jump) {
   container.addEventListener('scroll', () => {
     const delta = container.scrollTop - previousTop;
     if (delta < -1) { follow = false; pendingAnchor = false; }
+    else if (delta > 1 && contentBottom() - container.scrollTop - container.clientHeight < 96) follow = true;
     previousTop = container.scrollTop;
-    jump.hidden = follow && contentBottom() - container.scrollTop - container.clientHeight < 32;
+    jump.hidden = contentBottom() - container.scrollTop - container.clientHeight < 32;
   }, { passive: true });
-  // Scroll events also come from layout changes. Only latest() resumes following.
+  // Rendering never resumes following; navigation or scrolling down to the tail can.
   const pause = () => { follow = false; pendingAnchor = false; schedule(); };
   container.addEventListener('wheel', (event) => {
     pendingAnchor = false;
@@ -79,18 +80,16 @@ export function createChatScroll(container, jump) {
   new MutationObserver(observe).observe(container, { childList: true });
   observe();
   return {
+    get following() { return follow; },
     beginTurn(element) {
       anchor = element;
-      follow = false;
+      follow = true;
       pendingAnchor = true;
       previousTop = container.scrollTop;
       schedule();
     },
     update: paint,
-    request(force = false) {
-      if (force && !anchor) follow = true;
-      schedule();
-    },
+    request() { schedule(); },
     latest() { follow = true; pendingAnchor = false; previousTop = container.scrollTop; paint(); },
     reset,
   };

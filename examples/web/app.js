@@ -574,7 +574,7 @@ async function observeRunningSession(sessionId, initialData = null) {
       if (!data.activeRun) {
         if (previewView?.renderFrame) cancelAnimationFrame(previewView.renderFrame);
         renderSessionOverview(data);
-        renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
+        renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel, true);
         dom.sessionTitle.textContent = data.session.title;
         showBlockedRun(sessionId, data.blockedRun);
         return;
@@ -1557,8 +1557,10 @@ function createAssistantView(model) {
   return view;
 }
 
-function renderHistory(messages, runs = [], model = '') {
-  chatScroll?.reset();
+function renderHistory(messages, runs = [], model = '', preserveScroll = false) {
+  const savedTop = dom.messages.scrollTop;
+  const following = preserveScroll ? chatScroll?.following ?? true : true;
+  chatScroll?.reset(following);
   dom.messages.replaceChildren();
   const runByIndex = new Map(runs.map((run) => [run.messageIndex, run]));
   let view;
@@ -1634,6 +1636,9 @@ function renderHistory(messages, runs = [], model = '') {
 
   if (dom.messages.children.length === 0) showEmpty();
   else hideEmpty();
+  if (preserveScroll && !following) dom.messages.scrollTop = savedTop;
+  // Reset the position baseline after replacing the DOM, not while it is empty.
+  chatScroll?.reset(following);
   scrollToBottom(true);
 }
 
