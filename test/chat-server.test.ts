@@ -275,7 +275,7 @@ describe('chat server: workspaces', () => {
         workspaces: Array<{ id: string; path: string }>;
       };
       assert.equal(listed.workspaces.length, 1);
-      assert.equal(listed.workspaces[0]?.path, realpathSync(join(server.dataDir, 'workspace')));
+      assert.equal(listed.workspaces[0]?.path, realpathSync.native(join(server.dataDir, 'workspace')));
       assert.notEqual(listed.workspaces[0]?.path, process.cwd());
 
       const directory = mkdtempSync(join(tmpdir(), 'harness-ws-'));
@@ -283,7 +283,7 @@ describe('chat server: workspaces', () => {
       const added = await api(server.baseUrl, 'POST', '/api/workspaces', { path: directory });
       assert.equal(added.status, 200);
       const { workspace } = (await added.json()) as { workspace: { id: string; path: string } };
-      assert.equal(workspace.path, realpathSync(directory));
+      assert.equal(workspace.path, realpathSync.native(directory));
 
       const again = (await (await fetch(`${server.baseUrl}/api/workspaces`)).json()) as {
         workspaces: Array<{ id: string }>;

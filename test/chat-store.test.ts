@@ -34,7 +34,7 @@ describe('WorkspaceRegistry', () => {
 
     assert.equal(registry.list().length, 1);
     const first = registry.list()[0];
-    assert.equal(first?.path, realpathSync(sandbox));
+    assert.equal(first?.path, realpathSync.native(sandbox));
 
     const again = await registry.add(sandbox);
     assert.equal(again.id, first?.id);
