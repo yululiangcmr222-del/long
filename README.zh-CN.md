@@ -2,7 +2,7 @@
 
 **使用 TypeScript 构建的开源 AI Coding Agent，提供终端 CLI、Web 界面和桌面客户端，可连接兼容 OpenAI 的模型服务。**
 
-[English](README.md) · 简体中文 · [反馈问题](https://github.com/yululiangcmr222-del/long/issues)
+[项目官网](https://yululiangcmr222-del.github.io/long/) · [English](README.md) · 简体中文 · [反馈问题](https://github.com/yululiangcmr222-del/long/issues)
 
 ## 能做什么？
 

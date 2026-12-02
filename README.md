@@ -2,7 +2,7 @@
 
 **An open-source AI coding assistant for your terminal, browser and desktop. Built with TypeScript, powered by OpenAI-compatible models.**
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Report a bug](https://github.com/yululiangcmr222-del/long/issues)
+[Website](https://yululiangcmr222-del.github.io/long/) · [English](README.md) · [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Report a bug](https://github.com/yululiangcmr222-del/long/issues)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js 22.18+](https://img.shields.io/badge/Node.js-22.18%2B-green.svg)](https://nodejs.org/)
