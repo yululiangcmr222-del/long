@@ -625,6 +625,8 @@ body {
   padding: 3px 0;
   color: var(--muted);
   font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 

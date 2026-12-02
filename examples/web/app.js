@@ -1855,7 +1855,7 @@ function handleEvent(event, view) {
         view.tools.append(row);
         view.trace.hidden = false;
         view.trace.open = true;
-        view.traceSummary.textContent = '准备工具调用';
+        if (view.toolCards.size === 0) view.traceSummary.textContent = '准备工具调用';
       }
       if (event.name) entry.name = event.name;
       entry.row.textContent = `${entry.name || '工具'} 正在生成参数…`;
