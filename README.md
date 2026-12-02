@@ -17,6 +17,17 @@ Open **http://127.0.0.1:3210**. In **Model settings** (`模型设置`), add your
 
 Long supports the **OpenAI Chat Completions** protocol. Choose a model that supports tool calls; a successful model listing does not establish tool compatibility. Native Anthropic, OpenAI Responses, and OAuth are not supported.
 
+## Terminal client
+
+From the repository root run `npm run cli` for an interactive coding session. Long connects to the local server or starts one on loopback for the lifetime of the CLI. The prompt shows the workspace, default model, mode and available tools. Interactive mode uses [Ink](https://github.com/vadimdemedes/ink), with a solid-pixel dragon, a persistent input area, Markdown answers and compact tool summaries. Use ↑/↓ for input history, Esc to request cancellation, and Ctrl+O to toggle bounded tool-output previews (last eight events, up to 1,500 characters each). Streaming answers show the last ten source lines until completion; the completed answer is kept in terminal scrollback. `/status` shows the current model, workspace and permissions. Enter `/` and press Enter to open the command menu. Use the arrow keys to resume a project session or change the current session's model. `/history` shows the conversation; `/new` starts fresh. Scripts can use `/sessions`, `/resume ID`, `/model ID` and `/exit` without a graphical prompt. Ctrl+C requests cancellation during a turn (it does not undo earlier edits). For one-shot commands:
+
+```sh
+npm run cli -- --workspace . "Where is the test runner configured?"
+npm run cli -- --session SESSION_ID "Which tests cover sessions?"
+```
+
+Replace `SESSION_ID` with the ID printed by the first command. Without `--session`, the first prompt starts a new session in the specified project (default: current directory). Only choose trusted projects: tools run without per-call approval. The CLI shares the server’s models, tools and history.
+
 ## Working with Long
 
 - **Tools:** The default profile exposes `read`, `write`, `edit`, and `bash`. File reads are paginated. Long Bash output is shown as a bounded head/tail preview (16 KiB by default), with an on-disk log for inspection (up to 16 MiB). Truncation is reported rather than treated as complete output.

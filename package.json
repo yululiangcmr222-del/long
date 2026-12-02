@@ -2,12 +2,18 @@
   "name": "long-workspace",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "dependencies": {
-    "@long/ai": "0.1.0",
     "@long/agent-core": "0.1.0",
     "@long/agent-runtime": "0.1.0",
-    "@long/coding-agent": "0.1.0"
+    "@long/ai": "0.1.0",
+    "@long/coding-agent": "0.1.0",
+    "ink": "^8.0.0",
+    "ink-text-input": "^6.0.0",
+    "marked": "^18.4.0",
+    "react": "^19.3.1"
   },
   "description": "A minimal, dependency-free agent harness core: streaming agent loop, pluggable LLM providers, tool execution, and a chat UI.",
   "type": "module",
@@ -30,11 +36,15 @@
     "demo:ai": "node examples/ai.ts",
     "test": "node --test test/*.test.ts",
     "demo": "node examples/demo.ts",
+    "precli": "npm run build:packages",
+    "cli": "node examples/cli.ts",
     "chat": "node examples/chat-server.ts",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/react": "^19.3.3",
+    "ink-testing-library": "^4.0.0",
     "typescript": "^5.9.0"
   }
 }

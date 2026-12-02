@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -64,6 +66,39 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
+
+test('CLI streams an answer and continues the same session', async () => {
+  const server = await startServer();
+  try {
+    const run = (...args: string[]) => promisify(execFile)(process.execPath, ['examples/cli.ts', ...args], {
+      env: { ...process.env, PORT: new URL(server.baseUrl).port },
+    });
+    const first = await run('--workspace', server.dataDir, 'hello');
+    assert.equal(first.stdout.trim(), 'echo: hello');
+    const id = /Session: (\S+)/.exec(first.stderr)?.[1];
+    assert.ok(id);
+    assert.equal((await run('--session', id, 'again')).stdout.trim(), 'echo: again');
+  } finally { await server.close(); }
+});
+
+test('interactive CLI accepts multiple prompts, reviews history and switches session model', async () => {
+  const server = await startServer({ models: ['test-model', 'second-model'] });
+  try {
+    const run = promisify(execFile)(process.execPath, ['examples/cli.ts', '--workspace', server.dataDir], {
+      env: { ...process.env, PORT: new URL(server.baseUrl).port },
+    });
+    run.child.stdin!.end('first\n/model second-model\nsecond\n/history\n/sessions\n/exit\n');
+    const { stdout, stderr } = await run;
+    assert.equal(stdout.trim(), 'echo: first\necho: second');
+    assert.equal(stderr.match(/Session: /g)?.length, 1);
+    assert.match(stderr, /  first/);
+    assert.match(stderr, /assistant › echo: second/);
+    assert.doesNotMatch(stderr, /\x1b/);
+    const id = /Session: (\S+)/.exec(stderr)?.[1];
+    const snapshot = await (await fetch(`${server.baseUrl}/api/sessions/${id}`)).json();
+    assert.equal(snapshot.session.model, 'second-model');
+  } finally { await server.close(); }
+});
 
 interface StreamEvent {
   type: string;
