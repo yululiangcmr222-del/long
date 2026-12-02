@@ -1,14 +1,30 @@
-# <img src="examples/web/dragon.svg" width="48" height="48" alt=""> Long
+# <img src="examples/web/dragon.svg" width="48" height="48" alt=""> Long — Local-first AI Coding Agent
 
-**A local-first coding agent harness with web and desktop clients.**
+**An open-source AI coding assistant for your terminal, browser and desktop. Built with TypeScript, powered by OpenAI-compatible models.**
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Report a bug](https://github.com/yululiangcmr222-del/long/issues)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js 22.18+](https://img.shields.io/badge/Node.js-22.18%2B-green.svg)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/Built_with-TypeScript-3178C6.svg)](https://www.typescriptlang.org/)
 
 Long is a TypeScript coding agent that runs on your machine. Open a project in the web or desktop client, connect an OpenAI-compatible model, and follow its file edits and Bash commands as they happen. Conversations stay in local storage between runs; the model receives the conversation context and tool results it needs to respond.
 
+## Why Long?
+
+- **Three ways to work:** a terminal CLI, a local web UI, and Electron desktop clients for Windows and macOS.
+- **Bring your own model:** connect a tool-capable OpenAI Chat Completions-compatible provider.
+- **Visible coding tools:** follow file reads, edits and Bash commands as they happen.
+- **Local session storage:** resume conversations across projects; model requests still go to your configured provider.
+- **Hackable TypeScript core:** separate model adapters, agent loop, runtime and coding tools.
+
 ## Quick start
 
-Install Node.js **22.18 or later** and npm. For command execution, install Bash (Git for Windows on Windows). From the repository root:
+Install Git, Node.js **22.18 or later** and npm. For command execution, install Bash (Git for Windows on Windows).
 
 ```sh
+git clone https://github.com/yululiangcmr222-del/long.git
+cd long
 npm ci
 npm run chat
 ```
@@ -71,6 +87,10 @@ Long is intended for a **single user working in trusted projects**. Bash and opt
 Model settings can contain plaintext API keys. Prefer a named environment variable when possible. Prompts, tool output, and attached images may be sent to the selected provider. Session history and temporary command logs can contain sensitive data; do not include them in bug reports without redacting them.
 
 Cancellation is cooperative: it cannot undo a file change or a remote request. If a tool’s outcome is unknown, inspect its effects before continuing. Active runs and their safety blocks do not survive a server restart; restarting is not a recovery procedure.
+
+## Contributing
+
+Bug reports, model compatibility feedback and pull requests are welcome. Start with the [contributing guide](CONTRIBUTING.md); include a minimal reproduction and redact credentials and private project data from reports.
 
 ## License
 

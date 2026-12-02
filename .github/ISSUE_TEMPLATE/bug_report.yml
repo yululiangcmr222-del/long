@@ -1,0 +1,33 @@
+name: Bug report / 问题反馈
+description: Report a reproducible problem with Long / 提交可复现的问题
+body:
+  - type: markdown
+    attributes:
+      value: "Do not include API keys, private code, or unredacted session logs. 请勿上传密钥、私有代码或未脱敏的会话日志。"
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 环境
+      description: OS, Node.js version, Long commit/version, client (CLI/web/desktop), and provider/model if relevant. No credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Include a minimal example using non-sensitive data.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior / 预期行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior / 实际行为
+      description: Include redacted error messages or screenshots if helpful.
+    validations:
+      required: true

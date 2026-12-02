@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Long — Local-first AI Coding Agent | 本地优先 AI 编程助手</title>
+  <meta name="description" content="Long is an open-source TypeScript AI coding agent with terminal, web and desktop clients. Connect OpenAI-compatible models, edit code and run tools locally. 本地优先的开源 AI 编程助手。">
+  <link rel="canonical" href="https://yululiangcmr222-del.github.io/long/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Long — Local-first AI Coding Agent">
+  <meta property="og:description" content="Your project. Your model. Terminal, web and desktop. An open-source coding assistant built with TypeScript.">
+  <meta property="og:url" content="https://yululiangcmr222-del.github.io/long/">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#10151d">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #10151d; color: #edf2f7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.65; }
+    main, header, footer { max-width: 1080px; margin: auto; padding: 24px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
+    nav { display: flex; gap: 20px; flex-wrap: wrap; }
+    a { color: #94e4ce; text-underline-offset: 4px; }
+    a:hover { color: #fff; }
+    a:focus-visible { outline: 3px solid #94e4ce; outline-offset: 5px; }
+    .skip { position: absolute; top: -80px; } .skip:focus { top: 8px; background: #10151d; padding: 12px; }
+    .brand { color: #fff; font-size: 24px; font-weight: 750; text-decoration: none; }
+    .hero { padding: 60px 0 48px; }
+    .eyebrow { color: #94e4ce; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+    h1 { font-size: clamp(36px, 6vw, 66px); line-height: 1.12; letter-spacing: -.04em; max-width: 850px; margin: 20px 0; }
+    h2 { font-size: 28px; line-height: 1.3; } h3 { font-size: 20px; }
+    p { color: #bfcbd9; } .lead { font-size: 20px; max-width: 770px; }
+    .actions { display: flex; gap: 14px; flex-wrap: wrap; margin: 28px 0; }
+    .button { display: inline-block; border: 1px solid #435264; border-radius: 10px; padding: 11px 20px; font-weight: 650; text-decoration: none; }
+    .primary { background: #94e4ce; color: #10151d; border-color: #94e4ce; } .primary:hover { background: #bcf5e6; color: #10151d; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 18px; }
+    .card { border: 1px solid #334052; border-radius: 14px; padding: 22px; background: #17202b; }
+    .card h3 { margin-top: 0; } .card p { margin-bottom: 0; }
+    section { margin-bottom: 52px; scroll-margin-top: 24px; }
+    pre { padding: 22px; background: #080d13; border: 1px solid #334052; border-radius: 12px; overflow-x: auto; }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: .95em; }
+    li { margin: 10px 0; } .note { border-left: 3px solid #94e4ce; padding-left: 18px; }
+    footer { border-top: 1px solid #334052; padding-bottom: 40px; color: #bfcbd9; }
+    @media (max-width: 600px) { .hero { padding-top: 30px; } main, header, footer { padding-left: 18px; padding-right: 18px; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="./" aria-label="Long home">Long / 龙</a>
+    <nav aria-label="Main navigation">
+      <a href="#quick-start">Quick start</a>
+      <a href="#chinese" lang="zh-CN">中文介绍</a>
+      <a href="https://github.com/yululiangcmr222-del/long">GitHub ↗</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="eyebrow">Open source · TypeScript · MIT</div>
+      <h1 id="headline">An AI coding agent.<br>Your project. Your model.</h1>
+      <p class="lead">Long runs on your machine, with terminal, web and desktop clients. Connect an OpenAI-compatible model and follow file edits and Bash commands as they happen.</p>
+      <div class="actions">
+        <a class="button primary" href="#quick-start">Start locally</a>
+        <a class="button" href="https://github.com/yululiangcmr222-del/long">Explore the source</a>
+      </div>
+      <p>No hosted account required by Long. Your model provider may require an account and charge for API usage.</p>
+    </section>
+    <section aria-labelledby="features">
+      <h2 id="features">A small, hackable coding workflow</h2>
+      <div class="grid">
+        <article class="card"><h3>Three clients</h3><p>Work in the terminal, open the local web UI, or build an Electron desktop client for Windows or macOS.</p></article>
+        <article class="card"><h3>Bring your model</h3><p>Use a tool-capable provider supporting OpenAI Chat Completions. Model adapters are separate from the agent loop.</p></article>
+        <article class="card"><h3>Follow the work</h3><p>Inspect file reads, edits and command output. Add instructions during a run or request cancellation.</p></article>
+        <article class="card"><h3>Resume locally</h3><p>Keep session history on your machine and continue across projects. Older context can be summarized by your model.</p></article>
+        <article class="card"><h3>Project instructions</h3><p>Load workspace-root AGENTS.md instructions, with CLAUDE.md as a fallback when AGENTS.md is absent.</p></article>
+        <article class="card"><h3>Make it yours</h3><p>Explore separate TypeScript packages for model interfaces, the agent loop, runtime coordination and coding tools.</p></article>
+      </div>
+    </section>
+    <section id="quick-start" aria-labelledby="start-title">
+      <h2 id="start-title">From source to your first task</h2>
+      <p>Install Git, Node.js 22.18+ and npm. Command execution requires Bash; on Windows, install Git for Windows.</p>
+      <pre><code>git clone https://github.com/yululiangcmr222-del/long.git
+cd long
+npm ci
+npm run chat</code></pre>
+      <ol>
+        <li>Open <code>http://127.0.0.1:3210</code> in your browser.</li>
+        <li>In Model settings, add your API base URL, model ID and API key or key environment variable. Select the default model.</li>
+        <li>Open a trusted project. Try: “Where is the test runner configured?”</li>
+      </ol>
+      <p>Prefer a terminal? Run <code>npm run cli</code> from the repository root.</p>
+      <p><a href="https://github.com/yululiangcmr222-del/long#configuration">Configuration reference</a> · <a href="https://github.com/yululiangcmr222-del/long#desktop-and-portable-builds">Build desktop and portable clients</a></p>
+      <p class="note">Local-first does not mean offline inference. Conversations, tool results and images may be sent to your configured provider. Long is for trusted projects, not an OS sandbox. Tools run without per-call approval; do not expose the local service publicly.</p>
+    </section>
+    <section id="chinese" lang="zh-CN" aria-labelledby="chinese-title">
+      <h2 id="chinese-title">Long：本地优先的开源 AI 编程助手</h2>
+      <p>在终端、浏览器或桌面客户端中使用 AI 读代码、修改文件、运行命令。支持兼容 OpenAI Chat Completions 的工具调用模型，会话记录保存在本机，核心使用 TypeScript 构建。</p>
+      <p>先用上面的命令启动，再在「模型设置」中配置服务。建议从“解释这个项目的目录结构”这样的只读任务开始。本地优先不代表模型离线运行；请仅打开可信项目，不要公开本地服务或提交密钥。</p>
+      <a class="button" href="https://github.com/yululiangcmr222-del/long/blob/HEAD/README.zh-CN.md">阅读中文上手指南</a>
+    </section>
+    <section aria-labelledby="contribute">
+      <h2 id="contribute">Try it. Tell us what needs work.</h2>
+      <p>Reproducible bug reports, model compatibility feedback, documentation improvements and pull requests are welcome. Remove API keys and sensitive project content before sharing logs.</p>
+      <a href="https://github.com/yululiangcmr222-del/long/issues">Report an issue</a> · <a href="https://github.com/yululiangcmr222-del/long/blob/HEAD/CONTRIBUTING.md">Contributing guide</a>
+    </section>
+  </main>
+  <footer>Long · <a href="https://github.com/yululiangcmr222-del/long/blob/HEAD/LICENSE">MIT License</a> · Static project information only. This site does not run the coding agent.</footer>
+</body>
+</html>

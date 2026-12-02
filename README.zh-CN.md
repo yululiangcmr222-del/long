@@ -1,0 +1,63 @@
+# Long — 本地优先的 AI 编程助手
+
+**使用 TypeScript 构建的开源 AI Coding Agent，提供终端 CLI、Web 界面和桌面客户端，可连接兼容 OpenAI 的模型服务。**
+
+[English](README.md) · 简体中文 · [反馈问题](https://github.com/yululiangcmr222-del/long/issues)
+
+## 能做什么？
+
+- **读代码、改文件、运行命令**：通过 `read`、`write`、`edit`、`bash` 工具处理项目任务，实时查看执行过程。
+- **自选模型**：支持 OpenAI Chat Completions 协议，需要模型支持工具调用；暂不支持原生 Anthropic、OpenAI Responses 或 OAuth。
+- **三种使用方式**：终端、浏览器，以及 Windows / macOS Electron 桌面客户端。
+- **本地会话记录**：按项目继续会话，支持上下文压缩和运行中追加指令。
+- **可扩展的 TypeScript 核心**：模型适配、Agent 循环、运行时和编码工具分包实现。
+
+“本地优先”指程序和会话存储在本机，并不意味着模型离线运行。对话、工具结果和附件可能发送到你配置的模型服务。
+
+## 快速开始
+
+准备 Git、Node.js **22.18 或更高版本**、npm 和 Bash（Windows 可安装 Git for Windows）。
+
+```sh
+git clone https://github.com/yululiangcmr222-del/long.git
+cd long
+npm ci
+npm run chat
+```
+
+1. 打开 **http://127.0.0.1:3210**。
+2. 在「模型设置」填写 API 地址、模型 ID、API Key 或密钥环境变量，并选择默认模型。
+3. 打开一个可信项目，先尝试只读任务，例如：“这个项目的测试入口在哪里？”
+
+仅体验界面、不调用模型：启动前在 `.env` 中设置 `HARNESS_MODE=demo`。
+
+### 终端使用
+
+```sh
+npm run cli
+# 或执行一次任务
+npm run cli -- --workspace . "解释这个项目的目录结构"
+```
+
+CLI 与本地服务共享模型、工具和历史记录。工具执行没有逐次审批，只应打开可信项目。
+
+## 配置、打包与开发
+
+- [环境变量与模型配置](README.md#configuration)
+- [桌面安装包与便携版构建](README.md#desktop-and-portable-builds)
+- [架构说明](docs/architecture.md)
+- [开发与测试](README.md#development)：提交前运行 `npm run check`。
+
+## 安全提示
+
+Long 面向单用户、可信项目使用，不是操作系统级沙箱。Bash 命令以当前用户权限执行，不要将服务暴露到公网。模型设置可能保存明文 API Key；建议使用环境变量，反馈问题时先清理日志和会话中的敏感信息。取消任务不能撤销已经完成的文件修改或远程请求。
+
+## 参与项目
+
+欢迎通过 [Issues](https://github.com/yululiangcmr222-del/long/issues) 提交可复现的问题、模型兼容性反馈或功能建议，也欢迎提交 Pull Request。反馈时请注明操作系统、Node.js 版本和模型服务，不要提交密钥。
+
+参与开发请阅读[贡献指南](CONTRIBUTING.md)。仓库维护者可参考[项目发布与曝光清单](docs/publishing.md)，配置 GitHub Topics、项目介绍页和演示内容。
+
+## 许可证
+
+[MIT](LICENSE)

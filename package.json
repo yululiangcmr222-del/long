@@ -15,7 +15,25 @@
     "marked": "^18.4.0",
     "react": "^19.3.1"
   },
-  "description": "A minimal, dependency-free agent harness core: streaming agent loop, pluggable LLM providers, tool execution, and a chat UI.",
+  "description": "Long: a local-first AI coding agent in TypeScript with terminal, web and desktop clients, supporting OpenAI-compatible models.",
+  "homepage": "https://github.com/yululiangcmr222-del/long#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yululiangcmr222-del/long.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yululiangcmr222-del/long/issues"
+  },
+  "keywords": [
+    "ai-coding-agent",
+    "coding-assistant",
+    "agent-harness",
+    "local-first",
+    "typescript",
+    "openai-compatible",
+    "cli",
+    "electron"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.18"
