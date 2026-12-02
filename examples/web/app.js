@@ -2052,8 +2052,10 @@ function finalizeView(view) {
 }
 
 function showNotice(view, text, isError) {
+  const className = isError ? 'notice error' : 'notice';
+  if ([...view.article.querySelectorAll('.notice')].some(notice => notice.className === className && notice.textContent === text)) return;
   const notice = document.createElement('div');
-  notice.className = isError ? 'notice error' : 'notice';
+  notice.className = className;
   notice.textContent = text;
   view.article.append(notice);
   scrollToBottom(true);

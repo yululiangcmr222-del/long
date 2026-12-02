@@ -8,6 +8,8 @@ test('turn spacer fills only the space needed to align the prompt', () => {
   assert.equal(turnSpacer(1000, 1150, 600), 434);
   assert.equal(turnSpacer(1000, 1800, 600), 0);
   assert.equal(turnSpacer(0, 100, 600), 500);
+  const css = readFileSync(new URL('../examples/web/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.messages::after \{[^}]*height: var\(--turn-spacer, 0px\)/);
 });
 
 test('prompt anchors until output fills the viewport; manual scrolling pauses following', () => {
@@ -15,7 +17,7 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   let bottom = 1150;
   const listeners = new Map<string, (event: any) => void>();
   const container = {
-    scrollTop: 0, clientHeight: 600, clientWidth: 780, clientLeft: 0, style: { paddingBottom: '' }, children: [] as unknown[],
+    scrollTop: 0, clientHeight: 600, clientWidth: 780, clientLeft: 0, style: { spacer: '', setProperty(_name: string, value: string) { this.spacer = value; }, removeProperty() { this.spacer = ''; } }, children: [] as unknown[],
     getBoundingClientRect: () => ({ top: 0, left: 0 }),
     lastElementChild: { getBoundingClientRect: () => ({ top: 1000 - container.scrollTop, height: bottom - 1000 }) },
     addEventListener: (name: string, fn: (event: any) => void) => listeners.set(name, fn),
@@ -29,11 +31,14 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   });
   controller.beginTurn(anchor); controller.update();
   assert.equal(container.scrollTop, 984);
-  assert.equal(container.style.paddingBottom, '434px');
+  assert.equal(container.style.spacer, '434px');
   assert.equal(jump.hidden, true, 'short visible output needs no jump button');
   bottom = 1400; controller.update();
   assert.equal(container.scrollTop, 984);
-  assert.equal(container.style.paddingBottom, '184px');
+  assert.equal(container.style.spacer, '184px');
+  controller.reset(false);
+  assert.equal(container.style.spacer, '', 'reset removes the temporary spacer');
+  controller.beginTurn(anchor); controller.update();
   assert.equal(jump.hidden, true, 'visible output remains free of a redundant jump button');
   controller.request(true); controller.update();
   assert.equal(container.scrollTop, 984, 'ordinary forced updates must not override the prompt anchor');
@@ -84,4 +89,9 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   controller.latest();
   listeners.get('pointerdown')!({ target: container, clientX: 790 });
   bottom = 3200; controller.update(); assert.equal(container.scrollTop, 2500, 'scrollbar interaction pauses immediately');
+  container.scrollTop = 2800;
+  listeners.get('scroll')!({});
+  assert.equal(controller.following, false, 'scrolling beyond real content into padding must not resume following');
+  controller.update();
+  assert.equal(container.scrollTop, 2800, 'padding scroll must not snap back to real content');
 });

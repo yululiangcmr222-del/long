@@ -23,7 +23,7 @@ export function createChatScroll(container, jump) {
     const nextPadding = anchor ? turnSpacer(topOf(anchor), bottom, container.clientHeight) : 0;
     if (nextPadding !== padding) {
       padding = nextPadding;
-      container.style.paddingBottom = `${basePadding + padding}px`;
+      container.style.setProperty('--turn-spacer', `${padding}px`);
     }
     // Catch manual scrolling before a delayed scroll event or streaming paint overwrites it.
     if (container.scrollTop < previousTop - 1) { follow = false; pendingAnchor = false; }
@@ -45,13 +45,17 @@ export function createChatScroll(container, jump) {
     pendingAnchor = false;
     follow = following;
     padding = 0;
-    container.style.paddingBottom = '';
+    container.style.removeProperty('--turn-spacer');
     previousTop = container.scrollTop;
   };
   container.addEventListener('scroll', () => {
     const delta = container.scrollTop - previousTop;
     if (delta < -1) { follow = false; pendingAnchor = false; }
-    else if (delta > 1 && contentBottom() - container.scrollTop - container.clientHeight < 96) follow = true;
+    else if (delta > 1) {
+      const gap = contentBottom() - container.scrollTop - container.clientHeight;
+      // Scrolling into the prompt spacer is not a request to jump back to real content.
+      follow = gap >= -1 && gap < 96;
+    }
     previousTop = container.scrollTop;
     jump.hidden = contentBottom() - container.scrollTop - container.clientHeight < 32;
   }, { passive: true });
