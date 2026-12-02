@@ -22,7 +22,7 @@ import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
 import { defaultHidden, ignoredFiles } from './file-candidates.ts';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, readdir, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
@@ -61,7 +61,7 @@ export interface ChatServerOptions {
   webRoot?: string;
   /** Directory holding `workspaces.json` and `sessions/`. Defaults to `HARNESS_DATA_DIR` or `~/.harness-chat`. */
   dataDir?: string;
-  /** Default workspace root. Defaults to `HARNESS_WORKSPACE` or cwd. */
+  /** Default workspace root. Defaults to `HARNESS_WORKSPACE` or a workspace inside the data directory. */
   workspace?: string;
   maxMessageChars?: number;
   /** Maximum model turns per run (1–200), defaults to HARNESS_MAX_STEPS or 48. */
@@ -148,8 +148,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 200) {
     throw new Error('HARNESS_MAX_STEPS / maxSteps 必须是 1–200 的整数。');
   }
-  const defaultWorkspace = resolve(options.workspace ?? process.env['HARNESS_WORKSPACE'] ?? process.cwd());
   const dataDir = options.dataDir ?? process.env['HARNESS_DATA_DIR'] ?? join(homedir(), '.harness-chat');
+  const configuredWorkspace = options.workspace ?? process.env['HARNESS_WORKSPACE'];
+  const defaultWorkspace = resolve(configuredWorkspace ?? join(dataDir, 'workspace'));
   const sandboxSetting = process.env['LONG_SANDBOX'];
   if (sandboxSetting !== undefined && sandboxSetting !== 'on' && sandboxSetting !== 'off') {
     throw new Error('LONG_SANDBOX 必须为 on 或 off。');
@@ -186,7 +187,10 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   // Process-local UI replay, discarded after persistence; never used to rerun tools.
   const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   const ready = Promise.all([
-    registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace)),
+    (async () => {
+      if (configuredWorkspace === undefined) await mkdir(defaultWorkspace, { recursive: true });
+      await registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace));
+    })(),
     settings.load(),
   ]).then(() => {
     if (options.provider === undefined) applySettings();
@@ -1139,7 +1143,7 @@ if (entrypoint !== undefined && import.meta.url === pathToFileURL(resolve(entryp
     console.log(`\n  harness chat  →  http://127.0.0.1:${actualPort}`);
     console.log(`  model: ${process.env['HARNESS_MODEL'] ?? 'deepseek-chat'}`);
     console.log(`  profile: ${selection.profile}${process.env['HARNESS_TOOLS'] ? ' (HARNESS_TOOLS override)' : ''}`);
-    console.log(`  workspace: ${process.env['HARNESS_WORKSPACE'] ?? process.cwd()}`);
+    console.log(`  workspace: ${resolve(process.env['HARNESS_WORKSPACE'] ?? join(process.env['HARNESS_DATA_DIR'] ?? join(homedir(), '.harness-chat'), 'workspace'))}`);
     console.log(`  data: ${process.env['HARNESS_DATA_DIR'] ?? join(homedir(), '.harness-chat')}`);
     console.log(`  mode:  ${live ? 'live (OpenAI compatible)' : 'demo (MockProvider, no API key)'}`);
     console.log('  stop with Ctrl+C\n');

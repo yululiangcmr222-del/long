@@ -243,7 +243,8 @@ describe('chat server: workspaces', () => {
         workspaces: Array<{ id: string; path: string }>;
       };
       assert.equal(listed.workspaces.length, 1);
-      assert.equal(listed.workspaces[0]?.path, process.cwd());
+      assert.equal(listed.workspaces[0]?.path, join(server.dataDir, 'workspace'));
+      assert.notEqual(listed.workspaces[0]?.path, process.cwd());
 
       const directory = mkdtempSync(join(tmpdir(), 'harness-ws-'));
       temporaryDirs.push(directory);

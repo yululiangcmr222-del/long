@@ -34,7 +34,7 @@ Use the settings panel for model configuration or copy [`.env.example`](.env.exa
 | `OPENAI_BASE_URL` | Chat Completions API base URL; defaults to `https://api.openai.com/v1` |
 | `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` | Initial API credentials; `OPENAI_API_KEY` takes precedence |
 | `HARNESS_MODEL`, `HARNESS_MODELS` | Initial default model and model list |
-| `HARNESS_WORKSPACE`, `HARNESS_WORKSPACES` | Default project directory and additional directories (semicolon-separated) |
+| `HARNESS_WORKSPACE`, `HARNESS_WORKSPACES` | Default project directory and additional directories (semicolon-separated). Without an explicit default, the web server creates `<HARNESS_DATA_DIR>/workspace` (normally `~/.harness-chat/workspace`), not the server's working directory. Existing saved workspaces and sessions are retained. |
 | `HARNESS_DATA_DIR` | Model settings and session storage; defaults to `~/.harness-chat` |
 | `HARNESS_MAX_STEPS` | Model turns per web run: 1–200, default 48 |
 | `HARNESS_PROFILE`, `HARNESS_TOOLS` | Tool profile (`coding`, `full`, `code`, `read`, `files`) or an explicit comma-separated tool list |
