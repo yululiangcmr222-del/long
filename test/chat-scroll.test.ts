@@ -75,6 +75,13 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   controller.latest(); assert.equal(container.scrollTop, 2400);
   listeners.get('pointerdown')!({ target: container, clientX: 100 });
   bottom = 3100; controller.update(); assert.equal(container.scrollTop, 2500, 'ordinary content clicks do not pause following');
+  listeners.get('click')!({ target: { closest: () => ({}) } });
+  bottom = 3600; controller.update();
+  assert.equal(container.scrollTop, 2500, 'expanding details must not follow their new bottom');
+  bottom = 3100; controller.update();
+  assert.equal(container.scrollTop, 2500, 'collapsing details keeps the reading position');
+  assert.equal(controller.following, false);
+  controller.latest();
   listeners.get('pointerdown')!({ target: container, clientX: 790 });
   bottom = 3200; controller.update(); assert.equal(container.scrollTop, 2500, 'scrollbar interaction pauses immediately');
 });

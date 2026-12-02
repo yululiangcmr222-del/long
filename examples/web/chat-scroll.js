@@ -62,6 +62,10 @@ export function createChatScroll(container, jump) {
     if (event.deltaY < 0) pause();
   }, { passive: true });
   container.addEventListener('touchmove', pause, { passive: true });
+  // Pause before the native details toggle changes layout (also covers keyboard activation).
+  container.addEventListener('click', (event) => {
+    if (event.target.closest?.('summary')) pause();
+  }, { capture: true });
   container.addEventListener('pointerdown', (event) => {
     const rect = container.getBoundingClientRect();
     const left = rect.left + container.clientLeft;
