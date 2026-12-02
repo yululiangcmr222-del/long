@@ -1853,12 +1853,13 @@ function handleEvent(event, view) {
         entry = { row, name: '' };
         view.preparingTools.set(event.index, entry);
         view.tools.append(row);
+        if (view.trace.hidden) view.trace.open = true;
         view.trace.hidden = false;
-        view.trace.open = true;
         if (view.toolCards.size === 0) view.traceSummary.textContent = '准备工具调用';
       }
       if (event.name) entry.name = event.name;
-      entry.row.textContent = `${entry.name || '工具'} 正在生成参数…`;
+      const label = `${entry.name || '工具'} 正在生成参数…`;
+      if (entry.row.textContent !== label) entry.row.textContent = label;
       break;
     }
     case 'tool-call': {
@@ -1935,8 +1936,8 @@ function addToolCard(view, call) {
 
   const entry = { status, output, call, view, startedAt: performance.now() };
   view.toolCards.set(call.id, entry);
+  if (view.trace.hidden && !view.finalized) view.trace.open = true;
   view.trace.hidden = false;
-  if (!view.finalized) view.trace.open = true;
   paintToolTrace(view);
   return entry;
 }

@@ -224,14 +224,6 @@ body {
   flex-direction: column;
   gap: 8px;
   margin: 0 0 22px;
-  animation: rise 0.18s ease-out;
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
 }
 
 .msg.user {
