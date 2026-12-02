@@ -18,7 +18,9 @@ npm ci
 npm run check
 ```
 
-`npm run check` builds the workspaces, checks TypeScript and runs tests. See the [architecture overview](docs/architecture.md) and [README](README.md) for runtime details.
+`npm run check` builds the workspaces, checks TypeScript and runs tests. The [CI workflow](https://github.com/yululiangcmr222-del/long/actions/workflows/ci.yml) runs on pull requests and pushes to `main`, covering Node.js 24 on Linux, Windows and macOS, plus the minimum supported Node.js 22.18 on Linux. Check the actual run results before claiming platform compatibility; a successful CI run does not replace desktop installer testing.
+
+See the [architecture overview](docs/architecture.md) and [README](README.md) for runtime details.
 
 ## Pull requests
 
