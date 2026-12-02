@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, mkdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
@@ -178,7 +178,7 @@ test('shutdown waits for an already accepted workspace write request', async () 
     req.end(JSON.stringify(dir) + '}');
     assert.equal(await response, 200);
     await stop;
-    assert.ok(JSON.parse(await readFile(join(dir, 'workspaces.json'), 'utf8')).includes(dir));
+    assert.ok(JSON.parse(await readFile(join(dir, 'workspaces.json'), 'utf8')).includes(await realpath(dir)));
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 

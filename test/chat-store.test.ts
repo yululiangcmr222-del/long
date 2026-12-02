@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -34,7 +34,7 @@ describe('WorkspaceRegistry', () => {
 
     assert.equal(registry.list().length, 1);
     const first = registry.list()[0];
-    assert.equal(first?.path, sandbox);
+    assert.equal(first?.path, realpathSync(sandbox));
 
     const again = await registry.add(sandbox);
     assert.equal(again.id, first?.id);

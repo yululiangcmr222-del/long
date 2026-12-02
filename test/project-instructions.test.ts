@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, symlink, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
@@ -12,7 +12,8 @@ test('root instructions are optional, refreshed, and bounded without silent trun
     await writeFile(join(root, 'CLAUDE.md'), 'Fallback instructions.');
     const fallback = await loadProjectInstructions(root);
     assert.equal(fallback?.content, 'Fallback instructions.');
-    assert.equal(fallback?.path, join(root, 'CLAUDE.md'));
+    // Windows temporary paths may contain an 8.3 alias; the loader returns a canonical path.
+    assert.equal(fallback?.path, await realpath(join(root, 'CLAUDE.md')));
     await assert.rejects(loadProjectInstructions(root, 3), /exceeds/);
     await writeFile(join(root, 'AGENTS.md'), 'Run npm test.');
     assert.equal((await loadProjectInstructions(root))?.content, 'Run npm test.');
