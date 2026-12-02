@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Long · 运行状态预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:48px 24px;background:#faf9fc;color:#292536;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{max-width:760px;margin:auto}h1{font-size:22px;margin:0 0 8px}p{color:#817b90;margin:0 0 28px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}.card{background:white;border:1px solid #e9e5ef;border-radius:14px;padding:20px}.label{font-size:12px;color:#898196;margin-bottom:16px}.row{display:flex;align-items:center;gap:8px;height:38px;border-radius:7px;padding:0 10px;background:#eeeafa;color:#51408b}.status{width:16px;height:16px;display:flex;align-items:center;justify-content:center;flex:none}.title{font-size:13px;white-space:nowrap}.more{margin-left:auto;color:#9a91ac}.ring{width:10px;height:10px;border:1.5px solid #cec4ed;border-top-color:#8972bd;border-radius:50%;animation:spin 1s linear infinite}.pulse{width:6px;height:6px;background:#9985c3;border-radius:50%;animation:breathe 1.8s ease-in-out infinite}.dots{gap:2px}.dots i{width:3px;height:3px;border-radius:50%;background:#9985c3;animation:dots 1.2s ease-in-out infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}.note{font-size:12px;color:#898196;margin-top:16px}.recommended{border-color:#cfc2e8}.badge{color:#8065ac}.footer{margin-top:28px;font-size:12px;color:#898196}@keyframes spin{to{transform:rotate(360deg)}}@keyframes breathe{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}@keyframes dots{0%,65%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-2px)}}@media(prefers-reduced-motion:reduce){.ring,.pulse,.dots i{animation:none}}
+</style>
+<main><h1>运行状态 · 三种方案</h1><p>保持标题位置不变，只对比左侧状态标记。以下均为演示，不代表真实任务。</p><div class="grid">
+<section class="card"><div class="label">A · 转圈参考</div><div class="row"><span class="status" aria-label="运行中"><i class="ring"></i></span><span class="title">工作智能提醒</span><span class="more">···</span></div><div class="note">方向性明显，容易吸引注意力。</div></section>
+<section class="card recommended"><div class="label">B · 单点呼吸 <span class="badge">推荐侧栏使用</span></div><div class="row"><span class="status" aria-label="运行中"><i class="pulse"></i></span><span class="title">工作智能提醒</span><span class="more">···</span></div><div class="note">轻柔渐亮，不旋转，不干扰阅读。</div></section>
+<section class="card"><div class="label">C · 三点动画</div><div class="row"><span class="status dots" aria-label="运行中"><i></i><i></i><i></i></span><span class="title">工作智能提醒</span><span class="more">···</span></div><div class="note">节奏更明显，适合消息区等待状态。</div></section>
+</div><div class="footer">开启系统“减少动态效果”时，自动显示静态标记。</div></main>
+</html>
