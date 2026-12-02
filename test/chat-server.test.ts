@@ -94,6 +94,23 @@ function parseEvents(body: string): StreamEvent[] {
     .map((data) => JSON.parse(data) as StreamEvent);
 }
 
+test('workspace file picker lists files and rejects paths outside the workspace', async () => {
+  const server = await startServer();
+  try {
+    const response = await fetch(`${server.baseUrl}/api/workspaces`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: server.dataDir }),
+    });
+    const { workspace } = await response.json();
+    assert.ok(workspace?.id);
+    const endpoint = `${server.baseUrl}/api/workspace-files?workspaceId=${workspace.id}`;
+    const listed = await fetch(endpoint);
+    assert.equal(listed.status, 200);
+    assert.ok(Array.isArray((await listed.json()).entries));
+    assert.equal((await fetch(`${endpoint}&path=..`)).status, 400);
+    assert.equal((await fetch(`${server.baseUrl}/api/workspace-files?workspaceId=missing`)).status, 404);
+  } finally { await server.close(); }
+});
+
 describe('chat server: run limits', () => {
   test('outer watchdog leaves cleanup time beyond the execution tools 120s limit', () => {
     const source = readFileSync(new URL('../examples/chat-server.ts', import.meta.url), 'utf8');

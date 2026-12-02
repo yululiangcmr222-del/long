@@ -11,7 +11,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     archive = Path(tmp) / out.name
     with ZipFile(archive, 'w', ZIP_DEFLATED) as z:
         for pattern in ('examples/*.ts', 'examples/web/*.js', 'examples/web/*.html',
-                        'examples/web/*.svg', 'examples/web/*.css', '.env.example'):
+                        'examples/web/*.svg', 'examples/web/*.css', 'examples/web/icons/**/*.svg',
+                        'examples/web/icons/**/LICENSE', 'examples/web/icons/PI-WEB-LICENSE', '.env.example'):
             for file in root.glob(pattern):
                 z.write(file, 'Long/' + file.relative_to(root).as_posix())
         z.writestr('Long/package.json', '{"type":"module"}\n')

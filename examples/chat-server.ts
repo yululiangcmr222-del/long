@@ -21,6 +21,7 @@ import { generateSessionTitle } from './session-title.ts';
 import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
+import { defaultHidden, ignoredFiles } from './file-candidates.ts';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -439,6 +440,29 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         sendJson(response, 200, { path: target, parent: dirname(target), home: homedir(), roots, directories });
       } catch (error) {
         sendJson(response, 400, { error: `无法打开目录：${errorText(error)}` });
+      }
+      return;
+    }
+
+    if (path === '/api/workspace-files' && request.method === 'GET') {
+      await ready;
+      const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
+      if (!workspace) { sendJson(response, 404, { error: '工作区不存在。' }); return; }
+      try {
+        const root = await realpath(workspace.path);
+        const target = await realpath(resolve(root, url.searchParams.get('path') || '.'));
+        if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error('不能访问工作区之外的目录');
+        const query = (url.searchParams.get('query') || '').toLowerCase();
+        const children = await readdir(target, { withFileTypes: true });
+        const ignored = query ? new Set<string>() : await ignoredFiles(target, children.map(entry => entry.name));
+        const entries = children
+          .filter(entry => (entry.isFile() || entry.isDirectory()) && entry.name.toLowerCase().includes(query))
+          .filter(entry => query || (!defaultHidden(entry.name) && !ignored.has(entry.name)))
+          .map(entry => ({ name: entry.name, directory: entry.isDirectory() }))
+          .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
+        sendJson(response, 200, { entries: entries.slice(0, 200), truncated: entries.length > 200 });
+      } catch (error) {
+        sendJson(response, 400, { error: `无法列出文件：${errorText(error)}` });
       }
       return;
     }

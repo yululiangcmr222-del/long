@@ -10,6 +10,8 @@ import { renderMarkdown } from './markdown.js';
 import { updateMarkdown } from './update-markdown.js';
 import { initSidebarResize } from './sidebar-resize.js';
 import { createChatScroll } from './chat-scroll.js';
+import { bindFileMentions } from './file-mentions.js';
+import { bindImagePreview } from './image-preview.js';
 import { finishActivity } from './finish-activity.js';
 let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
@@ -895,6 +897,7 @@ function bindEvents() {
   dom.sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
   document.getElementById('sidebar-close').addEventListener('click', () => setSidebarOpen(false));
   chatScroll = createChatScroll(dom.messages, dom.jumpBottom);
+  bindImagePreview(document, document.getElementById('image-preview-dialog'));
   dom.jumpBottom.addEventListener('click', () => chatScroll.latest());
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -917,6 +920,7 @@ function bindEvents() {
     void send(dom.input.value);
   });
 
+  bindFileMentions(dom.input, document.getElementById('file-mentions'), () => state.workspaceId, api);
   dom.input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -1076,7 +1080,12 @@ function renderImagePreviews() {
     const image = document.createElement('img');
     image.src = url;
     image.alt = '待发送截图';
-    tile.append(image, button);
+    const preview = document.createElement('button');
+    preview.type = 'button';
+    preview.className = 'message-image-button';
+    preview.setAttribute('aria-label', '放大查看待发送图片');
+    preview.append(image);
+    tile.append(preview, button);
     button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
     container.append(tile);
   });
@@ -1433,7 +1442,12 @@ function appendUserMessage(text, images = []) {
     image.className = 'message-image';
     image.src = url;
     image.alt = '用户发送的图片';
-    bubble.append(image);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'message-image-button';
+    button.setAttribute('aria-label', '放大查看图片');
+    button.append(image);
+    bubble.append(button);
   }
   article.append(bubble);
   if (text.trim()) article.append(messageCopyButton(() => text));
