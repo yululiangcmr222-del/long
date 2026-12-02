@@ -699,7 +699,6 @@ function renderSessionList() {
       if (session.running) {
         const indicator = document.createElement('span');
         indicator.className = 'running-indicator';
-        indicator.textContent = '◌';
         indicator.setAttribute('role', 'img');
         indicator.setAttribute('aria-label', '正在运行');
         button.append(indicator);
