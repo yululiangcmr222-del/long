@@ -13,6 +13,7 @@
  * offline `MockProvider` so the UI is always demo-able.
  */
 import { createReadStream } from 'node:fs';
+import { lockDataDirectory } from './data-directory-lock.ts';
 import { randomUUID } from 'node:crypto';
 import { AgentRuntime } from '@long/agent-runtime';
 import { loadProjectInstructions } from './project-instructions.ts';
@@ -22,7 +23,7 @@ import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
 import { defaultHidden, ignoredFiles } from './file-candidates.ts';
-import { mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, readdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
@@ -141,7 +142,7 @@ export function parseWorkspaceList(value: string | undefined, fallback: string):
  * `GET|POST /api/sessions`, `GET|PATCH|DELETE /api/sessions/:id`,
  * `POST /api/chat` (SSE).
  */
-export function createChatServer(options: ChatServerOptions = {}): Server {
+export function createChatServer(options: ChatServerOptions = {}): Server & { ready: Promise<void>; shutdown(): Promise<void> } {
   const webRoot = options.webRoot ?? resolve(import.meta.dirname, 'web');
   const maxMessageChars = options.maxMessageChars ?? 20_000;
   const maxSteps = Number(options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 48);
@@ -174,7 +175,10 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   } : undefined);
   const settingsToken = randomUUID();
   let settingsSaving = false;
-  const activeSessions = new AgentRuntime();
+  const releaseDirectory = lockDataDirectory(dataDir);
+  let activeSessions: AgentRuntime;
+  try { activeSessions = new AgentRuntime(join(dataDir, 'runtime-safety')); }
+  catch (error) { releaseDirectory(); throw error; }
   const generatedTitles = new Map<string, string>();
   const sessionWrites = new Map<string, Promise<unknown>>();
   async function withSessionWrite<T>(id: string, action: () => Promise<T>): Promise<T> {
@@ -186,13 +190,15 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
   }
   // Process-local UI replay, discarded after persistence; never used to rerun tools.
   const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
-  const ready = Promise.all([
+  const ready = Promise.allSettled([
     (async () => {
       if (configuredWorkspace === undefined) await mkdir(defaultWorkspace, { recursive: true });
       await registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace));
     })(),
     settings.load(),
-  ]).then(() => {
+  ]).then(results => {
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
     if (options.provider === undefined) applySettings();
   });
 
@@ -308,11 +314,31 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     return agent;
   };
 
+  let closing = false;
+  const requests = new Set<Promise<void>>();
   const server = createServer((request, response) => {
-    void route(request, response).catch((error: unknown) => {
+    if (closing) { sendJson(response, 503, { error: '服务正在退出。' }); return; }
+    const handling = route(request, response).catch((error: unknown) => {
       if (!response.headersSent) sendJson(response, 500, { error: errorText(error) });
       else if (!response.writableEnded) response.end();
     });
+    requests.add(handling);
+    void handling.finally(() => requests.delete(handling));
+  });
+  server.once('close', () => {
+    closing = true;
+    void (async () => {
+      await activeSessions.shutdown().catch(() => undefined);
+      await Promise.allSettled([...requests]);
+      await ready.catch(() => undefined);
+      releaseDirectory();
+    })().catch(error => console.error('Data directory lock release failed:', error));
+  });
+  server.once('error', () => {
+    if (!server.listening) {
+      closing = true;
+      void ready.catch(() => undefined).then(releaseDirectory).catch(error => console.error('Data directory lock release failed:', error));
+    }
   });
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -510,7 +536,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         return;
       }
       const sessions = await store.list(id);
-      if (sessions.some((session) => activeSessions.has(session.id))) {
+      if (sessions.some((session) => activeSessions.has(session.id) || activeSessions.getBlocked(session.id))) {
         sendJson(response, 409, { error: '项目仍有任务运行，请结束后再移除。' });
         return;
       }
@@ -552,7 +578,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       }
     }
 
-    if (path === '/api/runs/acknowledge' && request.method === 'POST') {
+    if (['/api/runs/acknowledge', '/api/runs/retry-save'].includes(path) && request.method === 'POST') {
       const host = request.headers.host ?? '';
       const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
       const origin = request.headers.origin;
@@ -565,7 +591,18 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
       const body = await readJsonBody(request);
       const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
       const runId = typeof body?.['runId'] === 'string' ? body['runId'] : '';
-      if (body?.['confirmed'] !== true || !activeSessions.acknowledgeUnknown(id, runId)) {
+      const accepted = body?.['confirmed'] === true && (path === '/api/runs/retry-save'
+        ? await activeSessions.retrySave(id, runId, async () => {
+          await withSessionWrite(id, async () => {
+            const recovery = join(dataDir, 'runtime-safety', `${id}.snapshot`);
+            const saved = JSON.parse(await readFile(recovery, 'utf8')) as { runId?: string; session?: SessionRecord };
+            const snapshot = saved.session;
+            if (saved.runId !== runId || !snapshot || snapshot.id !== id || !Array.isArray(snapshot.messages) || typeof snapshot.workspaceId !== 'string') throw new Error('恢复快照无效或不属于此运行；原文件已保留。');
+            await store.save(snapshot, false);
+          });
+        }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }))
+        : activeSessions.acknowledgeUnknown(id, runId));
+      if (!accepted) {
         sendJson(response, 409, { error: '请明确确认已核查副作用；运行标识必须匹配，且仅可解除结果不确定的阻塞。保存失败不能通过此操作解除。' });
         return;
       }
@@ -622,7 +659,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     if (path.startsWith('/api/sessions/')) {
       const generateTitle = path.endsWith('/generate-title');
       const id = decodeURIComponent(path.slice('/api/sessions/'.length, generateTitle ? -'/generate-title'.length : undefined));
-      if (!generateTitle && request.method !== 'GET' && activeSessions.has(id)) {
+      if (request.method !== 'GET' && (activeSessions.getBlocked(id) || (!generateTitle && activeSessions.has(id)))) {
         sendJson(response, 409, { error: '会话正在运行。' });
         return;
       }
@@ -643,6 +680,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
         }
         const updated = await withSessionWrite(id, async () => {
           const current = await store.get(id);
+          if (activeSessions.getBlocked(id)) throw new Error('会话需先恢复保存或核查副作用。');
           if (!current || current.title !== record.title) throw new Error('会话标题已变化，请重试。');
           const saved = await store.rename(id, title);
           generatedTitles.set(id, title);
@@ -706,6 +744,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           if (activeSessions.has(id)) {
             sendJson(response, 409, { error: '会话正在运行。' }); return;
           }
+          if (activeSessions.getBlocked(id)) { sendJson(response, 409, { error: '会话需先恢复保存或核查副作用。' }); return; }
           const saved = await store.update(id, patch);
           if (!saved) { sendJson(response, 404, { error: 'session not found.' }); return; }
           if (patch.title !== undefined) generatedTitles.delete(id);
@@ -719,6 +758,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           if (activeSessions.has(id)) {
             sendJson(response, 409, { error: '会话正在运行。' }); return;
           }
+          if (activeSessions.getBlocked(id)) { sendJson(response, 409, { error: '会话需先恢复保存或核查副作用。' }); return; }
           await store.delete(id);
           generatedTitles.delete(id);
           agents.delete(id);
@@ -844,10 +884,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     const modelUsed = session.model ?? model;
     const startedAt = Date.now();
     const baseCount = session.messages.length;
+    let snapshotPrepared = false;
     const handle = activeSessions.start({
       sessionId, agent, input: images.length ? { role: 'user', content: message, images } : message,
       persist: async (result) => {
         const messages = result?.messages ?? [...agent.history];
+        if (!snapshotPrepared) {
         session.messages = messages;
         const resolved = settings.resolve(modelUsed);
         if (options.provider === undefined && resolved) session.model = modelKey(resolved.provider.id, resolved.model.id);
@@ -864,12 +906,19 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
           }
         }
         if (session.title === '新对话') session.title = deriveTitle(messages);
+        snapshotPrepared = true;
+        }
         await withSessionWrite(session.id, async () => {
           const generatedTitle = generatedTitles.get(session.id);
           if (generatedTitle !== undefined) session.title = generatedTitle;
+          const recovery = join(dataDir, 'runtime-safety', `${session.id}.snapshot`);
+          const temporary = `${recovery}.tmp`;
+          await writeFile(temporary, JSON.stringify({ runId: handle.runId, session }), { encoding: 'utf8', mode: 0o600 });
+          await rename(temporary, recovery);
           await store.save(session);
         });
       },
+      cleanup: () => rm(join(dataDir, 'runtime-safety', `${session.id}.snapshot`), { force: true }),
     });
 
     const preview = { baseCount, startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
@@ -941,7 +990,31 @@ export function createChatServer(options: ChatServerOptions = {}): Server {
     }
   }
 
-  return server;
+  let stopping: Promise<void> | undefined;
+  const managed = Object.assign(server, { ready, shutdown(): Promise<void> {
+    if (!stopping) {
+      closing = true;
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      stopping = (async () => {
+        try {
+          await activeSessions.shutdown();
+        } finally {
+          await Promise.allSettled([...requests]);
+          await ready.catch(() => undefined);
+          await Promise.allSettled([...sessionWrites.values()]);
+          server.closeAllConnections();
+          await closed;
+          releaseDirectory();
+        }
+      })();
+    }
+    return stopping;
+  } });
+  void ready.catch(error => {
+    console.error('Long initialization failed:', errorText(error));
+    void managed.shutdown().catch(error => console.error('Shutdown failed:', errorText(error)));
+  });
+  return managed;
 }
 
 /** Offline provider: answers from the workspace with tool calls where useful. */
@@ -1150,8 +1223,7 @@ if (entrypoint !== undefined && import.meta.url === pathToFileURL(resolve(entryp
   });
 
   const shutdown = () => {
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 2_000).unref();
+    void server.shutdown().then(() => process.exit(0), error => { console.error('Shutdown persistence failed:', error); process.exit(1); });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

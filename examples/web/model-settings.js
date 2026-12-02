@@ -6,6 +6,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   const error = $('model-settings-error');
   const key = $('settings-api-key');
   const save = $('model-settings-save');
+  let loadRequest = 0;
   let draft, pi = 0, mi = 0, token = '', editable = false, saving = false, view = 'provider';
   const provider = () => draft.providers[pi];
   const model = () => provider()?.models[mi];
@@ -193,22 +194,23 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   });
   $('model-settings-open').addEventListener('click', async () => {
     if (isBusy()) return;
+    const request = ++loadRequest;
     draft = undefined; error.dataset.state = ''; error.textContent = ''; save.disabled = true; dialog.showModal();
     for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = true;
     try {
       const config = await api('/api/model-settings');
-      if (!dialog.open) return;
+      if (!dialog.open || request !== loadRequest) return;
       token = config.token; editable = config.editable;
       draft = { version: 2, providers: config.providers, defaultModel: config.defaultModel };
       pi = 0; mi = 0; view = 'provider';
       for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable;
       render();
       if (!editable) error.textContent = '固定 provider / 强制 demo 模式下只读。';
-    } catch (err) { error.textContent = err.message; }
+    } catch (err) { if (dialog.open && request === loadRequest) error.textContent = err.message; }
   });
   $('model-settings-close').addEventListener('click', () => { if (!saving) dialog.close(); });
   dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
-  dialog.addEventListener('close', () => { key.value = ''; draft = undefined; });
+  dialog.addEventListener('close', () => { loadRequest++; key.value = ''; draft = undefined; });
   $('model-settings-form').addEventListener('invalid', (event) => {
     view = event.target.closest('#settings-model-panel') ? 'model' : 'provider';
     $('settings-default-panel').hidden = true;

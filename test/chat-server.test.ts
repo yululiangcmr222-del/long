@@ -47,10 +47,7 @@ async function startServer(overrides: { models?: string[]; restrictedMode?: bool
     dataDir,
     provider,
     server,
-    close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
+    close: () => server.shutdown(),
   };
 }
 

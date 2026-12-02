@@ -182,6 +182,10 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
 
   return defineTool({
     name: 'run_js',
+    outcomeUnknown: (value) => {
+      const result = value as { timedOut?: boolean; aborted?: boolean };
+      return result.timedOut === true || result.aborted === true;
+    },
     description: [
       'Run JavaScript in a fresh Node process and return its result. This single tool can do anything the other tools do:',
       'files (fs, fsp, path), network (fetch), processes (cp), computation (any npm-free JS).',

@@ -530,6 +530,10 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
+        outcomeUnknown: (value) => {
+          const result = value as { timedOut?: boolean; aborted?: boolean };
+          return result.timedOut === true || result.aborted === true;
+        },
         renderForModel: (value) => {
           const result = value as ShellResult;
           const status = [

@@ -8,11 +8,23 @@ import { createChatServer } from '../examples/chat-server.ts';
 let window;
 let server;
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => server?.close());
+let shutdownStarted = false;
+let shutdownFinished = false;
+app.on('before-quit', event => {
+  if (!server || shutdownFinished) return;
+  event.preventDefault();
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  void server.shutdown().catch(error => dialog.showErrorBox('Long 保存失败', `退出时保存失败，重启后仍将阻止相关会话继续执行。请保留数据目录并核查。\n${String(error)}`)).finally(() => {
+    shutdownFinished = true;
+    app.quit();
+  });
+});
 app.whenReady().then(async () => {
   const workspace = join(app.getPath('userData'), 'workspace');
   await mkdir(workspace, { recursive: true });
   server = createChatServer({ workspace, webRoot: join(process.resourcesPath, 'web') });
+  await server.ready;
   // Only this window may use the local agent, not another browser or local website.
   const token = randomUUID();
   const [handle] = server.listeners('request');

@@ -144,6 +144,26 @@ test('archive and restore keep the selected history open and toggle the composer
   });
 });
 
+test('empty successful stream restores text and images without replacing history', async () => {
+  const state = { workspaceId: 'w', sessionId: 's', sessionRequest: 0, sessions: [{ id: 's' }] };
+  const dom = { input: { value: 'keep this', focus() {} }, modelSelect: {}, sessionTitle: {}, status: { classList: { remove() {} } } };
+  const images = [{ url: '/image.png' }];
+  const context = {
+    state, dom, pendingImages: images, readingImages: false, AbortController, performance,
+    setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
+    createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
+    chatScroll: { beginTurn() {} },
+    async *streamChat() {}, handleEvent() {}, finalizeView() {}, refreshSessions() {},
+    api: async () => ({ session: { title: 'Original title' }, activeRun: null }),
+    renderSessionOverview() {}, showBlockedRun() {},
+    renderHistory() { assert.fail('unconfirmed request must not replace history'); },
+    showStatus(message: string) { assert.match(message, /无法确认请求/); },
+  };
+  await runInNewContext(`${functionSource('send')}\nsend('keep this');`, context);
+  assert.equal(dom.input.value, 'keep this');
+  assert.equal(JSON.stringify(context.pendingImages), JSON.stringify(images));
+});
+
 test('sending in the last active session does not replace its title', async () => {
   const state = { workspaceId: 'w', sessionId: 's', sessionRequest: 0, sessions: [{ id: 's' }] };
   const dom = { input: { value: 'follow up', focus() {} }, modelSelect: {}, sessionTitle: { textContent: 'Original title' }, status: { classList: { remove() {} } } };
@@ -152,7 +172,7 @@ test('sending in the last active session does not replace its title', async () =
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
     chatScroll: { beginTurn() {} },
-    async *streamChat() {}, finalizeView() {}, refreshSessions() {},
+    async *streamChat() { yield { type: 'done' }; }, handleEvent() {}, finalizeView() {}, refreshSessions() {},
     api: async () => ({ session: { title: 'Original title' }, activeRun: null }),
     renderSessionOverview() {}, showBlockedRun() {},
     observeRunningSession() { assert.fail('finished stream must not restart observation'); },

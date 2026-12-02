@@ -330,24 +330,35 @@ async function removeWorkspace(workspaceId) {
   showStatus('已移除工作区');
 }
 
+let modelRequest = 0;
 async function changeModel(model) {
   if (state.sessionId === null) {
     showStatus(`新会话将使用 ${model}`);
     return;
   }
+  const sessionId = state.sessionId;
+  const viewRequest = state.sessionRequest;
+  const request = ++modelRequest;
+  const previous = state.sessions.find(entry => entry.id === sessionId)?.model ?? state.defaultModel;
+  const isCurrent = () => sessionId === state.sessionId && viewRequest === state.sessionRequest && request === modelRequest;
+  dom.modelSelect.disabled = true;
   try {
-    const { session } = await api(`/api/sessions/${encodeURIComponent(state.sessionId)}`, {
+    const { session } = await api(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'PATCH',
       body: JSON.stringify({ model }),
     });
+    if (!isCurrent()) return;
     const index = state.sessions.findIndex((entry) => entry.id === session.id);
     if (index !== -1) state.sessions[index] = session;
     renderSessionList();
     void refreshContextBudget();
     showStatus(`模型已切换为 ${model}`);
   } catch (error) {
+    if (!isCurrent()) return;
     showStatus(`切换失败：${error.message}`, true);
-    dom.modelSelect.value = state.defaultModel;
+    dom.modelSelect.value = previous;
+  } finally {
+    if (isCurrent()) dom.modelSelect.disabled = state.busy;
   }
 }
 
@@ -536,20 +547,19 @@ function showBlockedRun(sessionId, blockedRun) {
   const view = appendSystemNotice();
   const unknown = blockedRun.reason === 'outcome-unknown';
   showNotice(view, unknown
-    ? '工具超时，执行结果不确定。请先检查相关进程是否停止、文件或外部操作是否已生效；不要直接重跑旧命令。'
-    : '会话保存失败，结果可能未可靠保存。请先检查存储状态；此处不能直接解除保护。', true);
-  if (!unknown) return;
+    ? '工具中断或上次运行未正常收尾，执行结果不确定。请先检查相关进程是否停止、文件或外部操作是否已生效；不要直接重跑旧命令。'
+    : '会话保存失败，结果可能未可靠保存。修复存储问题后可仅重试保存，不会重跑工具；若恢复快照也未写入，需保留数据目录并人工核查。', true);
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'button ghost';
-  button.textContent = '已人工核查，允许继续';
+  button.textContent = unknown ? '已人工核查，允许继续' : '仅重试保存';
   button.addEventListener('click', async () => {
     if (state.busy || state.sessionId !== sessionId || !confirm('确认已检查相关进程和副作用，可以安全继续？此操作不会重跑旧命令，也不能撤销已发生的操作。')) return;
     button.disabled = true;
     try {
-      await api('/api/runs/acknowledge', { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
+      await api(unknown ? '/api/runs/acknowledge' : '/api/runs/retry-save', { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
       await openSession(sessionId, { quiet: true });
-      showStatus('保护已解除。请说明下一步；旧命令不会自动重跑。');
+      showStatus(unknown ? '保护已解除；旧命令不会自动重跑。' : '保存已重试，请查看当前会话保护状态。');
     } catch (error) {
       button.disabled = false;
       showStatus(`解除失败：${error.message}`, true);
@@ -1245,12 +1255,16 @@ async function send(text) {
   }
 
   state.controller = new AbortController();
+  let receivedDone = false;
+  let accepted = false;
+  let rejected = false;
 
   try {
     for await (const event of streamChat(message, state.controller.signal, images, sessionId)) {
       if (!isCurrent()) break;
+      if (event.type === 'run-start') accepted = true;
       handleEvent(event, view);
-      if (event.type === 'done') break;
+      if (event.type === 'done') { receivedDone = true; break; }
     }
   } catch (error) {
     if (!isCurrent()) return;
@@ -1258,18 +1272,19 @@ async function send(text) {
       view.aborted = true;
     } else {
       showNotice(view, `请求失败：${error instanceof Error ? error.message : String(error)}`, true);
-      if (error.rejected) {
-        dom.input.value = message;
-        pendingImages = images;
-        resizeInput();
-        renderImagePreviews();
-      }
+      rejected = !!error.rejected;
     }
   } finally {
     if (!isCurrent()) {
       stopElapsed(view);
       if (view.renderFrame) cancelAnimationFrame(view.renderFrame);
       return;
+    }
+    if (!view.aborted && (rejected || (!accepted && !receivedDone))) {
+      dom.input.value = message;
+      pendingImages = images;
+      resizeInput();
+      renderImagePreviews();
     }
     finalizeView(view);
     state.controller = null;
@@ -1284,9 +1299,11 @@ async function send(text) {
       // Keep the finished stream intact unless another run actually needs observing.
       if (data.activeRun) await observeRunningSession(sessionId, data);
       else {
+        if (accepted && !receivedDone && !view.aborted && !rejected) renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel, true);
         renderSessionOverview(data);
         dom.sessionTitle.textContent = data.session.title;
         showBlockedRun(sessionId, data.blockedRun);
+        if (!accepted && !receivedDone && !rejected && !view.aborted) showStatus('无法确认请求是否被接收。内容已保留，请核查会话后再发送，避免重复操作。', true);
       }
     } catch (error) {
       if (isCurrent()) showStatus(`无法同步会话状态：${error.message}`, true);

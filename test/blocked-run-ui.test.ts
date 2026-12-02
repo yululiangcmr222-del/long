@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../examples/web/app.js', import.meta.url), 'utf8');
-test('unknown outcome requires human confirmation; save failure has no unlock button', async () => {
+test('unknown outcome requires confirmation; save failure only retries persistence', async () => {
   let click: () => Promise<void>;
   let confirmed = false;
   const requests: any[] = [];
@@ -21,9 +21,13 @@ test('unknown outcome requires human confirmation; save failure has no unlock bu
   });
   vm.runInContext(source.slice(source.indexOf('function showBlockedRun('), source.indexOf('// Restore the active run')), context);
   vm.runInContext("showBlockedRun('s', {reason:'save-failed',runId:'r'})", context);
-  assert.equal(buttons, 0);
-  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r'})", context);
   assert.equal(buttons, 1);
+  confirmed = true;
+  await click!();
+  assert.equal(requests.pop().path, '/api/runs/retry-save');
+  confirmed = false;
+  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r'})", context);
+  assert.equal(buttons, 2);
   await click!();
   assert.equal(requests.length, 0);
   confirmed = true;

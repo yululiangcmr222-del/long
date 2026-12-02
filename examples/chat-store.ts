@@ -136,6 +136,17 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 export class WorkspaceRegistry {
   private readonly indexPath: string | undefined;
   private readonly roots = new Map<string, WorkspaceInfo>();
+  private changes: Promise<unknown> = Promise.resolve();
+
+  private change<T>(action: () => Promise<T>): Promise<T> {
+    const next = this.changes.catch(() => undefined).then(async () => {
+      const previous = new Map(this.roots);
+      try { return await action(); }
+      catch (error) { this.roots.clear(); for (const [id, root] of previous) this.roots.set(id, root); throw error; }
+    });
+    this.changes = next;
+    return next;
+  }
 
   constructor(dataDir: string | undefined) {
     this.indexPath = dataDir === undefined ? undefined : join(dataDir, 'workspaces.json');
@@ -160,6 +171,7 @@ export class WorkspaceRegistry {
 
   /** Register a directory (must exist). Returns the existing entry when known. */
   async add(input: string, options: { persist?: boolean } = {}): Promise<WorkspaceInfo> {
+    return this.change(async () => {
     const absolute = resolve(input);
     const info = await stat(absolute);
     if (!info.isDirectory()) throw new Error(`不是目录：${absolute}`);
@@ -173,32 +185,40 @@ export class WorkspaceRegistry {
     this.roots.set(id, workspace);
     if (options.persist !== false) await this.persist();
     return workspace;
+    });
   }
 
   /** Drop a workspace from the index (session files on disk are kept). */
   async remove(id: string): Promise<boolean> {
-    const removed = this.roots.delete(id);
-    if (removed) await this.persist();
-    return removed;
+    return this.change(async () => {
+      const removed = this.roots.delete(id);
+      if (removed) await this.persist();
+      return removed;
+    });
   }
 
   private async readSaved(): Promise<string[]> {
     if (this.indexPath === undefined) return [];
     try {
       const parsed: unknown = JSON.parse(await readFile(this.indexPath, 'utf8'));
-      if (!Array.isArray(parsed)) return [];
+      if (!Array.isArray(parsed)) throw new Error('Invalid workspace index.');
       return parsed
         .map((entry) => (typeof entry === 'string' ? entry : (entry as { path?: unknown }).path))
         .filter((path): path is string => typeof path === 'string' && path !== '');
-    } catch {
-      return [];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw new Error('无法读取工作区索引；原文件已保留。', { cause: error });
     }
   }
 
   private async persist(): Promise<void> {
     if (this.indexPath === undefined) return;
     await mkdir(join(this.indexPath, '..'), { recursive: true });
-    await writeFile(this.indexPath, JSON.stringify(this.list().map((workspace) => workspace.path), null, 2), 'utf8');
+    const temporary = `${this.indexPath}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(this.list().map((workspace) => workspace.path), null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await rename(temporary, this.indexPath);
+    } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   }
 }
 
@@ -306,9 +326,10 @@ export class SessionStore {
     if (!SESSION_ID.test(id)) return undefined;
     try {
       const parsed: unknown = JSON.parse(await readFile(join(this.directory, `${id}.json`), 'utf8'));
-      if (parsed === null || typeof parsed !== 'object') return undefined;
+      if (parsed === null || typeof parsed !== 'object') throw new Error('Invalid session record.');
       const record = parsed as Partial<SessionRecord>;
-      if (typeof record.id !== 'string' || typeof record.workspaceId !== 'string') return undefined;
+      if (record.id !== id || typeof record.workspaceId !== 'string') throw new Error('Invalid session identity.');
+      if (record.messages !== undefined && !Array.isArray(record.messages)) throw new Error('Invalid session messages.');
       return {
         id: record.id,
         workspaceId: record.workspaceId,
@@ -323,8 +344,9 @@ export class SessionStore {
         runs: parseRunStats(record.runs),
         ...(record.compaction ? { compaction: record.compaction } : {}),
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw new Error(`无法读取会话 ${id}；文件可能损坏或无读取权限，原文件已保留。`, { cause: error });
     }
   }
 }

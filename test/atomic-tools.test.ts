@@ -227,7 +227,8 @@ describe('shell', () => {
       call('bash', { command: 'node -e "setTimeout(() => console.log(\'late\'), 5000)"', timeoutMs: 400 }),
       context,
     );
-    assert.equal(result.isError, false);
+    assert.equal(result.isError, true);
+    assert.equal(result.outcomeUnknown, true);
     const payload = JSON.parse(result.content) as { timedOut: boolean; stdout: string };
     assert.equal(payload.timedOut, true);
     assert.doesNotMatch(payload.stdout, /late/);

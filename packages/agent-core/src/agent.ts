@@ -319,6 +319,16 @@ export class Agent {
         break;
       }
 
+      if (turn.finishReason !== 'tool-calls' && turn.finishReason !== 'stop') {
+        finishReason = turn.finishReason;
+        if (finishReason === 'error') error = new HarnessError(turn.finishMessage ?? 'The provider reported an error.');
+        const skipped = this.skipToolCalls(turn.toolCalls, `Not executed: the model turn ended with ${finishReason}.`);
+        this.conversation.push(...skipped.map(toolMessage));
+        for (const result of skipped) yield { type: 'tool-result', step, result };
+        yield stepFinish(finishReason);
+        break;
+      }
+
       // The last allowed step still costs a model turn; running its tools would
       // burn work the model can never react to. Answer the calls instead, so the
       // history stays valid and the caller can raise maxSteps and continue.
@@ -350,7 +360,7 @@ export class Agent {
 
       if (this.unsafeOutcome) {
         finishReason = 'error';
-        error = new HarnessError('Tool execution outcome is unknown after timeout. Continuation is blocked.');
+        error = new HarnessError('Tool execution outcome is unknown after timeout or interruption. Continuation is blocked.');
         yield { type: 'error', step, error };
         yield stepFinish('error');
         break;
@@ -485,7 +495,9 @@ export class Agent {
           isError: true,
           durationMs: 0,
         }));
-      return timeoutMs > 0 ? await Promise.race([execution, timeout]) : await execution;
+      const result = timeoutMs > 0 ? await Promise.race([execution, timeout]) : await execution;
+      if (result.outcomeUnknown) this.unsafeOutcome = true;
+      return result;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       signal?.removeEventListener('abort', forwardAbort);

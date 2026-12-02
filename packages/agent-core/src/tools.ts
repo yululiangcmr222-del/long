@@ -25,6 +25,8 @@ export interface ToolDefinition<A extends JsonObject = JsonObject> {
   execute(args: A, context: ToolContext): unknown | Promise<unknown>;
   /** Optional compact model view; structured content remains available to the UI. */
   renderForModel?(value: unknown, maxChars: number): string;
+  /** True when execution ended without proof that side effects stopped. */
+  outcomeUnknown?(value: unknown): boolean;
 }
 
 /** Declare a tool with inferred argument types. */
@@ -36,6 +38,7 @@ export interface ToolResult {
   call: ToolCall;
   content: string;
   modelContent?: string;
+  outcomeUnknown?: boolean;
   isError: boolean;
   durationMs: number;
 }
@@ -256,6 +259,8 @@ export class ToolRegistry {
       durationMs: Date.now() - startedAt,
     });
 
+    if (context.signal?.aborted) return finish('Not executed: the run was aborted.', true);
+
     const tool = this.tools.get(call.name);
     if (tool === undefined) {
       const available = this.names();
@@ -272,14 +277,24 @@ export class ToolRegistry {
       return finish(`Invalid arguments for tool "${call.name}": ${formatIssues(issues)}.`, true);
     }
 
+    let value: unknown;
     try {
-      const value = await tool.execute(call.arguments, context);
-      const result = finish(renderToolResult(value), false);
-      if (tool.renderForModel) result.modelContent = this.truncate(tool.renderForModel(value, this.maxResultChars));
-      return result;
+      value = await tool.execute(call.arguments, context);
     } catch (error) {
       return finish(`Tool "${call.name}" failed: ${errorMessage(error)}`, true);
     }
+    let content: string;
+    try { content = renderToolResult(value); }
+    catch { content = 'Tool execution completed, but its result could not be serialized. Do not repeat the operation solely because its output is unavailable.'; }
+    const result = finish(content, false);
+    try { if (tool.outcomeUnknown?.(value)) result.outcomeUnknown = true; }
+    catch { result.outcomeUnknown = true; }
+    if (result.outcomeUnknown) result.isError = true;
+    if (tool.renderForModel) {
+      try { result.modelContent = this.truncate(tool.renderForModel(value, this.maxResultChars)); }
+      catch { /* Preserve the execution result when optional model formatting fails. */ }
+    }
+    return result;
   }
 
   private truncate(content: string): string {
