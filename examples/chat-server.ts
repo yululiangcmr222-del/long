@@ -14,7 +14,7 @@
  */
 import { createReadStream } from 'node:fs';
 import { lockDataDirectory } from './data-directory-lock.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { AgentRuntime } from '@long/agent-runtime';
 import { loadProjectInstructions } from './project-instructions.ts';
 import { saveUpload } from './file-upload.ts';
@@ -700,7 +700,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           blockedRun: activeSessions.getBlocked(id) ?? null,
           activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
         };
-        sendJson(response, 200, { ...snapshot, contextBudget: await contextBudgetFor(record) });
+        const historyRevision = createHash('sha256')
+          .update(JSON.stringify([snapshot.messages, snapshot.runs, record.model])).digest('hex');
+        sendJson(response, 200, { ...snapshot, historyRevision, contextBudget: await contextBudgetFor(record) });
         return;
       }
       if (request.method === 'PATCH') {

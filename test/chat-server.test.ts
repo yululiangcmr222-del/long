@@ -143,6 +143,25 @@ test('workspace file picker lists files and rejects paths outside the workspace'
   } finally { await server.close(); }
 });
 
+test('history revision is stable across reads and renames, but changes with history', async () => {
+  const server = await startServer();
+  try {
+    const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+    const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+    const path = `/api/sessions/${session.id}`;
+    const first = await (await fetch(server.baseUrl + path)).json();
+    assert.match(first.historyRevision, /^[a-f0-9]{64}$/);
+    await api(server.baseUrl, 'PATCH', path, { title: 'Renamed' });
+    const renamed = await (await fetch(server.baseUrl + path)).json();
+    assert.equal(renamed.historyRevision, first.historyRevision);
+    const response = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'hello' });
+    await response.text();
+    const changed = await (await fetch(server.baseUrl + path)).json();
+    assert.notEqual(changed.historyRevision, first.historyRevision);
+    assert.equal((await fetch(`${server.baseUrl}/session-view-cache.js`)).status, 200);
+  } finally { await server.close(); }
+});
+
 describe('chat server: run limits', () => {
   test('long shell tasks have no default or outer deadline', () => {
     const source = readFileSync(new URL('../examples/chat-server.ts', import.meta.url), 'utf8');

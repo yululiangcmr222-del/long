@@ -20,6 +20,41 @@ test('sidebar keeps one primary new-chat entry and project actions in menus', ()
   assert.ok(!render.includes('project-new'));
 });
 
+test('busy changes update existing sidebar selection without rebuilding the list', () => {
+  const body = functionSource('setBusy');
+  assert.doesNotMatch(body, /renderSessionList\(/);
+  assert.match(body, /row.classList.toggle\('active', active\)/);
+  assert.match(body, /state.loadingSession/);
+});
+
+test('row menu checks current busy state when opened and clicked', () => {
+  let busy = false;
+  let actions = 0;
+  const elements: any[] = [];
+  const context = {
+    document: { createElement: () => {
+      const element = { disabled: false, handlers: {} as Record<string, () => void>,
+        setAttribute() {}, append() {}, addEventListener(name: string, handler: () => void) { this.handlers[name] = handler; } };
+      elements.push(element);
+      return element;
+    } },
+    actions: [{ label: 'delete', disabled: () => busy, action: () => actions++ }],
+  };
+  runInNewContext(`${functionSource('rowMenu')}\nrowMenu('session', actions);`, context);
+  const menu = elements[0];
+  const button = elements[3];
+  busy = true;
+  menu.handlers.toggle();
+  assert.equal(button.disabled, true);
+  button.handlers.click();
+  assert.equal(actions, 0);
+  busy = false;
+  menu.handlers.toggle();
+  assert.equal(button.disabled, false);
+  button.handlers.click();
+  assert.equal(actions, 1);
+});
+
 test('leaving a running view disconnects its stream without cancelling the server task', () => {
   let aborted = 0;
   const state = { sessionRequest: 4, controller: { abort: () => aborted++ }, busy: true };
@@ -48,6 +83,15 @@ test('a stale running-session poll cannot render or unlock the new view', async 
   resolve({ activeRun: null });
   await polling;
   assert.deepEqual(busy, [true]);
+});
+
+test('failed run polling allows reopening the selected session', async () => {
+  const state = { sessionRequest: 1, sessionId: 'a', sessionSyncFailed: false };
+  await runInNewContext(`${functionSource('observeRunningSession')}\nobserveRunningSession('a');`, {
+    state, api: async () => { throw new Error('offline'); },
+    setBusy() {}, refreshSessions() {}, showNotice() {}, appendSystemNotice() {},
+  });
+  assert.equal(state.sessionSyncFailed, true);
 });
 
 test('switching restores the initial preview before polling again', async () => {

@@ -13,6 +13,7 @@ import { createChatScroll } from './chat-scroll.js';
 import { bindFileMentions } from './file-mentions.js';
 import { bindImagePreview } from './image-preview.js';
 import { finishActivity } from './finish-activity.js';
+import { getSessionView, saveSessionView, deleteSessionView } from './session-view-cache.js';
 let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindModelSettings } from './model-settings.js';
@@ -55,6 +56,8 @@ const state = {
   sessionsRequest: 0,
   sessionId: null,
   sessionRequest: 0,
+  loadingSession: false,
+  sessionSyncFailed: false,
   models: [],
   defaultModel: '',
   modelCatalog: [],
@@ -260,6 +263,7 @@ function restoreComposerDraft() {
 }
 
 function leaveCurrentView() {
+  state.loadingSession = false;
   state.activeRunId = null;
   state.sessionRequest++;
   state.controller?.abort(); // Disconnect only; the server keeps the run alive.
@@ -500,21 +504,37 @@ async function refreshContextBudget() {
 
 async function openSession(sessionId, options = {}) {
   if (state.creatingSession) return;
+  if (state.sessionId === sessionId && !state.sessionSyncFailed && options.quiet !== true) {
+    setSidebarOpen(false);
+    return;
+  }
   leaveCurrentView();
   const request = state.sessionRequest;
   const workspaceId = state.workspaceId;
   const isCurrent = () => request === state.sessionRequest && workspaceId === state.workspaceId;
+  if (state.sessionId !== sessionId) {
+    clearAttachments();
+    renderSessionOverview(null);
+    dom.messages.replaceChildren();
+    hideEmpty();
+  }
+  state.sessionId = sessionId;
+  restoreComposerDraft();
+  const selected = state.sessions.find((session) => session.id === sessionId);
+  dom.sessionTitle.textContent = selected?.title ?? '加载会话…';
+  if (options.quiet !== true) setSidebarOpen(false);
+  state.loadingSession = true;
   setBusy(true);
+  showStatus('正在加载会话…');
+  state.sessionSyncFailed = false;
+  const cached = options.quiet === true ? null : getSessionView(sessionId);
+  if (cached) renderHistory(cached.messages, cached.runs, cached.model);
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
     if (!isCurrent()) return;
-    if (state.sessionId !== sessionId) {
-      clearAttachments();
-      renderSessionOverview(null);
-    }
-    state.sessionId = sessionId;
     setArchivedView(Boolean(data.session.archivedAt));
     restoreComposerDraft();
+    state.loadingSession = false;
     setBusy(Boolean(data.activeRun));
     storage.set('harness-session', sessionId);
     dom.sessionTitle.textContent = data.session.title;
@@ -527,13 +547,16 @@ async function openSession(sessionId, options = {}) {
     dom.modelSelect.value = selectedModel;
     dom.thinkingSelect.value = data.session.thinking ?? 'default';
     renderSessionOverview(data);
+    saveSessionView(sessionId, data);
     if (data.activeRun) void observeRunningSession(sessionId, data);
-    else renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
-    renderSessionList();
-    if (options.quiet !== true) setSidebarOpen(false);
+    else if (!cached || cached.revision !== data.historyRevision) {
+      renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
+    }
     showBlockedRun(sessionId, data.blockedRun);
   } catch (error) {
     if (isCurrent()) {
+      deleteSessionView(sessionId);
+      state.loadingSession = false;
       state.sessionId = null;
       clearConversation();
       setBusy(false);
@@ -624,7 +647,10 @@ async function observeRunningSession(sessionId, initialData = null) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } catch (error) {
-    if (isCurrent()) showNotice(appendSystemNotice(), `无法获取运行状态：${error.message}。任务可能仍在后台运行，请重新打开会话。`, true);
+    if (isCurrent()) {
+      state.sessionSyncFailed = true;
+      showNotice(appendSystemNotice(), `无法获取运行状态：${error.message}。任务可能仍在后台运行，请重新打开会话。`, true);
+    }
   } finally {
     if (previewView) stopElapsed(previewView);
     if (previewView?.renderFrame) cancelAnimationFrame(previewView.renderFrame);
@@ -667,6 +693,7 @@ async function deleteSession(sessionId) {
     showStatus(`删除失败：${error.message}`, true);
     return;
   }
+  deleteSessionView(sessionId);
   for (const [workspaceId, sessions] of state.sessionGroups) {
     state.sessionGroups.set(workspaceId, sessions.filter((session) => session.id !== sessionId));
   }
@@ -731,10 +758,10 @@ function renderSessionList() {
       const menu = rowMenu(`会话 ${session.title}`, [
         ...(archived ? [] : [
           { label: session.generatingTitle ? '生成中…' : '生成标题', disabled: session.generatingTitle, action: () => generateTitle(session) },
-          { label: '重命名', disabled: state.busy || session.running, action: () => beginRename(session, title) },
+          { label: '重命名', disabled: () => state.busy || session.running, action: () => beginRename(session, title) },
         ]),
-        { label: archived ? '恢复' : '归档', disabled: session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
-        { label: '删除', disabled: state.busy || session.running, action: () => void deleteSession(session.id) },
+        { label: archived ? '恢复' : '归档', disabled: () => session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
+        { label: '删除', disabled: () => state.busy || session.running, action: () => void deleteSession(session.id) },
       ]);
       item.append(button, menu);
       return item;
@@ -802,8 +829,12 @@ function rowMenu(label, actions) {
     button.className = 'button ghost';
     button.textContent = action.label;
     if (action.title) button.title = action.title;
-    button.disabled = Boolean(action.disabled);
+    const updateDisabled = () => { button.disabled = Boolean(typeof action.disabled === 'function' ? action.disabled() : action.disabled); };
+    updateDisabled();
+    menu.addEventListener('toggle', updateDisabled);
     button.addEventListener('click', () => {
+      updateDisabled();
+      if (button.disabled) return;
       menu.open = false;
       action.action();
     });
@@ -959,7 +990,7 @@ function bindEvents() {
   });
   dom.input.addEventListener('input', () => {
     resizeInput();
-    dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
+    dom.send.disabled = state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   });
 
   dom.stop.addEventListener('click', () => {
@@ -1047,15 +1078,22 @@ function setBusy(busy) {
     renderSteeringQueue();
   }
   renderImagePreviews();
-  dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   dom.send.textContent = busy ? '补充 ↑' : '发送 ↑';
   dom.send.title = busy ? '补充消息' : '发送消息';
   dom.send.setAttribute('aria-label', dom.send.title);
   document.querySelector('.main').classList.toggle('is-busy', busy);
   for (const control of [dom.workspaceToggle, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open')]) control.disabled = busy;
   for (const control of dom.workspaceForm.elements) control.disabled = busy;
-  renderSessionList();
-  dom.stop.hidden = !busy;
+  for (const menu of dom.sessionList.querySelectorAll('.row-menu[open]')) menu.open = false;
+  for (const row of dom.sessionList.querySelectorAll('[data-session-id]')) {
+    const active = row.dataset.sessionId === state.sessionId;
+    row.classList.toggle('active', active);
+    const button = row.querySelector('.session-main');
+    if (active) button?.setAttribute('aria-current', 'true');
+    else button?.removeAttribute('aria-current');
+  }
+  dom.stop.hidden = !busy || state.loadingSession;
   dom.send.hidden = false;
   dom.status.textContent = busy ? '生成中…' : '就绪';
 }
@@ -1101,7 +1139,7 @@ function renderImagePreviews() {
     button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
     container.append(tile);
   });
-  dom.send.disabled = readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
 }
 
 async function addFiles(files) {
@@ -1208,6 +1246,7 @@ async function sendSteering(content) {
 }
 
 async function send(text) {
+  if (state.loadingSession) return;
   if (state.archived) return;
   const message = text.trim();
   if (state.busy) { await sendSteering(message); return; }
