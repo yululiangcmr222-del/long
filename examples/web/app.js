@@ -166,7 +166,7 @@ async function init() {
   await loadWorkspaces();
   // Poll only when the sidebar is idle so menus and rename inputs keep focus.
   const pollSidebar = async () => {
-    if (!document.hidden && !dom.sessionList.contains(document.activeElement) && !dom.sessionList.querySelector('.row-menu[open]')) {
+    if (!document.hidden && !document.getElementById('home-workspace-menu').open && !dom.sessionList.contains(document.activeElement) && !dom.sessionList.querySelector('.row-menu[open]')) {
       await refreshSessions();
     }
     setTimeout(pollSidebar, 4000);
@@ -705,7 +705,33 @@ async function deleteSession(sessionId) {
   renderSessionList();
 }
 
+function renderHomeWorkspace() {
+  const menu = document.getElementById('home-workspace-menu');
+  const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
+  document.getElementById('home-workspace-name').textContent = current?.name ?? '选择目录';
+  menu.querySelector('summary').title = current?.path ?? '选择任务工作目录';
+  const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
+  const items = state.workspaces.filter((workspace) => `${workspace.name} ${workspace.path}`.toLocaleLowerCase().includes(query));
+  const list = document.getElementById('home-workspace-list');
+  list.replaceChildren(...items.map((workspace) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${workspace.id === state.workspaceId ? '✓' : '　'}  ${workspace.path}`;
+    button.title = workspace.path;
+    button.setAttribute('aria-pressed', String(workspace.id === state.workspaceId));
+    button.disabled = state.busy || state.creatingSession;
+    button.addEventListener('click', () => {
+      if (state.busy || state.creatingSession) return;
+      menu.open = false;
+      newSession(workspace.id);
+    });
+    return button;
+  }));
+  if (!items.length) list.textContent = '没有匹配的目录';
+}
+
 function renderSessionList() {
+  renderHomeWorkspace();
   const query = dom.sessionSearch.value.trim().toLocaleLowerCase();
   state.sessionGroups.set(state.workspaceId, state.sessions);
   const allSessions = state.workspaces.flatMap((w) => state.sessionGroups.get(w.id) ?? []);
@@ -928,6 +954,24 @@ function formatTime(value) {
 /* ------------------------------------------------------------------ */
 
 function bindEvents() {
+  const homeMenu = document.getElementById('home-workspace-menu');
+  const homeSearch = document.getElementById('home-workspace-search');
+  homeSearch.addEventListener('input', renderHomeWorkspace);
+  homeMenu.addEventListener('toggle', () => {
+    if (!homeMenu.open) return;
+    homeSearch.value = '';
+    renderHomeWorkspace();
+    homeSearch.focus();
+  });
+  homeMenu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      homeMenu.open = false;
+      homeMenu.querySelector('summary').focus();
+    }
+  });
+  document.addEventListener('click', (event) => {
+    if (!homeMenu.contains(event.target)) homeMenu.open = false;
+  });
   document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId));
   dom.sessionSearch.addEventListener('input', renderSessionList);
   const archiveToggle = document.getElementById('archived-sessions');
@@ -960,6 +1004,7 @@ function bindEvents() {
   });
   dom.composer.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (homeMenu.contains(document.activeElement)) return;
     void send(dom.input.value);
   });
 

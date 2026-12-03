@@ -1103,9 +1103,32 @@ input, textarea, [contenteditable]:not([contenteditable="false"]) { caret-color:
 .brand-text p { font-size: 10px; }
 .messages { min-height: 0; scroll-behavior: auto; overflow-anchor: none; padding-top: clamp(20px, 4vw, 40px); padding-bottom: 28px; }
 .messages::after { content: ''; display: block; height: var(--turn-spacer, 0px); pointer-events: none; }
-.empty { max-width: 660px; margin: clamp(24px, 7vh, 90px) auto 24px; text-align: left; }
+/* Group the brand and composer only on an empty, idle homepage. */
+.main:not(.is-busy):has(> .messages > .empty:only-child:not([hidden])) { overflow-y: auto; }
+.main:not(.is-busy):has(> .messages > .empty:only-child:not([hidden])) > .messages {
+  flex: 0 0 auto; overflow: visible; margin-top: auto; padding-top: 32px; padding-bottom: 24px;
+}
+.main:not(.is-busy):has(> .messages > .empty:only-child:not([hidden])) > .messages::after { display: none; }
+.main:not(.is-busy):has(> .messages > .empty:only-child:not([hidden])) > .composer {
+  flex: 0 0 auto; margin-bottom: auto;
+}
+.messages > .empty { width: 100%; max-width: var(--max-width); margin: 0 auto; text-align: left; display: flex; align-items: center; gap: 14px; }
+.empty .welcome-mark { margin: 0; width: 44px; height: 44px; }
+.home-workspace { display: none; width: fit-content; max-width: 100%; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.home-workspace > summary { display: flex; align-items: center; gap: 7px; width: auto; max-width: min(320px, calc(100vw - 48px)); height: auto; min-height: 28px; padding: 5px 7px; border-radius: 5px; }
+.home-workspace > summary > svg, .home-workspace > summary > span:last-child { flex: none; }
+.home-workspace > summary:hover, .home-workspace[open] > summary { background: var(--surface-strong); }
+#home-workspace-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-workspace-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; width: min(320px, calc(100vw - 48px)); padding: 7px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 10%); }
+#home-workspace-search { width: 100%; padding: 7px 8px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; }
+.home-workspace-list { max-height: min(300px, 30dvh); overflow-y: auto; margin-top: 6px; font-size: 12px; }
+.home-workspace-list button { display: block; width: 100%; padding: 9px 6px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.home-workspace-list button:hover, .home-workspace-list button:focus-visible { background: var(--surface-strong); }
+.home-workspace-list button[aria-pressed="true"] { color: var(--accent); }
+.main:not(.is-busy):has(> .messages > .empty:only-child:not([hidden])) .home-workspace { display: block; }
+.empty .welcome-copy p { margin: 4px 0 0; font-size: 13px; }
 .welcome-mark { display: grid; place-items: center; width: 52px; height: 52px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 15%, var(--border)); border-radius: 16px; font-size: 32px; margin-bottom: 22px; }
-.empty h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.8px; font-weight: 650; margin-bottom: 12px; }
+.empty h2 { font-size: clamp(23px, 2.4vw, 28px); letter-spacing: -.5px; font-weight: 500; line-height: 1.45; margin-bottom: 0; }
 .empty p { margin: 0 0 30px; max-width: none; font-size: 13px; }
 .msg { margin-bottom: clamp(26px, 4vw, 36px); gap: 14px; }
 .msg.user .bubble { background: var(--surface-strong); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 12px 18px; font-size: 14px; line-height: 1.75; }
@@ -1150,14 +1173,13 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
   .workspace-brand { gap: 8px; }
   .brand-caption { display: none; }
   #sidebar-close { margin-left: auto; }
-  .empty { margin-top: 4vh; }
 }
 @media (max-width: 540px) {
   .composer-options, .send-actions { gap: 5px; }
   .model-select { max-width: 36vw; }
   .badge { font-size: 10px; padding: 3px 6px; }
   .empty h2 { font-size: 23px; }
-  .welcome-mark { margin-bottom: 14px; }
+  .empty .welcome-mark { width: 38px; height: 38px; }
   .empty p { margin-bottom: 20px; }
   .markdown pre .copy { opacity: 1; }
 }

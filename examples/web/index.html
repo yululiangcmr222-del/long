@@ -38,11 +38,18 @@
         <main id="messages" class="messages" aria-live="polite" aria-label="对话内容">
           <section id="empty" class="empty">
             <img class="welcome-mark" src="/dragon.svg" alt="Long 中国龙" />
-            <h2>今天，我们一起完成什么？</h2>
+            <div class="welcome-copy"><h2>Long</h2><p>今天，我们一起完成什么？</p></div>
           </section>
         </main>
         <div class="jump-wrap"><button id="jump-bottom" class="button ghost" type="button" hidden>↓ 回到最新消息</button></div>
         <form id="composer" class="composer" autocomplete="off">
+          <details id="home-workspace-menu" class="home-workspace row-menu">
+            <summary aria-label="选择任务工作目录"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7h7l2 2h9v11H3Z"/><path d="M3 7V4h7l2 3"/></svg><span id="home-workspace-name">选择目录</span><span aria-hidden="true">⌄</span></summary>
+            <div class="home-workspace-panel">
+              <input id="home-workspace-search" type="search" placeholder="筛选项目…" aria-label="筛选工作目录" />
+              <div id="home-workspace-list" class="home-workspace-list" aria-label="工作目录列表"></div>
+            </div>
+          </details>
           <section id="steering-queue" class="steering-queue" aria-label="Queued steering" aria-live="polite" hidden></section>
           <div id="image-previews" class="image-previews" role="group" aria-label="待发送图片"></div>
           <div id="composer-inner" class="composer-inner">
