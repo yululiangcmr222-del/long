@@ -835,9 +835,11 @@ async function generateTitle(session) {
 function beginRename(session, titleElement) {
   if (state.busy || !titleElement.isConnected) return;
   const input = document.createElement('input');
-  input.className = 'session-rename';
+  input.className = 'session-main session-rename';
+  input.setAttribute('aria-label', '会话名称');
   input.value = session.title;
-  titleElement.replaceWith(input);
+  // Replace the button so editing cannot activate its open-session handler.
+  titleElement.closest('.session-main').replaceWith(input);
   input.focus();
   input.select();
 
@@ -865,6 +867,7 @@ function beginRename(session, titleElement) {
   };
 
   input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       void finish(true);

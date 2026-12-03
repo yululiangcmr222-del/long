@@ -105,7 +105,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
   const maxWriteBytes = options.maxWriteBytes ?? 1024 * 1024;
   const maxOutputBytes = options.maxOutputBytes ?? 16 * 1024;
   const maxResponseBytes = options.maxResponseBytes ?? 256 * 1024;
-  const shellTimeoutMs = options.shellTimeoutMs ?? 30_000;
+  const shellTimeoutMs = options.shellTimeoutMs;
   const maxSearchFiles = options.maxSearchFiles ?? 2_000;
 
   let realRootPromise: Promise<string> | undefined;
@@ -530,10 +530,6 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
-        outcomeUnknown: (value) => {
-          const result = value as { timedOut?: boolean; aborted?: boolean };
-          return result.timedOut === true || result.aborted === true;
-        },
         renderForModel: (value) => {
           const result = value as ShellResult;
           const status = [
@@ -552,7 +548,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           'Run a shell command and return its exit code, stdout and stderr.',
           'Always Bash, including Git Bash on Windows: use ls, grep, find and Bash quoting, never CMD syntax. Use read to inspect files and bash for listing, searching, git, builds and scripts.',
           'The general escape hatch: system information, package managers, git, builds, tests, anything without a dedicated tool.',
-          'Commands are non-interactive and time out. Long output returns a head/tail preview and outputFile for follow-up reading (read with offset/limit, or bash when outside the workspace). Check warning and truncation flags before drawing conclusions; a non-zero exit code is data, not a tool failure. Do not dump credentials or bulk database records; select only needed fields and records.',
+          'Commands are non-interactive, with no default timeout unless configured by the host. Set timeoutMs when a deadline is needed. After a timeout, inspect partial output and side effects before deciding whether to retry; completed writes and remote operations are not undone. Long output returns a head/tail preview and outputFile for follow-up reading (read with offset/limit, or bash when outside the workspace). Check warning and truncation flags before drawing conclusions; a non-zero exit code is data, not a tool failure. Do not dump credentials or bulk database records; select only needed fields and records.',
         ].join(' '),
         parameters: {
           type: 'object',
@@ -561,9 +557,9 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
             cwd: { type: 'string', description: 'Working directory relative to the workspace. Default "."' },
             timeoutMs: {
               type: 'integer',
-              description: `Timeout in milliseconds (default ${shellTimeoutMs}, max 120000)`,
-              minimum: 100,
-              maximum: 120_000,
+              description: `Optional timeout in milliseconds (${shellTimeoutMs === undefined ? 'no default timeout' : `default ${shellTimeoutMs}`})`,
+              minimum: 1,
+              maximum: 2_147_483_647,
             },
           },
           required: ['command'],
@@ -572,8 +568,10 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         execute: async (args: { command: string; cwd?: string; timeoutMs?: number }, context) => {
           if (args.command.trim() === '') throw new Error('command 不能为空。');
           const cwd = await safePath(args.cwd ?? '.');
-          const timeoutMs = Math.min(120_000, Math.max(100, args.timeoutMs ?? shellTimeoutMs));
-          return runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
+          const timeoutMs = args.timeoutMs ?? shellTimeoutMs;
+          const result = await runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
+          if (result.timedOut || result.aborted) throw new Error(JSON.stringify(result));
+          return result;
         },
       }),
     );
@@ -781,9 +779,12 @@ async function readCapped(
 /** Spawn a non-interactive shell command, capturing bounded output. */
 export function runShell(
   command: string,
-  options: { cwd: string; timeoutMs: number; maxOutputBytes: number; signal?: AbortSignal },
+  options: { cwd: string; timeoutMs?: number; maxOutputBytes: number; signal?: AbortSignal },
 ): Promise<ShellResult> {
   options.signal?.throwIfAborted();
+  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 2_147_483_647)) {
+    throw new Error('timeoutMs must be an integer between 1 and 2147483647.');
+  }
   const bash = resolveBash();
   return new Promise<ShellResult>((resolvePromise, reject) => {
     const directory = mkdtempSync(resolve(tmpdir(), 'long-shell-'));
@@ -815,7 +816,7 @@ export function runShell(
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
 
-    const timer = setTimeout(() => {
+    const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
       timedOut = true;
       killProcessTree(child.pid);
     }, options.timeoutMs);
@@ -840,7 +841,7 @@ export function runShell(
         catch (error) { outputError = `Temporary output cleanup failed: ${String(error)}`; }
       }
       const warning = [
-        timedOut ? 'Command timed out; results are incomplete. Adjust the command before retrying.' : '',
+        timedOut ? 'Command timed out; the shell has exited after a termination request, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.' : '',
         aborted ? 'Command aborted; results are incomplete.' : '',
         exitCode !== 0 ? `Command exited with code ${exitCode}; inspect stderr.` : '',
         truncated ? 'Output is a head/tail preview; read outputFile for details.' : '',

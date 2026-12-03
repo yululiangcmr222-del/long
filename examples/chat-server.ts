@@ -304,8 +304,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       tools: toolsFor(workspace),
       maxSteps,
       summarizeAtLimit: true,
-      // Execution tools allow up to 120s; leave 10s for process-tree cleanup.
-      toolTimeoutMs: 130_000,
+      // Shell commands own their optional deadline; do not interrupt long tests with an outer watchdog.
+      toolTimeoutMs: 0,
     });
     agent.push({ role: 'system', content: systemFor(workspace) + projectContext });
     if (session.messages.length > 0) agent.push(...session.messages.filter((message) => message.role !== 'system'));

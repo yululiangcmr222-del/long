@@ -144,11 +144,18 @@ test('workspace file picker lists files and rejects paths outside the workspace'
 });
 
 describe('chat server: run limits', () => {
-  test('outer watchdog leaves cleanup time beyond the execution tools 120s limit', () => {
+  test('long shell tasks have no default or outer deadline', () => {
     const source = readFileSync(new URL('../examples/chat-server.ts', import.meta.url), 'utf8');
-    const timeout = source.match(/toolTimeoutMs: ([\d_]+)/)?.[1];
-    assert.ok(timeout);
-    assert.ok(Number(timeout.replaceAll('_', '')) > 120_000);
+    assert.doesNotMatch(source, /shellTimeoutMs:/);
+    assert.match(source, /toolTimeoutMs: 0/);
+  });
+
+  test('non-editable controls hide the caret without removing keyboard focus', () => {
+    const css = readFileSync(new URL('../examples/web/styles.css', import.meta.url), 'utf8');
+    assert.match(css, /button, summary, \[role="button"\] \{ caret-color: transparent; user-select: none; \}/);
+    assert.match(css, /input, textarea, \[contenteditable\]:not\(\[contenteditable="false"\]\) \{ caret-color: auto; user-select: text; \}/);
+    assert.match(css, /\.session-rename\s*\{\s*cursor: text;/);
+    assert.match(css, /:focus-visible\s*\{ outline: 2px solid var\(--accent\)/);
   });
 
   test('acknowledgement rejects cross-site, non-JSON, unconfirmed and stale requests', async () => {

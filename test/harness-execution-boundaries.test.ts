@@ -20,14 +20,29 @@ for (const parallelToolCalls of [false, 'read-only'] as const) {
   });
 }
 
-test('process tools classify timeout and cancellation conservatively, not ordinary exit failure', () => {
+test('bash returns timeout errors while run_js retains uncertainty protection', () => {
   const tools = createAtomicTools({ workspace: process.cwd(), only: ['bash', 'run_js'] });
   assert.equal(tools.length, 2);
-  for (const tool of tools) {
+  assert.equal(tools.find(tool => tool.name === 'bash')!.outcomeUnknown, undefined);
+  for (const tool of tools.filter(tool => tool.name !== 'bash')) {
     assert.equal(tool.outcomeUnknown!({ timedOut: true }), true);
     assert.equal(tool.outcomeUnknown!({ aborted: true }), true);
     assert.equal(tool.outcomeUnknown!({ exitCode: 1, timedOut: false, aborted: false }), false);
   }
+});
+
+test('bash timeout returns an error to the model without blocking continuation', async () => {
+  const provider = new MockProvider([
+    toolCallTurn([{ name: 'bash', arguments: { command: 'node -e "setTimeout(() => {}, 5000)"', timeoutMs: 100 } }]),
+    textTurn('Inspect partial results before retrying.'),
+  ]);
+  const agent = new Agent({ provider, model: 'mock', toolTimeoutMs: 0,
+    tools: createAtomicTools({ workspace: process.cwd(), only: ['bash'] }) });
+  const result = await agent.runToCompletion('run tests');
+  assert.equal(result.finishReason, 'stop');
+  assert.equal(provider.callCount, 2);
+  assert.equal(agent.outcomeUnknown, false);
+  assert.ok(result.messages.some(message => message.role === 'tool' && message.isError && message.content.includes('timed out')));
 });
 
 for (const parallelToolCalls of [false, 'read-only'] as const) {

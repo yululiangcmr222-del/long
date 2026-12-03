@@ -1066,6 +1066,8 @@ kbd { font: 10px/1.5 inherit; opacity: .65; white-space: nowrap; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .running-indicator::before { animation: none; } }
 @media (hover: none) { .session .row-menu > summary, .project-menu > summary { opacity: 1; } }
+button, summary, [role="button"] { caret-color: transparent; user-select: none; }
+input, textarea, [contenteditable]:not([contenteditable="false"]) { caret-color: auto; user-select: text; }
 .project-sessions > summary { display: flex; align-items: center; gap: 8px; padding: 9px 32px 9px 10px; cursor: pointer; font-size: 13px; font-weight: 400; list-style: none; border-radius: 7px; }
 .project-sessions > summary::-webkit-details-marker { display: none; }
 .project-sessions > summary::before { content: ''; width: 14px; height: 12px; flex: none; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14'%3E%3Cpath d='M1 4V2a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4h14' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") center / contain no-repeat; }
@@ -1221,6 +1223,7 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
 }
 
 .session-rename {
+  cursor: text;
   width: 100%;
   font: inherit;
   font-size: 13px;

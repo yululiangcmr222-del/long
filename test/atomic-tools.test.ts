@@ -194,6 +194,8 @@ describe('shell', () => {
   test('describes the actual platform shell rather than implying PowerShell', () => {
     const shell = createAtomicTools().find((tool) => tool.name === 'bash')!;
     assert.match(shell.description, /Always Bash/);
+    assert.match(JSON.stringify(shell.parameters), /no default timeout/);
+    assert.match(JSON.stringify(shell.parameters), /2147483647/);
     assert.ok(!JSON.stringify(shell.parameters).includes('Get-PSDrive'));
   });
 
@@ -228,8 +230,8 @@ describe('shell', () => {
       context,
     );
     assert.equal(result.isError, true);
-    assert.equal(result.outcomeUnknown, true);
-    const payload = JSON.parse(result.content) as { timedOut: boolean; stdout: string };
+    assert.notEqual(result.outcomeUnknown, true);
+    const payload = JSON.parse(result.content.slice(result.content.indexOf('{'))) as { timedOut: boolean; stdout: string };
     assert.equal(payload.timedOut, true);
     assert.doesNotMatch(payload.stdout, /late/);
     assert.ok(Date.now() - started < 4000, 'the timeout must kill the process, not wait for it');

@@ -28,8 +28,11 @@ for (const kind of ['bash', 'run_js']) {
       }
       assert.ok(ready, 'child must actually start before cancellation');
       controller.abort();
-      const result = await pending as { aborted: boolean };
-      assert.equal(result.aborted, true);
+      if (kind === 'bash') await assert.rejects(async () => await pending, /"aborted":true/);
+      else {
+        const result = await pending as { aborted: boolean };
+        assert.equal(result.aborted, true);
+      }
       await writeFile(join(directory, 'go'), 'yes');
       await delay(1400);
       await assert.rejects(access(join(directory, 'late')));
