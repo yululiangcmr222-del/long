@@ -56,6 +56,8 @@ Long 面向单用户、可信项目使用，不是操作系统级沙箱。Bash �
 
 欢迎通过 [Issues](https://github.com/yululiangcmr222-del/long/issues) 提交可复现的问题、模型兼容性反馈或功能建议，也欢迎提交 Pull Request。反馈时请注明操作系统、Node.js 版本和模型服务，不要提交密钥。
 
+近期成果见[阶段进展与真实项目实践](docs/progress-and-practice.md)：整理 Long 自身迭代与三个经提交记录、会话交叉核对的匿名案例，并注明验证范围。
+
 参与开发请阅读[贡献指南](CONTRIBUTING.md)。仓库维护者可参考[项目发布与曝光清单](docs/publishing.md)，配置 GitHub Topics、项目介绍页和演示内容。
 
 ## 许可证
