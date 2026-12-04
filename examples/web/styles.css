@@ -638,6 +638,10 @@ body {
 }
 
 .notice {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   font-size: 12.5px;
   color: var(--muted);
   border: 1px dashed var(--border);
