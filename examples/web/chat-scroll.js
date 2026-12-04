@@ -96,6 +96,7 @@ export function createChatScroll(container, jump) {
   observe();
   return {
     get following() { return follow; },
+    pause,
     beginTurn(element) {
       anchor = element;
       follow = true;

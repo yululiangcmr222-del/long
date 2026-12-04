@@ -10,6 +10,7 @@ import { renderMarkdown } from './markdown.js';
 import { updateMarkdown } from './update-markdown.js';
 import { initSidebarResize } from './sidebar-resize.js';
 import { createChatScroll } from './chat-scroll.js';
+import { createConversationOutline } from './conversation-outline.js';
 import { bindFileMentions } from './file-mentions.js';
 import { bindImagePreview } from './image-preview.js';
 import { finishActivity } from './finish-activity.js';
@@ -984,6 +985,7 @@ function bindEvents() {
   dom.sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
   document.getElementById('sidebar-close').addEventListener('click', () => setSidebarOpen(false));
   chatScroll = createChatScroll(dom.messages, dom.jumpBottom);
+  createConversationOutline(dom.messages, chatScroll);
   bindImagePreview(document, document.getElementById('image-preview-dialog'));
   dom.jumpBottom.addEventListener('click', () => chatScroll.latest());
   document.addEventListener('keydown', (event) => {

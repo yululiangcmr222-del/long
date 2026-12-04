@@ -1,0 +1,34 @@
+.outline-toggle { position: absolute; top: 58px; right: 16px; bottom: 160px; z-index: 7; display: flex; flex-direction: column; align-items: center; justify-content: space-around; gap: 4px; width: 18px; height: auto; padding: 8px 0; overflow: hidden; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--muted); }
+.outline-toggle { touch-action: none; cursor: pointer; user-select: none; }
+.outline-toggle[hidden] { display: none; }
+.outline-toggle::before { content: ''; position: absolute; top: 8px; bottom: 8px; left: 8px; width: 1px; background: var(--border); }
+.outline-toggle:hover, .outline-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--surface-strong) 65%, transparent); }
+.outline-progress { position: absolute; left: 7px; width: 3px; height: 28px; border-radius: 3px; background: var(--accent); pointer-events: none; z-index: 1; }
+.outline-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.outline-toggle:hover::before, .outline-toggle:focus-visible::before { width: 3px; left: 7px; background: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.outline-toggle:hover .outline-progress, .outline-toggle:focus-visible .outline-progress { width: 5px; left: 6px; }
+.outline-rail-hint { position: absolute; z-index: 8; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--muted); box-shadow: 0 2px 8px rgb(0 0 0 / 6%); font-size: 11px; white-space: nowrap; pointer-events: none; visibility: hidden; }
+.outline-toggle:not([hidden]):hover + .outline-rail-hint, .outline-toggle:not([hidden]):focus-visible + .outline-rail-hint { visibility: visible; }
+.outline-tick { width: 7px; height: 1px; min-height: 1px; flex-shrink: 1; background: var(--muted); opacity: .28; pointer-events: none; }
+#conversation-outline { position: absolute; top: 58px; right: 34px; bottom: 16px; width: 280px; z-index: 6; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); }
+#conversation-outline[hidden] { display: none; }
+.outline-heading { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 6px 34px; color: var(--muted); font-size: 11px; }
+.outline-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; box-shadow: none; color: var(--muted); }
+.outline-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 20px 4px; scrollbar-width: none; }
+.outline-list::-webkit-scrollbar { display: none; }
+.outline-list button { position: relative; display: flex; align-items: baseline; gap: 6px; width: 100%; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1.65; padding: 5px 4px; text-align: left; cursor: pointer; }
+.outline-marker { width: 20px; flex: none; text-align: center; color: var(--muted); font-size: 10px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.outline-label { min-width: 0; overflow-wrap: anywhere; }
+.outline-list .outline-question { margin-top: 9px; padding-top: 9px; color: var(--text); font-weight: 550; }
+.outline-question::before { content: ''; position: absolute; top: 0; left: 30px; right: 4px; border-top: 1px solid var(--border); }
+.outline-list .outline-question:first-child { margin-top: 0; }
+.outline-question:first-child::before { display: none; }
+.outline-question .outline-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.outline-list .outline-h2 .outline-label { padding-left: 8px; }
+.outline-list .outline-h3 .outline-label { padding-left: 16px; font-size: 11px; }
+.outline-section + .outline-section .outline-marker { visibility: hidden; }
+.outline-list .outline-div .outline-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-list button:hover { background: var(--surface-strong); }
+.outline-list button[aria-current] { color: var(--accent); background: var(--accent-soft); }
+.outline-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#conversation-outline { width: min(280px, calc(100% - 52px)); box-shadow: -8px 0 24px rgb(0 0 0 / 8%); }
