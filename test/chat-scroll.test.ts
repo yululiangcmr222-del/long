@@ -13,7 +13,7 @@ test('turn spacer fills only the space needed to align the prompt', () => {
 });
 
 test('prompt anchors until output fills the viewport; manual scrolling pauses following', () => {
-  const source = readFileSync(new URL('../examples/web/chat-scroll.js', import.meta.url), 'utf8').replaceAll('export ', '');
+  const source = readFileSync(new URL('../examples/web/chat-scroll.js', import.meta.url), 'utf8').replaceAll('export ', '').replace(/^import .*;\n/m, '');
   let bottom = 1150;
   const listeners = new Map<string, (event: any) => void>();
   const container = {
@@ -25,7 +25,7 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   const anchor = { isConnected: true, getBoundingClientRect: () => ({ top: 1000 - container.scrollTop }) };
   const jump = { hidden: true };
   const controller = runInNewContext(`${source}\ncreateChatScroll(container, jump);`, {
-    container, jump, getComputedStyle: () => ({ paddingBottom: '0', marginBottom: '0' }),
+    container, jump, startScrollDiagnostics: () => null, getComputedStyle: () => ({ paddingBottom: '0', marginBottom: '0' }),
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} },
   });

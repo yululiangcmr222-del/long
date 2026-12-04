@@ -1,3 +1,5 @@
+import { startScrollDiagnostics } from './scroll-diagnostics.js';
+
 export function turnSpacer(anchorTop, contentBottom, viewportHeight) {
   return Math.max(0, Math.ceil(Math.max(0, anchorTop - 16) + viewportHeight - contentBottom));
 }
@@ -9,6 +11,7 @@ export function createChatScroll(container, jump) {
   let previousTop = container.scrollTop;
   let frame = 0;
   let padding = 0;
+  const diagnose = startScrollDiagnostics(container, () => ({ follow, pendingAnchor, padding, anchored: !!anchor }));
   const basePadding = parseFloat(getComputedStyle(container).paddingBottom) || 0;
   const topOf = (element) => element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
   const contentBottom = () => {
@@ -22,11 +25,13 @@ export function createChatScroll(container, jump) {
     const bottom = contentBottom();
     const nextPadding = anchor ? turnSpacer(topOf(anchor), bottom, container.clientHeight) : 0;
     if (nextPadding !== padding) {
+      diagnose?.('spacer', { from: padding, to: nextPadding, top: container.scrollTop });
       padding = nextPadding;
       container.style.setProperty('--turn-spacer', `${padding}px`);
     }
     // Catch manual scrolling before a delayed scroll event or streaming paint overwrites it.
     if (container.scrollTop < previousTop - 1) { follow = false; pendingAnchor = false; }
+    const beforeTop = container.scrollTop;
     if (pendingAnchor && anchor) {
       container.scrollTop = Math.max(0, topOf(anchor) - 16);
       pendingAnchor = false;
@@ -34,6 +39,7 @@ export function createChatScroll(container, jump) {
       // Keep the prompt at the top until real output fills the viewport.
       container.scrollTop = Math.max(0, anchor ? topOf(anchor) - 16 : 0, bottom - container.clientHeight);
     }
+    if (container.scrollTop !== beforeTop) diagnose?.('program-scroll', { from: beforeTop, to: container.scrollTop, follow, bottom });
     previousTop = container.scrollTop;
     jump.hidden = bottom - container.scrollTop - container.clientHeight < 32;
   };
@@ -41,6 +47,7 @@ export function createChatScroll(container, jump) {
     if (!frame) frame = requestAnimationFrame(paint);
   };
   const reset = (following = true) => {
+    diagnose?.('reset', { following });
     anchor = null;
     pendingAnchor = false;
     follow = following;
