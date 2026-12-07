@@ -1,4 +1,23 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+
+/** Bound pipe draining after exit or a termination request, not command runtime. */
+export function watchProcessClose(child: ChildProcess, onUnconfirmed: () => void): { arm: () => void; dispose: () => void } {
+  let timer: NodeJS.Timeout | undefined;
+  const arm = () => {
+    timer ??= setTimeout(() => {
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      onUnconfirmed();
+    }, 5000);
+  };
+  child.once('exit', arm);
+  return {
+    arm,
+    dispose() { clearTimeout(timer); child.removeListener('exit', arm); },
+  };
+}
 
 /** POSIX children must be spawned with detached:true to own a process group.
  * This is best-effort tree termination, not containment of escaped descendants.

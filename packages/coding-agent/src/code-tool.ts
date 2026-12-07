@@ -13,7 +13,7 @@
  *   a shell
  */
 import { spawn } from 'node:child_process';
-import { killProcessTree } from './process-control.ts';
+import { killProcessTree, watchProcessClose } from './process-control.ts';
 import type { ToolDefinition } from '@long/agent-core';
 import { defineTool } from '@long/agent-core';
 
@@ -34,6 +34,7 @@ export interface CodeRunResult {
   exitCode: number | null;
   timedOut: boolean;
   aborted?: boolean;
+  outcomeUnknown?: boolean;
   durationMs: number;
 }
 
@@ -106,7 +107,11 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
     let stderr = '';
     let timedOut = false;
     let aborted = false;
-    const onAbort = () => { aborted = true; killProcessTree(child.pid); };
+    const closing = watchProcessClose(child, () => finish(child.exitCode, {
+      ok: false, outcomeUnknown: true,
+      error: { name: 'CleanupTimeout', message: 'Process cleanup could not be confirmed within 5000ms; background work may remain.' },
+    }));
+    const onAbort = () => { aborted = true; killProcessTree(child.pid); closing.arm(); };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
     let settled = false;
@@ -115,11 +120,13 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
     const timer = setTimeout(() => {
       timedOut = true;
       killProcessTree(child.pid);
+      closing.arm();
     }, options.timeoutMs);
 
     function finish(exitCode: number | null, extra?: Partial<CodeRunResult>): void {
       if (settled) return;
       settled = true;
+      closing.dispose();
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
 
@@ -183,8 +190,8 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
   return defineTool({
     name: 'run_js',
     outcomeUnknown: (value) => {
-      const result = value as { timedOut?: boolean; aborted?: boolean };
-      return result.timedOut === true || result.aborted === true;
+      const result = value as CodeRunResult;
+      return result.timedOut === true || result.aborted === true || result.outcomeUnknown === true;
     },
     description: [
       'Run JavaScript in a fresh Node process and return its result. This single tool can do anything the other tools do:',
@@ -226,7 +233,7 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
         memoryMb,
         signal: context.signal,
       });
-      if (result.timedOut) {
+      if (result.timedOut && !result.outcomeUnknown) {
         return { ok: false, timedOut: true, durationMs: result.durationMs, stderr: result.stderr, logs: result.logs };
       }
       return result;

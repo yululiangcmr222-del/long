@@ -467,10 +467,22 @@ export class Agent {
     if (this.unsafeOutcome) {
       return { call, content: 'Not executed: a previous tool outcome is unknown.', isError: true, durationMs: 0 };
     }
+    const startedAt = Date.now();
     const controller = new AbortController();
-    const forwardAbort = () => controller.abort(signal?.reason);
+    let cancelTimer: NodeJS.Timeout | undefined;
+    let resolveCancellation!: (result: ToolResult) => void;
+    const cancellation = new Promise<ToolResult>(resolve => { resolveCancellation = resolve; });
+    const forwardAbort = () => {
+      controller.abort(signal?.reason);
+      // Allow process tools to finish their 5s cleanup before abandoning an uncooperative tool.
+      cancelTimer ??= setTimeout(() => {
+        this.unsafeOutcome = true;
+        resolveCancellation({ call, content: `Tool "${call.name}" did not settle within 10000ms of cancellation. Execution outcome is unknown; side effects may still be running.`,
+          isError: true, outcomeUnknown: true, durationMs: Date.now() - startedAt });
+      }, 10000);
+    };
     if (signal !== undefined) {
-      if (signal.aborted) controller.abort(signal.reason);
+      if (signal.aborted) forwardAbort();
       else signal.addEventListener('abort', forwardAbort, { once: true });
     }
 
@@ -497,11 +509,12 @@ export class Agent {
           isError: true,
           durationMs: 0,
         }));
-      const result = timeoutMs > 0 ? await Promise.race([execution, timeout]) : await execution;
+      const result = await Promise.race([execution, cancellation, timeout]);
       if (result.outcomeUnknown) this.unsafeOutcome = true;
       return result;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(cancelTimer);
       signal?.removeEventListener('abort', forwardAbort);
     }
   }

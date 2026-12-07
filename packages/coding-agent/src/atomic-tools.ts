@@ -17,7 +17,7 @@
  */
 import { spawn } from 'node:child_process';
 import { resolveBash } from './bash-path.ts';
-import { killProcessTree } from './process-control.ts';
+import { killProcessTree, watchProcessClose } from './process-control.ts';
 import { existsSync, mkdtempSync, openSync, writeSync, closeSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
@@ -78,6 +78,7 @@ export interface ShellResult {
   stderrTruncated: boolean;
   timedOut: boolean;
   aborted?: boolean;
+  outcomeUnknown?: boolean;
   outputFile?: string;
   outputFileTruncated?: boolean;
   warning?: string;
@@ -530,6 +531,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
+        outcomeUnknown: (value) => (value as ShellResult).outcomeUnknown === true,
         renderForModel: (value) => {
           const result = value as ShellResult;
           const status = [
@@ -570,7 +572,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           const cwd = await safePath(args.cwd ?? '.');
           const timeoutMs = args.timeoutMs ?? shellTimeoutMs;
           const result = await runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
-          if (result.timedOut || result.aborted) throw new Error(JSON.stringify(result));
+          if (!result.outcomeUnknown && (result.timedOut || result.aborted)) throw new Error(JSON.stringify(result));
           return result;
         },
       }),
@@ -812,18 +814,24 @@ export function runShell(
     let timedOut = false;
     let settled = false;
     let aborted = false;
-    const onAbort = () => { aborted = true; killProcessTree(child.pid); };
+    const closing = watchProcessClose(child, () => finish(child.exitCode, {
+      outcomeUnknown: true,
+      warning: 'Process cleanup could not be confirmed within 5000ms; output is incomplete and background work may remain. Inspect processes and side effects before continuing.',
+    }));
+    const onAbort = () => { aborted = true; killProcessTree(child.pid); closing.arm(); };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
 
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
       timedOut = true;
       killProcessTree(child.pid);
+      closing.arm();
     }, options.timeoutMs);
 
     function finish(exitCode: number | null, extra?: Record<string, unknown>): void {
       if (settled) return;
       settled = true;
+      closing.dispose();
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
       stdout = truncateBytes(stdout + decoders.stdout.end(), previewBytes);
@@ -841,7 +849,8 @@ export function runShell(
         catch (error) { outputError = `Temporary output cleanup failed: ${String(error)}`; }
       }
       const warning = [
-        timedOut ? 'Command timed out; the shell has exited after a termination request, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.' : '',
+        typeof extra?.warning === 'string' ? extra.warning : '',
+        timedOut ? 'Command timed out; termination was requested, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.' : '',
         aborted ? 'Command aborted; results are incomplete.' : '',
         exitCode !== 0 ? `Command exited with code ${exitCode}; inspect stderr.` : '',
         truncated ? 'Output is a head/tail preview; read outputFile for details.' : '',
@@ -849,7 +858,6 @@ export function runShell(
         outputError ? `Could not save complete output: ${outputError}` : '',
       ].filter(Boolean).join(' ');
       resolvePromise({
-        ...(warning ? { warning } : {}),
         ...(truncated || outputError ? { outputFile, outputFileTruncated } : {}),
         command,
         cwd: options.cwd,
@@ -861,10 +869,12 @@ export function runShell(
         timedOut,
         aborted,
         ...extra,
+        ...(warning ? { warning } : {}),
       });
     }
 
     function capture(stream: 'stdout' | 'stderr', chunk: Buffer): void {
+      if (settled) return;
       // shortcut: cap persisted output at 16 MiB; use explicit redirection for larger exports.
       const remaining = Math.max(0, 16 * 1024 * 1024 - savedBytes);
       const saved = chunk.subarray(0, remaining);

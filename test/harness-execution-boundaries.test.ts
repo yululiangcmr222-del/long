@@ -23,7 +23,9 @@ for (const parallelToolCalls of [false, 'read-only'] as const) {
 test('bash returns timeout errors while run_js retains uncertainty protection', () => {
   const tools = createAtomicTools({ workspace: process.cwd(), only: ['bash', 'run_js'] });
   assert.equal(tools.length, 2);
-  assert.equal(tools.find(tool => tool.name === 'bash')!.outcomeUnknown, undefined);
+  const bash = tools.find(tool => tool.name === 'bash')!;
+  assert.equal(bash.outcomeUnknown!({ timedOut: true }), false);
+  assert.equal(bash.outcomeUnknown!({ outcomeUnknown: true }), true);
   for (const tool of tools.filter(tool => tool.name !== 'bash')) {
     assert.equal(tool.outcomeUnknown!({ timedOut: true }), true);
     assert.equal(tool.outcomeUnknown!({ aborted: true }), true);
