@@ -47,6 +47,12 @@ export interface AssistantMessage {
   content: string;
   /** Streamed reasoning text, when the provider exposes it (e.g. deepseek-reasoner). */
   reasoning?: string;
+  /** Route/model that emitted replayable reasoning_content; absent on legacy history. */
+  reasoningSource?: string;
+  /** Canonical portion when display reasoning also contains non-replayable deltas. */
+  replayReasoning?: string;
+  reasoningField?: 'reasoning' | 'reasoning_text';
+  reasoningDetails?: JsonObject[];
   toolCalls: ToolCall[];
 }
 

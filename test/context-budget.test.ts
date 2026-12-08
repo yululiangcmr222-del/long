@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { estimateContextBudget } from '../examples/context-budget.ts';
 
+test('counts the structured replay payload without double counting display reasoning', () => {
+  const msg = { role: 'assistant', content: '', toolCalls: [] } as const;
+  const base = { ...msg, reasoningSource: 'route', toolCalls: [] };
+  const details = [{ type: 'reasoning.encrypted', data: 'x'.repeat(120000) }];
+  const tokens = estimateContextBudget([base], []).estimatedInputTokens;
+  assert.equal(estimateContextBudget([{ ...base, reasoningDetails: details, reasoning: 'display' }], [], {}, 'route').estimatedInputTokens,
+    tokens + Math.ceil(Buffer.byteLength(JSON.stringify(details)) / 3));
+  assert.equal(estimateContextBudget([{ ...base, reasoning: 'display', replayReasoning: 'abc' }], [], {}, 'route').estimatedInputTokens, tokens + 1);
+});
+
 test('estimates saved context separately from configured output reserve', () => {
   const base = estimateContextBudget([{ role: 'system', content: '项目约定' }], []);
   const budget = estimateContextBudget([

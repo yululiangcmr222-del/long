@@ -1,4 +1,4 @@
-import type { Message, ToolSpec } from '@long/ai';
+import { replayPayload, type Message, type ToolSpec } from '@long/ai';
 
 // A tokenizer-independent approximation, not a provider usage report. Image
 // billing depends on model and dimensions; do not count the base64 payload as text.
@@ -9,13 +9,15 @@ export function estimateContextBudget(
   messages: readonly Message[],
   tools: readonly ToolSpec[],
   limits: { contextWindow?: number; maxOutputTokens?: number } = {},
+  replaySource?: string,
 ) {
   let imageCount = 0;
   let estimatedInputTokens = tools.length ? estimateText(JSON.stringify(tools)) : 0;
   for (const message of messages) {
     estimatedInputTokens += 4 + estimateText(message.role === 'tool' ? message.modelContent ?? message.content : message.content);
     if (message.role === 'assistant') {
-      if (message.reasoning) estimatedInputTokens += estimateText(message.reasoning);
+      const reasoning = replayPayload(message, replaySource);
+      if (reasoning) estimatedInputTokens += estimateText(typeof reasoning === 'string' ? reasoning : JSON.stringify(reasoning));
       for (const call of message.toolCalls) {
         estimatedInputTokens += 4 + estimateText(call.id) + estimateText(call.name) + estimateText(call.rawArguments);
       }

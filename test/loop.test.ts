@@ -374,9 +374,41 @@ describe('Agent: tool calling', () => {
     assert.equal(provider.requests[1]!.extra?.['max_tokens'], 8192);
     assert.match(String(provider.requests[1]!.messages.at(-1)?.content), /禁止调用工具/);
     assert.ok(provider.requests[1]!.signal);
-    assert.deepEqual(result.messages.slice(0, -1), provider.requests[1]!.messages);
-    const notice = result.messages.at(-2);
-    assert.ok(notice?.role === 'user' && notice.internal);
+    assert.deepEqual(result.messages.slice(0, -1), provider.requests[1]!.messages.slice(0, -1));
+    assert.equal(result.messages.some(m => m.role === 'user' && m.internal), false);
+  });
+
+  test('continuation drops expired internal budget notices but keeps reports and user messages', async () => {
+    const provider = new MockProvider([
+      toolCallTurn([{ id: 'first', name: 'search', arguments: { query: 'first' } }]),
+      textTurn('Progress report'),
+      toolCallTurn([{ id: 'second', name: 'search', arguments: { query: 'next' } }]),
+      textTurn('Next report'),
+    ]);
+    const agent = new Agent({ provider, model: 'mock', tools: [searchTool], maxSteps: 2, summarizeAtLimit: true });
+    await agent.runToCompletion('investigate');
+    const notice = provider.requests[1]!.messages.at(-1)!;
+    assert.ok(notice.role === 'user' && notice.internal);
+    await agent.runToCompletion('continue');
+    assert.ok(provider.requests[2]!.tools?.some(tool => tool.name === 'search'));
+    assert.equal(provider.requests[2]!.messages.some(m => m.role === 'user' && m.internal), false);
+    assert.ok(provider.requests[2]!.messages.some(m => m.content === 'Progress report'));
+
+    const restoredProvider = new MockProvider([textTurn('Resumed')]);
+    const restored = new Agent({ provider: restoredProvider, model: 'mock', tools: [searchTool] });
+    restored.push(
+      { role: 'user', content: 'original request' }, notice,
+      { role: 'assistant', content: 'Saved report', toolCalls: [] },
+      { role: 'user', content: notice.content },
+      { role: 'user', internal: true, content: 'Other internal instruction' },
+    );
+    await restored.runToCompletion('continue');
+    const messages = restoredProvider.requests[0]!.messages;
+    assert.equal(messages.filter(m => m.content === notice.content).length, 1);
+    assert.ok(messages.some(m => m.role === 'user' && !m.internal && m.content === notice.content));
+    assert.ok(messages.some(m => m.content === 'Saved report'));
+    assert.ok(messages.some(m => m.content === 'Other internal instruction'));
+    assert.ok(restored.history.includes(notice)); // Imported audit history is not destroyed.
   });
 
   test('summary sends only the configured token-limit field', async () => {

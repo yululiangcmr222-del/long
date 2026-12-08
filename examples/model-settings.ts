@@ -14,6 +14,8 @@ export interface ModelConfig {
 }
 export interface ProviderConfig {
   id: string; name: string; api: 'openai-completions'; baseUrl: string;
+  replayReasoningContent?: boolean;
+  requireEmptyReasoningContent?: boolean;
   apiKey: string; apiKeyEnv: string; models: ModelConfig[];
 }
 export interface ModelCatalog { version: 2; providers: ProviderConfig[]; defaultModel: string }
@@ -107,6 +109,10 @@ function normalize(input: unknown, previous?: ModelCatalog): ModelCatalog {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Base URL 仅接受无凭证、查询参数和片段的 HTTP(S) 地址。');
     const baseUrl = url.toString().replace(/\/+$/, '');
     const old = previous?.providers.find((entry) => entry.id === id && entry.baseUrl === baseUrl);
+    const replay = p['replayReasoningContent'] === undefined ? old?.replayReasoningContent : p['replayReasoningContent'];
+    if (replay !== undefined && typeof replay !== 'boolean') throw new Error('replayReasoningContent 必须为布尔值。');
+    const empty = p['requireEmptyReasoningContent'] === undefined ? old?.requireEmptyReasoningContent : p['requireEmptyReasoningContent'];
+    if (empty !== undefined && typeof empty !== 'boolean') throw new Error('requireEmptyReasoningContent 必须为布尔值。');
     let apiKey = old?.apiKey ?? '';
     if (p['apiKey'] !== undefined) {
       if (typeof p['apiKey'] !== 'string' || /[\x00-\x1f]/.test(p['apiKey']) || p['apiKey'].length > 8192) throw new Error('API Key 格式无效。');
@@ -136,7 +142,7 @@ function normalize(input: unknown, previous?: ModelCatalog): ModelCatalog {
       }
       return model;
     });
-    return { id, name: text(p['name'] ?? id, 'Provider 名称'), api: 'openai-completions', baseUrl, apiKey, apiKeyEnv, models };
+    return { id, name: text(p['name'] ?? id, 'Provider 名称'), api: 'openai-completions', baseUrl, apiKey, apiKeyEnv, models, ...(replay === false ? { replayReasoningContent: false } : {}), ...(empty !== undefined ? { requireEmptyReasoningContent: empty } : {}) };
   });
   if (providers.every((p) => p.models.length === 0)) {
     if (data['defaultModel'] !== '') throw new Error('无模型时默认模型必须为空。');

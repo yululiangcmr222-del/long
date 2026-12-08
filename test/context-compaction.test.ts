@@ -1,7 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ChatRequest, LLMProvider, Message } from '@long/ai';
+import { Agent } from '@long/agent-core';
+import { OpenAICompatibleProvider, type ChatRequest, type LLMProvider, type Message } from '@long/ai';
 import { compactingProvider, cutContext, projectContext } from '../examples/context-compaction.ts';
+
+test('legacy budget notice keeps saved compaction offsets and tool pairs intact', async () => {
+  const requests: ChatRequest[] = [];
+  const provider: LLMProvider = { name: 'test', async *stream(request) {
+    requests.push(request);
+    yield { type: 'text-delta', text: 'report' };
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const old = new Agent({ provider, model: 'test', maxSteps: 1, summarizeAtLimit: true });
+  await old.runToCompletion('old task');
+  const notice = requests[0]!.messages.at(-1)!;
+  requests.length = 0;
+  const agent = new Agent({ model: 'test', provider: compactingProvider(provider, {
+    record: { firstKept: 2, summary: 'old summary', tokensBefore: 100 },
+    commit: async () => { assert.fail('unexpected compaction'); },
+  }) });
+  agent.push({ role: 'user', content: 'old task' }, notice,
+    { role: 'assistant', content: '', toolCalls: [{ id: 'read1', name: 'read', arguments: {}, rawArguments: '{}' }] },
+    { role: 'tool', toolCallId: 'read1', toolName: 'read', content: 'evidence', isError: false });
+  await agent.runToCompletion('continue');
+  assert.equal(requests[0]!.messages[1]!.role, 'assistant');
+  assert.equal(requests[0]!.messages[2]!.role, 'tool');
+  assert.equal(requests[0]!.messages.some(m => m.content === notice.content), false);
+  assert.ok(agent.history.includes(notice));
+});
 
 const history: Message[] = [
   { role: 'system', content: 'rules' },
@@ -49,6 +75,42 @@ test('failed summary or save prevents continuation without replacing history', a
     assert.equal(calls, 1);
     assert.equal(history[3]!.content.length, 150000);
   }
+});
+
+test('large reasoning from a different model or disabled route does not block a small request', async () => {
+  const baseUrl = 'https://example.test/v1';
+  const source = new OpenAICompatibleProvider({ baseUrl, apiKey: '' }).reasoningReplaySource('original')!;
+  for (const [model, replayReasoningContent] of [['other', true], ['original', false]] as const) {
+    let calls = 0;
+    const provider = new OpenAICompatibleProvider({ baseUrl, apiKey: '', replayReasoningContent, fetch: async (_url, init) => {
+      calls++;
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.messages[0].reasoning_details, undefined);
+      return new Response('data: [DONE]\n\n');
+    } });
+    const wrapped = compactingProvider(provider, { contextWindow: 8192, commit: async () => assert.fail('unexpected compaction') });
+    for await (const event of wrapped.stream({ model, messages: [
+      { role: 'assistant', content: 'ok', toolCalls: [], reasoningSource: source, reasoningDetails: [{ type: 'reasoning.encrypted', data: 'x'.repeat(120000) }] },
+      { role: 'user', content: 'continue' },
+    ] })) assert.notEqual(event.type, 'context-status');
+    assert.equal(calls, 1);
+  }
+});
+
+test('overflow after reasoning details does not compact or replay a partial response', async () => {
+  let calls = 0;
+  const provider: LLMProvider = { name: 'test', async *stream() {
+    calls++;
+    yield { type: 'reasoning-details', reasoningSource: 'route', details: [{ type: 'reasoning.summary', summary: 'partial' }] };
+    throw new Error('maximum context exceeded');
+  } };
+  const wrapped = compactingProvider(provider, { commit: async () => assert.fail('unexpected commit') });
+  const events: string[] = [];
+  await assert.rejects(async () => {
+    for await (const event of wrapped.stream({ model: 'test', messages: history })) events.push(event.type);
+  }, /maximum context exceeded/);
+  assert.deepEqual(events, ['reasoning-details']);
+  assert.equal(calls, 1);
 });
 
 test('overflow retries once after a committed summary and cancellation does not call provider', async () => {

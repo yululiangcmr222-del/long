@@ -5,6 +5,10 @@ import type { FinishReason, JsonObject, ToolCall, Usage } from './types.ts';
 export interface AssembledTurn {
   text: string;
   reasoning: string;
+  reasoningSource?: string;
+  replayReasoning?: string;
+  reasoningField?: 'reasoning' | 'reasoning_text';
+  reasoningDetails?: JsonObject[];
   toolCalls: ToolCall[];
   usage?: Usage;
   finishReason: FinishReason;
@@ -27,6 +31,15 @@ interface PartialCall {
 export class TurnAssembler {
   private text = '';
   private reasoning = '';
+  private reasoningSource: string | null | undefined;
+  private replayReasoning = '';
+  private reasoningField: AssembledTurn['reasoningField'];
+  private readonly details: JsonObject[] = [];
+
+  private noteSource(source: string): void {
+    if (this.reasoningSource === undefined) this.reasoningSource = source;
+    else if (this.reasoningSource !== source) this.reasoningSource = null;
+  }
   private readonly partialCalls = new Map<number, PartialCall>();
   private usage: Usage | undefined;
   private finishEvent: { reason: FinishReason; message?: string } | undefined;
@@ -37,7 +50,30 @@ export class TurnAssembler {
         this.text += event.text;
         return;
       case 'reasoning-delta':
+        if (event.reasoningSource) {
+          this.noteSource(event.reasoningSource);
+          // Prefer canonical reasoning_content when gateways mix it with display aliases.
+          if (!this.replayReasoning || (this.reasoningField && !event.reasoningField)) {
+            this.reasoningField = event.reasoningField;
+            this.replayReasoning = '';
+          }
+          if (this.reasoningField === event.reasoningField) this.replayReasoning += event.text;
+        }
         this.reasoning += event.text;
+        return;
+      case 'reasoning-details':
+        this.noteSource(event.reasoningSource);
+        for (const detail of event.details) {
+          const last = this.details.at(-1);
+          const key = detail.type === 'reasoning.text' ? 'text' : detail.type === 'reasoning.summary' ? 'summary' : undefined;
+          if (key && last && last.type === detail.type && typeof last[key] === 'string' && typeof detail[key] === 'string'
+              && (last.id == null || detail.id == null || last.id === detail.id)
+              && (last.index == null || detail.index == null || last.index === detail.index)) {
+            last[key] += detail[key];
+            if (!last.signature && typeof detail.signature === 'string' && detail.signature) last.signature = detail.signature;
+            for (const meta of ['id', 'index', 'format']) if (detail[meta] !== undefined) last[meta] ??= detail[meta];
+          } else this.details.push({ ...detail });
+        }
         return;
       case 'tool-call-delta': {
         const partial = this.partialCalls.get(event.index) ?? { arguments: '' };
@@ -73,6 +109,10 @@ export class TurnAssembler {
     return {
       text: this.text,
       reasoning: this.reasoning,
+      ...(this.reasoningSource ? { reasoningSource: this.reasoningSource } : {}),
+      ...(this.reasoningSource && this.reasoningField ? { reasoningField: this.reasoningField } : {}),
+      ...(this.reasoningSource && this.details.length ? { reasoningDetails: this.details } : {}),
+      ...(this.reasoningSource && this.replayReasoning !== this.reasoning ? { replayReasoning: this.replayReasoning } : {}),
       toolCalls,
       ...(this.usage ? { usage: this.usage } : {}),
       finishReason,

@@ -250,7 +250,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     defineTool({
       name: 'edit',
       description:
-        'Edit a file with exact replacements. Prefer edits[] to batch multiple changes to the SAME file. All matches refer to the original file; missing, ambiguous or overlapping matches fail before writing. Alternatively use oldText/newText/all for a single edit. Replacement text is literal. Prefer over rewriting files.',
+        'Edit a file with exact replacements. Prefer edits[] to batch multiple changes to the SAME file. All matches refer to the original file; missing, ambiguous or overlapping matches fail before writing. Alternatively use oldText/newText/all for a single edit. Matching ignores LF/CRLF differences; replacement line endings follow the matched region (or the file). Other replacement text is literal. Prefer over rewriting files.',
       parameters: {
         type: 'object',
         properties: {
@@ -286,19 +286,32 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         }
         const edits = args.edits ?? [{ oldText: args.oldText ?? '', newText: args.newText, all: args.all }];
         if (edits.length === 0) throw new Error('edits 不能为空。');
+        const normalized = original.replace(/\r\n/g, '\n');
+        // Map normalized UTF-16 offsets back to the original, preserving untouched bytes.
+        const offsets = new Uint32Array(normalized.length + 1);
+        for (let source = 0, target = 0; source < original.length; source++, target++) {
+          offsets[target] = source;
+          if (original[source] === '\r' && original[source + 1] === '\n') source++;
+        }
+        offsets[normalized.length] = original.length;
+        const fileEol = original.match(/\r?\n/)?.[0] ?? '\n';
         const spans: { start: number; end: number; text: string }[] = [];
         let occurrences = 0;
         for (const edit of edits) {
           if (!edit.oldText || typeof edit.newText !== 'string') throw new Error('必须提供非空 oldText 和 newText。');
-          const count = countOccurrences(original, edit.oldText);
+          const oldText = edit.oldText.replace(/\r\n/g, '\n');
+          const count = countOccurrences(normalized, oldText);
           if (count === 0) throw new Error('未找到要替换的文本，请先 read 确认内容。');
           if (count > 1 && edit.all !== true) throw new Error(`文本出现 ${count} 次，请提供更长的上下文，或设置 all=true。`);
           occurrences += count;
-          let start = original.indexOf(edit.oldText);
+          let start = normalized.indexOf(oldText);
           while (start !== -1) {
-            spans.push({ start, end: start + edit.oldText.length, text: edit.newText });
+            const rawStart = offsets[start]!;
+            const rawEnd = offsets[start + oldText.length]!;
+            const eol = original.slice(rawStart, rawEnd).match(/\r?\n/)?.[0] ?? fileEol;
+            spans.push({ start: rawStart, end: rawEnd, text: edit.newText.replace(/\r?\n/g, eol) });
             if (!edit.all) break;
-            start = original.indexOf(edit.oldText, start + edit.oldText.length);
+            start = normalized.indexOf(oldText, start + oldText.length);
           }
         }
         spans.sort((a, b) => a.start - b.start);

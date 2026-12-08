@@ -236,7 +236,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   function connectionFor(config: import('./model-settings.ts').ProviderConfig): LLMProvider {
     const apiKey = settings.credential(config);
     if (forceDemo || (!apiKey && config.baseUrl === 'https://api.openai.com/v1')) return createDemoProvider();
-    return new OpenAICompatibleProvider({ baseUrl: config.baseUrl, apiKey });
+    return new OpenAICompatibleProvider({ baseUrl: config.baseUrl, providerId: config.id, ...(config.requireEmptyReasoningContent !== undefined ? { requireEmptyReasoningContent: config.requireEmptyReasoningContent } : {}), replayReasoningContent: config.replayReasoningContent ?? true, apiKey });
   }
 
   const agents = new Map<string, Agent>();
@@ -278,6 +278,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         projectContext([{ role: 'system', content: systemFor(workspace) + context }, ...session.messages.filter((message) => message.role !== 'system')], session.compaction),
         toolsFor(workspace).map(({ name, description, parameters }) => ({ name, description, parameters })),
         selected?.model,
+        (selected ? connectionFor(selected.provider) : provider).reasoningReplaySource?.(selected?.model.id ?? session.model ?? model),
       );
     } catch {
       return null;

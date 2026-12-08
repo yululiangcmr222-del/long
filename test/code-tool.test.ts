@@ -92,6 +92,7 @@ describe('run_js', () => {
     assert.equal(payload.error?.name, 'Error');
     assert.match(payload.error?.message ?? '', /boom/);
     assert.equal(payload.exitCode, 0);
+    assert.equal(result.isError, true);
   });
 
   test('reports a syntax error from the child process', async () => {
@@ -100,6 +101,24 @@ describe('run_js', () => {
     assert.equal(payload.ok, false);
     assert.notEqual(payload.exitCode, 0);
     assert.match(result.content, /SyntaxError|Unexpected|error/i);
+    assert.equal(result.isError, true);
+  });
+
+  test('marks a JS syntax error from a real newline in a string literal as an error result', async () => {
+    // Regression: a literal LF inside a JS string literal makes the child throw
+    // SyntaxError. runCode returns ok:false (not a throw), so the tool must
+    // surface it via isError. The structured content must be preserved.
+    const code = 'const s = "a\nb"; return s;';
+    const result = await registry.execute(call('run_js', { code }), context);
+    const payload = JSON.parse(result.content) as CodeEnvelope;
+    assert.equal(payload.ok, false);
+    assert.match(result.content, /SyntaxError/);
+    assert.equal(result.isError, true);
+  });
+
+  test('keeps a successful computation as a non-error result', async () => {
+    const result = await registry.execute(call('run_js', { code: 'return 6 * 7;' }), context);
+    assert.equal(result.isError, false);
   });
 
   test('kills code that exceeds the timeout', async () => {

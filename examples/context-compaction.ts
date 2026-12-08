@@ -22,11 +22,11 @@ export function projectContext(messages: readonly Message[], record?: Compaction
   ];
 }
 
-export function cutContext(messages: readonly Message[], keepTokens = 20_000): number {
+export function cutContext(messages: readonly Message[], keepTokens = 20_000, replaySource?: string): number {
   let tokens = 0;
   let cut = messages.length;
   for (let index = messages.length - 1; index >= 0; index--) {
-    tokens += estimateContextBudget([messages[index]!], []).estimatedInputTokens;
+    tokens += estimateContextBudget([messages[index]!], [], {}, replaySource).estimatedInputTokens;
     if (messages[index]!.role === 'user' || messages[index]!.role === 'assistant') cut = index;
     if (tokens >= keepTokens && cut < messages.length) break;
   }
@@ -39,25 +39,26 @@ export function compactingProvider(provider: LLMProvider, options: {
   commit: (record: CompactionRecord, messages: readonly Message[]) => Promise<void>;
 }): LLMProvider {
   let record = options.record;
-  let lastUsage: { tokens: number; count: number } | undefined;
+  let lastUsage: { model: string; tokens: number; count: number } | undefined;
   return {
     name: provider.name,
     async *stream(request: ChatRequest) {
       request.signal?.throwIfAborted();
+      const replaySource = provider.reasoningReplaySource?.(request.model);
       const window = estimateContextBudget([], [], options).contextWindow!;
       // Small models must still have room for a normal turn and a compressible prefix.
       const reserve = Math.min(16_384, Math.floor(window / 4));
       const keep = Math.min(20_000, Math.floor((window - reserve) / 2));
       let projected = projectContext(request.messages, record);
-      const estimate = () => lastUsage
-        ? lastUsage.tokens + estimateContextBudget(request.messages.slice(lastUsage.count), []).estimatedInputTokens
-        : estimateContextBudget(projected, request.tools ?? []).estimatedInputTokens;
+      const estimate = () => lastUsage && lastUsage.model === request.model
+        ? lastUsage.tokens + estimateContextBudget(request.messages.slice(lastUsage.count), [], {}, replaySource).estimatedInputTokens
+        : estimateContextBudget(projected, request.tools ?? [], {}, replaySource).estimatedInputTokens;
       let compacted = false;
       const compact = async function* (): AsyncGenerator<ProviderEvent> {
         const deadline = Date.now() + 180_000;
         const transcript = request.messages.filter(message => message.role !== 'system');
         const previous = record?.firstKept ?? 0;
-        const firstKept = previous + cutContext(transcript.slice(previous), keep);
+        const firstKept = previous + cutContext(transcript.slice(previous), keep, replaySource);
         if (firstKept <= previous) throw new Error('上下文过大，但没有可安全压缩的旧消息；请新建会话或缩小输入。');
         const text = transcript.slice(previous, firstKept).map(message => {
           if (message.role === 'assistant') return `[Assistant] ${message.content}\n${JSON.stringify(message.toolCalls.map(({ name, arguments: args }) => ({ name, arguments: args })))}`;
@@ -127,7 +128,7 @@ export function compactingProvider(provider: LLMProvider, options: {
         summaryUsage = addUsage(summaryUsage, summary.usage ?? emptyUsage());
         } while (offset < text.length);
         const next: CompactionRecord = { summary: mergedSummary, firstKept, tokensBefore: estimate(), usage: summaryUsage };
-        if (estimateContextBudget(projectContext(request.messages, next), request.tools ?? []).estimatedInputTokens >= estimate()) {
+        if (estimateContextBudget(projectContext(request.messages, next), request.tools ?? [], {}, replaySource).estimatedInputTokens >= estimate()) {
           throw new Error('摘要未缩小上下文，原始历史已保留。');
         }
         await options.commit(next, request.messages);
@@ -146,14 +147,14 @@ export function compactingProvider(provider: LLMProvider, options: {
         let usage: Usage | undefined;
         try {
           for await (const event of provider.stream({ ...request, messages: projected })) {
-            if (event.type === 'text-delta' || event.type === 'tool-call-delta' || event.type === 'reasoning-delta') emitted = true;
+            if (event.type === 'text-delta' || event.type === 'tool-call-delta' || event.type === 'reasoning-delta' || event.type === 'reasoning-details') emitted = true;
             if (event.type === 'usage') usage = event.usage;
             yield event;
           }
-          if (usage && usage.inputTokens > 0) lastUsage = { tokens: usage.inputTokens + usage.outputTokens, count: request.messages.length + 1 };
+          if (usage && usage.inputTokens > 0) lastUsage = { model: request.model, tokens: usage.inputTokens + usage.outputTokens, count: request.messages.length + 1 };
           return;
         } catch (error) {
-          // Never retry after visible output or tool calls: their outcome may be ambiguous.
+          // A retry must not append another response to already forwarded turn data.
           if (attempt || compacted || emitted || request.signal?.aborted || !/context[_ -]length|context window|maximum context|too many tokens/i.test(String(error))) throw error;
           yield { type: 'context-status', status: 'start' };
           yield* compact();

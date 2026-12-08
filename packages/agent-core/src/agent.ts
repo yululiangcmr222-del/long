@@ -227,7 +227,12 @@ export class Agent {
       yield { type: 'step-start', step };
 
       const summarizing = this.summarizeAtLimit && step === this.maxSteps;
-      if (summarizing) this.conversation.push({ role: 'user', internal: true, content: '[系统执行预算通知，非用户发言] 执行预算已用尽，禁止调用工具。直接给出简短阶段报告（约 300–500 字）：结论、关键证据、未确认问题及下一步。不要重新逐条推演全部历史，不要复述本通知，不要编造根因或把未完成任务说成已完成。' });
+      const budgetNotice = '[系统执行预算通知，非用户发言] 执行预算已用尽，禁止调用工具。直接给出简短阶段报告（约 300–500 字）：结论、关键证据、未确认问题及下一步。不要重新逐条推演全部历史，不要复述本通知，不要编造根因或把未完成任务说成已完成。';
+      // Keep legacy message positions stable for saved compaction offsets, but remove the expired ban.
+      const requestMessages = this.conversation.map(message =>
+        message.role === 'user' && message.internal === true && message.content === budgetNotice
+          ? { ...message, content: '[历史执行预算通知已失效，仅保留位置。]' } : message);
+      if (summarizing) requestMessages.push({ role: 'user', internal: true, content: budgetNotice });
       const summaryExtra = { ...this.extra };
       const summaryTokenKey = summaryExtra['max_completion_tokens'] !== undefined ? 'max_completion_tokens' : 'max_tokens';
       delete summaryExtra['max_tokens'];
@@ -241,7 +246,7 @@ export class Agent {
       try {
         for await (const event of this.provider.stream({
           model: this.model,
-          messages: [...this.conversation],
+          messages: requestMessages,
           ...(!summarizing && this.registry.size > 0 ? { tools: this.registry.specs() } : {}),
           ...(this.temperature !== undefined ? { temperature: this.temperature } : {}),
           ...(summarizing
@@ -283,6 +288,10 @@ export class Agent {
         content: turn.text,
         toolCalls: turn.toolCalls,
         ...(turn.reasoning !== '' ? { reasoning: turn.reasoning } : {}),
+        ...(turn.reasoningSource ? { reasoningSource: turn.reasoningSource } : {}),
+        ...(turn.reasoningField ? { reasoningField: turn.reasoningField } : {}),
+        ...(turn.reasoningDetails ? { reasoningDetails: turn.reasoningDetails } : {}),
+        ...(turn.replayReasoning !== undefined ? { replayReasoning: turn.replayReasoning } : {}),
       };
       this.conversation.push(message);
       if (turn.text !== '') lastText = turn.text;

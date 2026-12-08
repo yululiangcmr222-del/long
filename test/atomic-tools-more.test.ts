@@ -41,6 +41,53 @@ after(() => {
 });
 
 describe('edit', () => {
+  test('read then multiline edit works for LF and CRLF, preserving BOM and surrounding bytes', async () => {
+    for (const eol of ['\n', '\r\n']) {
+      const file = join(workspace, 'eol.txt');
+      writeFileSync(file, '\uFEFF前😀' + eol + 'alpha' + eol + 'beta' + eol + '尾');
+      const read = parse(await registry.execute(call('read', { path: 'eol.txt', offset: 2, limit: 2 }), context));
+      const result = await registry.execute(call('edit', {
+        path: 'eol.txt', oldText: read.content, newText: 'one\ntwo',
+      }), context);
+      assert.equal(result.isError, false);
+      assert.deepEqual(readFileSync(file), Buffer.from('\uFEFF前😀' + eol + 'one' + eol + 'two' + eol + '尾'));
+      const single = await registry.execute(call('edit', { path: 'eol.txt', oldText: '尾', newText: 'x\r\ny' }), context);
+      assert.equal(single.isError, false);
+      assert.equal(readFileSync(file, 'utf8'), '\uFEFF前😀' + eol + 'one' + eol + 'two' + eol + 'x' + eol + 'y');
+    }
+  });
+
+  test('normalizes match ambiguity and preserves local mixed line endings with all=true', async () => {
+    const file = join(workspace, 'mixed.txt');
+    const original = 'a\r\nb\r\nKEEP\na\nb';
+    writeFileSync(file, original);
+    const ambiguous = await registry.execute(call('edit', { path: 'mixed.txt', oldText: 'a\r\nb', newText: 'x\ny' }), context);
+    assert.equal(ambiguous.isError, true);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    const result = await registry.execute(call('edit', { path: 'mixed.txt', oldText: 'a\nb', newText: 'x\ny', all: true }), context);
+    assert.equal(result.isError, false);
+    assert.equal(readFileSync(file, 'utf8'), 'x\r\ny\r\nKEEP\nx\ny');
+  });
+
+  test('CRLF batch spans use original offsets and failures do not write', async () => {
+    const file = join(workspace, 'crlf-batch.txt');
+    const original = 'a\r\nb\r\nc\r\nd';
+    for (const edits of [
+      [{ oldText: 'a\nb', newText: 'x' }, { oldText: 'b\nc', newText: 'y' }],
+      [{ oldText: 'a\nb', newText: 'x' }, { oldText: 'absent', newText: 'y' }],
+    ]) {
+      writeFileSync(file, original);
+      const result = await registry.execute(call('edit', { path: 'crlf-batch.txt', edits }), context);
+      assert.equal(result.isError, true);
+      assert.deepEqual(readFileSync(file), Buffer.from(original));
+    }
+    const result = await registry.execute(call('edit', { path: 'crlf-batch.txt', edits: [
+      { oldText: 'a\nb', newText: '$&\nx' }, { oldText: 'c\nd', newText: 'y\nz' },
+    ] }), context);
+    assert.equal(result.isError, false);
+    assert.equal(readFileSync(file, 'utf8'), '$&\r\nx\r\ny\r\nz');
+  });
+
   test('batches original-file matches and treats replacement dollars literally', async () => {
     writeFileSync(join(workspace, 'batch.txt'), 'alpha beta');
     const result = await registry.execute(call('edit', {

@@ -193,6 +193,14 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
       const result = value as CodeRunResult;
       return result.timedOut === true || result.aborted === true || result.outcomeUnknown === true;
     },
+    isError: (value) => {
+      const result = value as CodeRunResult;
+      // A child-process failure (syntax error, thrown error, non-zero exit) is
+      // returned as `ok:false` rather than thrown, so it must be surfaced to the
+      // loop as an error result. Timeouts/outcomeUnknown are already covered by
+      // outcomeUnknown above; this also covers the plain `ok:false` case.
+      return result.ok === false;
+    },
     description: [
       'Run JavaScript in a fresh Node process and return its result. This single tool can do anything the other tools do:',
       'files (fs, fsp, path), network (fetch), processes (cp), computation (any npm-free JS).',

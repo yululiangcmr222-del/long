@@ -27,7 +27,8 @@ export interface ChatRequest {
 export type ProviderEvent =
   | { type: 'context-status'; status: 'start' | 'complete'; batch?: number; totalBatches?: number; estimated?: boolean }
   | { type: 'text-delta'; text: string }
-  | { type: 'reasoning-delta'; text: string }
+  | { type: 'reasoning-delta'; text: string; reasoningSource?: string; reasoningField?: 'reasoning' | 'reasoning_text' }
+  | { type: 'reasoning-details'; details: JsonObject[]; reasoningSource: string }
   | {
       type: 'tool-call-delta';
       /** Position of the call in this turn; deltas with the same index belong together. */
@@ -48,6 +49,7 @@ export type ProviderEvent =
  * and yield a terminal `finish` event when the turn ends.
  */
 export interface LLMProvider {
+  reasoningReplaySource?(model: string): string | undefined;
   readonly name: string;
   stream(request: ChatRequest): AsyncIterable<ProviderEvent>;
 }

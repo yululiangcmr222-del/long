@@ -8,6 +8,37 @@ import { ModelSettingsStore, modelExtra } from '../examples/model-settings.ts';
 import { createChatServer } from '../examples/chat-server.ts';
 
 const defaults = { baseUrl: 'https://example.com/v1', apiKey: 'secret-test', models: ['model-a'], defaultModel: 'model-a' };
+test('reasoning switches validate, survive edits and reload, and can be reset', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'long-reasoning-settings-'));
+  try {
+    const store = new ModelSettingsStore(directory, defaults);
+    await store.load();
+    const config = structuredClone(store.value);
+    config.providers[0]!.replayReasoningContent = false;
+    config.providers[0]!.requireEmptyReasoningContent = true;
+    await store.save(config);
+    delete config.providers[0]!.replayReasoningContent;
+    delete config.providers[0]!.requireEmptyReasoningContent;
+    config.providers[0]!.name = 'renamed';
+    await store.save(config);
+    const restored = new ModelSettingsStore(directory);
+    await restored.load();
+    assert.equal(restored.value.providers[0]!.replayReasoningContent, false);
+    assert.equal(restored.value.providers[0]!.requireEmptyReasoningContent, true);
+    for (const key of ['replayReasoningContent', 'requireEmptyReasoningContent']) {
+      const invalid = structuredClone(restored.value);
+      Object.assign(invalid.providers[0]!, { [key]: 'false' });
+      await assert.rejects(restored.save(invalid), /必须为布尔值/);
+    }
+    config.providers[0]!.replayReasoningContent = true;
+    config.providers[0]!.requireEmptyReasoningContent = false;
+    await restored.save(config);
+    await restored.load();
+    assert.notEqual(restored.value.providers[0]!.replayReasoningContent, false);
+    assert.equal(restored.value.providers[0]!.requireEmptyReasoningContent, false);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('empty catalog can be configured, cleared and restored without fabricated defaults', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'long-empty-models-'));
   try {

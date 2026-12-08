@@ -27,6 +27,14 @@ export interface ToolDefinition<A extends JsonObject = JsonObject> {
   renderForModel?(value: unknown, maxChars: number): string;
   /** True when execution ended without proof that side effects stopped. */
   outcomeUnknown?(value: unknown): boolean;
+  /**
+   * True when a returned value represents a failed execution.
+   *
+   * Tools that report failure in their return value (instead of throwing) can
+   * implement this so the loop sees `isError: true` while keeping the full
+   * structured result. Throwing still works as before and needs no hook.
+   */
+  isError?(value: unknown): boolean;
 }
 
 /** Declare a tool with inferred argument types. */
@@ -290,6 +298,10 @@ export class ToolRegistry {
     try { if (tool.outcomeUnknown?.(value)) result.outcomeUnknown = true; }
     catch { result.outcomeUnknown = true; }
     if (result.outcomeUnknown) result.isError = true;
+    // A tool may signal failure through its returned value instead of throwing.
+    // Honour that without discarding the structured result.
+    try { if (tool.isError?.(value)) result.isError = true; }
+    catch { result.isError = true; }
     if (tool.renderForModel) {
       try { result.modelContent = this.truncate(tool.renderForModel(value, this.maxResultChars)); }
       catch { /* Preserve the execution result when optional model formatting fails. */ }

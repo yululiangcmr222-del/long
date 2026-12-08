@@ -67,6 +67,77 @@ function provider(baseUrl: string, overrides: Partial<ConstructorParameters<type
   });
 }
 
+test('replays only reasoning_content from the same supported route and model', async () => {
+  await withServer((_req, res) => sendSSE(res, [
+    { choices: [{ delta: { reasoning: 'display' } }] },
+    { choices: [{ delta: { reasoning_content: 'first', tool_calls: [{ index: 0, id: 't1', function: { name: 'read', arguments: '{}' } }] } }] },
+    'DONE',
+  ]), async (baseUrl, recorded) => {
+    for (const model of ['workbuddy/minimax-m4', 'deepseek-v4-pro', 'custom/opaque-alias']) {
+      const client = provider(baseUrl);
+      const turn = new TurnAssembler();
+      for await (const event of client.stream({ model, messages: [] })) turn.push(event);
+      const { reasoning, reasoningSource, replayReasoning, toolCalls } = turn.finish();
+      assert.equal(reasoning, 'displayfirst');
+      assert.equal(replayReasoning, 'first');
+      assert.ok(reasoningSource);
+      const messages: Message[] = [
+        { role: 'assistant', content: '', reasoning, reasoningSource, replayReasoning, toolCalls },
+        { role: 'tool', toolCallId: 't1', toolName: 'read', content: 'done', isError: false },
+        { role: 'assistant', content: 'answer', reasoning, reasoningSource, replayReasoning, toolCalls: [] },
+        { role: 'assistant', content: 'legacy', reasoning, toolCalls: [] },
+      ];
+      const before = recorded.length;
+      for (const extra of [{ model: 'other' }, { messages: [] }] as JsonObject[]) {
+        await assert.rejects(collectProviderEvents(client, { model, messages, extra }), /extra cannot override/);
+      }
+      assert.equal(recorded.length, before);
+      await collectProviderEvents(provider(baseUrl, { replayReasoningContent: false }), { model, messages });
+      assert.ok((recorded.at(-1)!.body['messages'] as JsonObject[]).every(m => !('reasoning_content' in m)));
+      for (const [target, id, expected] of [[model, '', true], [model, 'other', false], ['gpt-test', '', false], ['deepseek-other', '', false]] as const) {
+        await collectProviderEvents(provider(baseUrl, { providerId: id }), { model: target, messages });
+        const wire = recorded.at(-1)!.body['messages'] as JsonObject[];
+        assert.deepEqual(wire.map(m => m['reasoning_content']), [expected ? 'first' : undefined, undefined, expected ? 'first' : undefined, undefined]);
+        assert.equal((wire[0]!['tool_calls'] as JsonObject[])[0]!['id'], wire[1]!['tool_call_id']);
+      }
+    }
+  });
+});
+
+test('round trips alias and structured replay metadata through saved history', async () => {
+  for (const field of ['reasoning', 'reasoning_text', 'reasoning_details'] as const) {
+    const structured = field === 'reasoning_details';
+    const chunk = (part: string) => ({ choices: [{ delta: { [field]: structured ? [{ type: 'reasoning.summary', summary: part }] : part } }] });
+    await withServer((_req, res) => sendSSE(res, [chunk('a'), chunk('b'), 'DONE']), async (baseUrl, recorded) => {
+      const client = provider(baseUrl, { requireEmptyReasoningContent: true });
+      const turn = new TurnAssembler();
+      for await (const event of client.stream(simpleRequest)) turn.push(event);
+      const messages: Message[] = JSON.parse(JSON.stringify([{ ...turn.finish(), role: 'assistant', content: 'ok' }]));
+      await collectProviderEvents(client, { ...simpleRequest, messages });
+      const wire = (recorded.at(-1)!.body['messages'] as JsonObject[])[0]!;
+      assert.deepEqual(wire[field], structured ? [{ type: 'reasoning.summary', summary: 'ab' }] : 'ab');
+      assert.equal(wire['reasoning_content'], '');
+      await collectProviderEvents(client, { model: 'other', messages });
+      assert.equal((recorded.at(-1)!.body['messages'] as JsonObject[])[0]![field], undefined);
+    });
+  }
+});
+
+test('replays the first nonempty signature when merging reasoning text fragments', async () => {
+  const fragment = (text: string, signature: string) => ({ choices: [{ delta: {
+    reasoning_details: [{ type: 'reasoning.text', index: 0, text, signature }],
+  } }] });
+  await withServer((_req, res) => sendSSE(res, [fragment('a', ''), fragment('b', 'signed'), fragment('c', 'later'), 'DONE']), async (baseUrl, recorded) => {
+    const client = provider(baseUrl);
+    const turn = new TurnAssembler();
+    for await (const event of client.stream(simpleRequest)) turn.push(event);
+    const messages: Message[] = [{ ...turn.finish(), role: 'assistant', content: 'ok' }];
+    await collectProviderEvents(client, { ...simpleRequest, messages });
+    const wire = (recorded.at(-1)!.body['messages'] as JsonObject[])[0]!;
+    assert.deepEqual(wire['reasoning_details'], [{ type: 'reasoning.text', index: 0, text: 'abc', signature: 'signed' }]);
+  });
+});
+
 const simpleRequest: ChatRequest = {
   model: 'test-model',
   messages: [{ role: 'user', content: 'hi' }],
@@ -176,6 +247,7 @@ describe('OpenAICompatibleProvider: streaming', () => {
       (_request, response) => {
         sendSSE(response, [
           { choices: [{ delta: { reasoning_content: 'step 1' } }] },
+          { choices: [{ delta: { reasoning: 'display only' } }] },
           { choices: [{ delta: { content: 'answer' } }] },
           { choices: [{ delta: {}, finish_reason: 'stop' }] },
           'DONE',
@@ -183,10 +255,8 @@ describe('OpenAICompatibleProvider: streaming', () => {
       },
       async (baseUrl) => {
         const events = await collectProviderEvents(provider(baseUrl), simpleRequest);
-        assert.deepEqual(
-          events.filter((event) => event.type === 'reasoning-delta'),
-          [{ type: 'reasoning-delta', text: 'step 1' }],
-        );
+        const deltas = events.filter((event) => event.type === 'reasoning-delta');
+        assert.deepEqual(deltas.map(e => [e.text, !!e.reasoningSource]), [['step 1', true], ['display only', true]]);
       },
     );
   });

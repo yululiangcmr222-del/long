@@ -1,9 +1,14 @@
+import { createHash } from 'node:crypto';
 import { AbortedError, ProviderError, isAbortError } from '../errors.ts';
 import type { ChatRequest, LLMProvider, ProviderEvent } from '../provider.ts';
 import { parseJsonChunk, readSSE } from '../transport/sse.ts';
 import type { FinishReason, JsonObject, Message, Usage } from '../types.ts';
 
 export interface OpenAICompatibleOptions {
+  providerId?: string;
+  /** Disable for endpoints that emit reasoning_content but reject it in history. */
+  replayReasoningContent?: boolean;
+  requireEmptyReasoningContent?: boolean;
   /** API root including the version segment, e.g. `https://api.deepseek.com/v1`. */
   baseUrl: string;
   apiKey: string;
@@ -29,6 +34,8 @@ export interface OpenAIChunk {
       content?: string | null;
       reasoning_content?: string | null;
       reasoning?: string | null;
+      reasoning_text?: string | null;
+      reasoning_details?: JsonObject[];
       tool_calls?: Array<{
         index?: number;
         id?: string;
@@ -62,6 +69,8 @@ export interface OpenAIChunk {
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly name = 'openai-compatible';
   private readonly baseUrl: string;
+  private readonly requireEmptyReasoningContent: boolean;
+  private readonly replayRoute: readonly string[] | undefined;
   private readonly apiKey: string;
   private readonly headers: Record<string, string>;
   private readonly includeUsage: boolean;
@@ -72,6 +81,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   constructor(options: OpenAICompatibleOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
+    this.replayRoute = options.replayReasoningContent === false ? undefined
+      : [options.providerId ?? '', createHash('sha256').update(this.baseUrl).digest('hex')];
+    this.requireEmptyReasoningContent = options.requireEmptyReasoningContent ?? (new URL(this.baseUrl).hostname === 'api.deepseek.com');
     this.apiKey = options.apiKey;
     this.headers = options.headers ?? {};
     this.includeUsage = options.includeUsage ?? true;
@@ -94,8 +106,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return new OpenAICompatibleProvider({ ...overrides, baseUrl, apiKey });
   }
 
+  reasoningReplaySource(model: string): string | undefined {
+    return this.replayRoute && JSON.stringify([...this.replayRoute, model]);
+  }
+
   async *stream(request: ChatRequest): AsyncGenerator<ProviderEvent> {
-    const body = this.buildBody(request);
+    const replaySource = this.reasoningReplaySource(request.model);
+    const body = this.buildBody(request, replaySource);
     const response = await this.send(body, request.signal);
     if (response.body === null) throw new ProviderError('The provider returned an empty response body.');
 
@@ -116,7 +133,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
           });
         }
 
-        for (const event of mapChunk(chunk)) {
+        for (const event of mapChunk(chunk, replaySource)) {
           if (event.type === 'tool-call-delta') sawToolCall = true;
           if (event.type === 'finish') sawFinish = true;
           yield event;
@@ -141,10 +158,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
     }
   }
 
-  private buildBody(request: ChatRequest): JsonObject {
+  private buildBody(request: ChatRequest, replaySource?: string): JsonObject {
+    if (request.extra && (Object.hasOwn(request.extra, 'model') || Object.hasOwn(request.extra, 'messages'))) {
+      throw new ProviderError('extra cannot override model or messages.');
+    }
     const body: JsonObject = {
       model: request.model,
-      messages: toWireMessages(request.messages),
+      messages: toWireMessages(request.messages, replaySource, this.requireEmptyReasoningContent),
       stream: true,
     };
     if (this.includeUsage) body['stream_options'] = { include_usage: true };
@@ -205,8 +225,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 }
 
+export function replayPayload(message: Extract<Message, { role: 'assistant' }>, source?: string): JsonObject[] | string | undefined {
+  if (!source || message.reasoningSource !== source) return undefined;
+  return message.reasoningDetails?.length ? message.reasoningDetails : message.replayReasoning ?? message.reasoning;
+}
+
 /** Map a normalized request onto OpenAI wire messages. */
-export function toWireMessages(messages: readonly Message[]): JsonObject[] {
+export function toWireMessages(messages: readonly Message[], replaySource?: string, requireEmpty = false): JsonObject[] {
   return messages.map((message): JsonObject => {
     switch (message.role) {
       case 'system':
@@ -223,6 +248,13 @@ export function toWireMessages(messages: readonly Message[]): JsonObject[] {
           role: 'assistant',
           content: message.toolCalls.length > 0 && message.content === '' ? null : message.content,
         };
+        const payload = replayPayload(message, replaySource);
+        if (Array.isArray(payload)) wire['reasoning_details'] = payload;
+        else if (payload) {
+          const field = message.reasoningField;
+          wire[field === 'reasoning' || field === 'reasoning_text' ? field : 'reasoning_content'] = payload;
+        }
+        if (replaySource && requireEmpty) wire['reasoning_content'] ??= '';
         if (message.toolCalls.length > 0) {
           wire['tool_calls'] = message.toolCalls.map(
             (call): JsonObject => ({
@@ -267,7 +299,7 @@ export function mapFinishReason(reason: string): FinishReason | undefined {
 }
 
 /** Convert one OpenAI chunk into zero or more normalized events. */
-export function mapChunk(chunk: OpenAIChunk): ProviderEvent[] {
+export function mapChunk(chunk: OpenAIChunk, replaySource?: string): ProviderEvent[] {
   const events: ProviderEvent[] = [];
 
   if (chunk.usage) {
@@ -293,9 +325,19 @@ export function mapChunk(chunk: OpenAIChunk): ProviderEvent[] {
       events.push({ type: 'text-delta', text: delta.content });
     }
 
-    const reasoning = delta.reasoning_content ?? delta.reasoning;
-    if (typeof reasoning === 'string' && reasoning !== '') {
-      events.push({ type: 'reasoning-delta', text: reasoning });
+    for (const field of ['reasoning_content', 'reasoning', 'reasoning_text'] as const) {
+      const text = delta[field];
+      if (typeof text !== 'string' || !text) continue;
+      events.push({ type: 'reasoning-delta', text, ...(replaySource ? { reasoningSource: replaySource,
+        ...(field === 'reasoning_content' ? {} : { reasoningField: field }) } : {}) });
+      break;
+    }
+    if (replaySource && Array.isArray(delta.reasoning_details)) {
+      const details = delta.reasoning_details.filter(d => d && (
+        (d.type === 'reasoning.text' && typeof d.text === 'string') ||
+        (d.type === 'reasoning.summary' && typeof d.summary === 'string') ||
+        (d.type === 'reasoning.encrypted' && typeof d.data === 'string')));
+      if (details.length) events.push({ type: 'reasoning-details', reasoningSource: replaySource, details });
     }
 
     for (const [fallbackIndex, call] of (delta.tool_calls ?? []).entries()) {
