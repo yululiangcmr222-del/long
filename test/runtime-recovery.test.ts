@@ -14,7 +14,7 @@ import { lockDataDirectory } from '../examples/data-directory-lock.ts';
 import { createChatServer } from '../examples/chat-server.ts';
 const agent = () => new Agent({ provider: new MockProvider([textTurn('ok')]), model: 'mock' });
 
-test('snapshot-only recovery prevents workspace removal and remains visible', async () => {
+for (const main of ['missing', 'corrupt']) test(`snapshot-only recovery (${main} main) reports the same conflict for status and chat`, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-snapshot-owner-'));
   let server: ReturnType<typeof createChatServer> | undefined;
   try {
@@ -28,14 +28,27 @@ test('snapshot-only recovery prevents workspace removal and remains visible', as
     await writeFile(join(dir, 'runtime-safety', 'session-one.snapshot'), JSON.stringify({ runId: 'run-one', session: {
       id: 'session-one', workspaceId: workspace.id, title: 'Recovery', messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     } }));
-    server = createChatServer({ dataDir: dir, workspace: second, mode: 'demo', restrictedMode: true });
+    const mainFile = join(dir, 'sessions', 'session-one.json');
+    if (main === 'corrupt') { await mkdir(join(dir, 'sessions'), { recursive: true }); await writeFile(mainFile, '{broken'); }
+    const provider = new MockProvider([]);
+    let calls = 0;
+    provider.stream = async function* () { calls++; yield* textTurn('unexpected'); };
+    server = createChatServer({ dataDir: dir, workspace: second, provider, mode: 'demo', restrictedMode: true });
     await server.ready;
     await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    assert.equal((await fetch(`${base}/api/workspaces/${workspace.id}`, { method: 'DELETE' })).status, 409);
+    // The destructive listing deliberately rejects corrupt main files before checking recovery.
+    if (main === 'missing') assert.equal((await fetch(`${base}/api/workspaces/${workspace.id}`, { method: 'DELETE' })).status, 409);
     const listing = await (await fetch(`${base}/api/sessions?scope=registered`)).json();
     assert.ok(listing.sessions.some((session: { id: string }) => session.id === 'session-one'));
-    assert.equal((await fetch(`${base}/api/sessions/session-one`)).status, 200);
+    const status = await (await fetch(`${base}/api/sessions/session-one`)).json();
+    assert.equal(status.startConflict.blockedRun.recoveryAction, 'retry-save');
+    const chat = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'session-one', message: 'continue' }) });
+    assert.equal(chat.status, 409);
+    assert.deepEqual(await chat.json(), status.startConflict);
+    assert.equal(calls, 0);
+    if (main === 'corrupt') assert.equal(await readFile(mainFile, 'utf8'), '{broken');
+    else await assert.rejects(readFile(mainFile), { code: 'ENOENT' });
   } finally {
     await server?.shutdown();
     await rm(dir, { recursive: true, force: true });

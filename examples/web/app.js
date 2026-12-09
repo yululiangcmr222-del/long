@@ -575,17 +575,20 @@ function showBlockedRun(sessionId, blockedRun) {
   showNotice(view, (unknown
     ? '工具中断或上次运行未正常收尾，执行结果不确定。请先检查相关进程是否停止、文件或外部操作是否已生效；不要直接重跑旧命令。'
     : '会话保存失败，结果可能未可靠保存。修复存储问题后可仅重试保存，不会重跑工具；若恢复快照也未写入，需保留数据目录并人工核查。') + (blockedRun.toolHint ? ` 最近工具记录：${blockedRun.toolHint}` : ''), true);
+  const action = blockedRun.recoveryAction;
+  if (action !== 'acknowledge' && action !== 'retry-save') return;
+  const review = action === 'acknowledge';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'button ghost';
-  button.textContent = unknown ? '已人工核查，允许继续' : '仅重试保存';
+  button.textContent = review ? '已人工核查，允许继续' : '仅重试保存';
   button.addEventListener('click', async () => {
-    if (state.busy || state.sessionId !== sessionId || !confirm('确认已检查相关进程和副作用，可以安全继续？此操作不会重跑旧命令，也不能撤销已发生的操作。')) return;
+    if (state.busy || state.sessionId !== sessionId || !confirm(review ? '确认已检查相关进程和副作用，可以安全继续？此操作不会重跑旧命令，也不能撤销已发生的操作。' : '仅重试保存当前结果，不重新执行工具？')) return;
     button.disabled = true;
     try {
-      await api(unknown ? '/api/runs/acknowledge' : '/api/runs/retry-save', { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
+      await api(`/api/runs/${action}`,  { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
       await openSession(sessionId, { quiet: true });
-      showStatus(unknown ? '保护已解除；旧命令不会自动重跑。' : '保存已重试，请查看当前会话保护状态。');
+      showStatus(review ? '保护已解除；旧命令不会自动重跑。' : '保存已重试，请查看当前会话保护状态。');
     } catch (error) {
       button.disabled = false;
       showStatus(`解除失败：${error.message}`, true);

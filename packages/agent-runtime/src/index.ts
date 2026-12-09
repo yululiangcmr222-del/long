@@ -45,7 +45,9 @@ export class AgentRuntime {
 
   /** Retry persistence only; restarted owners require a validated snapshot recovery callback. */
   async retrySave(sessionId: string, runId: string, recover?: () => Promise<void>, cleanup?: () => Promise<void>): Promise<boolean> {
-    const retry = this.failedSaves.get(sessionId) ?? (recover && this.blocked.get(sessionId)?.reason === 'save-failed' ? async () => {
+    const blocked = this.getBlocked(sessionId);
+    if (blocked?.runId !== runId || blocked.recoveryAction !== 'retry-save') return false;
+    const retry = this.failedSaves.get(sessionId) ?? (recover ? async () => {
       await recover();
       const previous = this.blocked.get(sessionId)!;
       if (previous.needsEffectReview === false) {
@@ -59,7 +61,7 @@ export class AgentRuntime {
       this.blocked.set(sessionId, state);
       await cleanup?.().catch(() => undefined);
     } : undefined);
-    if (this.closing || this.retryingSessions.has(sessionId) || this.runs.has(sessionId) || this.blocked.get(sessionId)?.runId !== runId || !retry) return false;
+    if (!retry) return false;
     this.failedSaves.delete(sessionId);
     this.retryingSessions.add(sessionId);
     const saving = retry();
@@ -119,15 +121,16 @@ export class AgentRuntime {
   get blockedSessionIds(): string[] { return [...this.blocked.keys()]; }
 
   /** Safety latch; unresolved records are never silently evicted. */
-  getBlocked(sessionId: string): BlockedRun | undefined {
+  getBlocked(sessionId: string): (BlockedRun & { recoveryAction: 'retry-save' | 'acknowledge' | null }) | undefined {
     const state = this.blocked.get(sessionId);
-    return state && { ...state };
+    return state && { ...state, recoveryAction: this.closing || this.retryingSessions.has(sessionId) || this.runs.has(sessionId)
+      ? null : state.reason === 'save-failed' ? 'retry-save' : 'acknowledge' };
   }
 
   /** Explicit human acknowledgement, not proof that external effects stopped. */
   acknowledgeUnknown(sessionId: string, runId: string): boolean {
-    const blocked = this.blocked.get(sessionId);
-    if (this.closing || this.retryingSessions.has(sessionId) || this.runs.has(sessionId) || blocked?.runId !== runId || blocked.reason !== 'outcome-unknown') return false;
+    const blocked = this.getBlocked(sessionId);
+    if (blocked?.runId !== runId || blocked.recoveryAction !== 'acknowledge') return false;
     this.clearRecord(sessionId);
     return this.blocked.delete(sessionId);
   }
@@ -150,13 +153,18 @@ export class AgentRuntime {
     return true;
   }
 
+  startConflict(sessionId: string): string | null {
+    if (this.closing) return 'Runtime is shutting down.';
+    if (this.retryingSessions.has(sessionId)) return 'Session persistence recovery is still running.';
+    if (this.runs.has(sessionId)) return 'Session is already running.';
+    if (this.blocked.has(sessionId)) return 'Session is blocked by an unresolved previous run.';
+    if (this.blocked.size >= 1000) return 'Runtime safety record capacity reached.';
+    return null;
+  }
+
   start(options: StartRunOptions): RunHandle {
-    if (this.closing) throw new Error('Runtime is shutting down.');
-    if (this.retryingSessions.has(options.sessionId)) throw new Error('Session persistence recovery is still running.');
-    if (this.runs.has(options.sessionId)) throw new Error('Session is already running.');
-    if (this.blocked.has(options.sessionId)) throw new Error('Session is blocked by an unresolved previous run.');
-    // Bound retained safety records without evicting unresolved failures.
-    if (this.blocked.size >= 1000) throw new Error('Runtime safety record capacity reached.');
+    const conflict = this.startConflict(options.sessionId);
+    if (conflict) throw new Error(conflict);
     const controller = new AbortController();
     const runId = randomUUID();
     this.record(options.sessionId, runId, 'running');
