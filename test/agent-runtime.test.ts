@@ -45,7 +45,7 @@ test('failed persistence rejects completion, suppresses done and releases lock',
   await assert.rejects(handle.completion, /disk failure/);
   assert.equal(done, false);
   assert.equal(runtime.size, 0);
-  assert.deepEqual(runtime.getBlocked('s'), { runId: handle.runId, reason: 'save-failed', needsEffectReview: false });
+  assert.deepEqual(runtime.getBlocked('s'), { runId: handle.runId, reason: 'save-failed', needsEffectReview: false, recoveryAction: 'retry-save' });
   assert.equal(runtime.acknowledgeUnknown('s', handle.runId), false);
   assert.throws(() => runtime.start({ sessionId: 's', agent: agent(), input: 'retry', persist: async () => {} }), /blocked/);
 });
@@ -66,6 +66,7 @@ test('timeout blocks continuation even with a freshly constructed Agent', async 
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sideEffect, true, 'timeout did not stop the actual side effect');
   assert.equal(runtime.getBlocked('s')?.reason, 'outcome-unknown');
+  assert.equal(runtime.getBlocked('s')?.recoveryAction, 'acknowledge');
   assert.equal(runtime.acknowledgeUnknown('s', 'stale'), false);
   assert.equal(runtime.acknowledgeUnknown('other', handle.runId), false);
   assert.equal(runtime.acknowledgeUnknown('s', handle.runId), true);

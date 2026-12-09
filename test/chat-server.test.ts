@@ -118,7 +118,11 @@ test('chat admission excludes another session in the same workspace until comple
     const chat = (sessionId: string, message: string) => post('/api/chat', { sessionId, message });
     const first = await chat(a, 'hold');
     assert.equal(first.status, 200);
-    assert.equal((await chat(b, 'conflict')).status, 409);
+    const status = async (id: string) => (await (await fetch(`${server.baseUrl}/api/sessions/${id}`)).json()).startConflict;
+    const conflict = await chat(b, 'conflict');
+    assert.equal(conflict.status, 409);
+    assert.deepEqual(await status(b), await conflict.json());
+    assert.equal(await status(c), null);
     const other = await chat(c, 'independent');
     assert.equal(other.status, 200);
     await other.text();

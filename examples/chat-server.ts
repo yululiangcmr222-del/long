@@ -228,6 +228,24 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let model = options.model ?? process.env['HARNESS_MODEL'] ?? 'deepseek-chat';
   let models = parseModelList(options.models ?? process.env['HARNESS_MODELS'], model);
   const isKnownModel = (candidate: string): boolean => candidate !== '' && (models.includes(candidate) || (options.provider === undefined && settings.resolve(candidate) !== undefined));
+  function startConflict(session: SessionRecord) {
+    if (session.archivedAt) return { error: '请先恢复已归档的会话。' };
+    if (!registry.get(session.workspaceId)) return { error: 'workspace not found.' };
+    if (settingsSaving) return { error: '配置正在保存或会话正在运行。' };
+    const error = activeSessions.startConflict(session.id);
+    if (error) {
+      const blockedRun = activeSessions.getBlocked(session.id);
+      return blockedRun ? { error: '会话需先恢复保存或核查副作用。', blockedRun } : { error };
+    }
+    if (!isKnownModel(session.model ?? model)) return { error: models.length ? '此会话的模型已被移除，请先选择其他模型。' : '尚未配置模型，请打开模型设置并添加连接。' };
+    for (const [id, owner] of runWorkspaces) {
+      if (owner !== undefined && owner !== session.workspaceId) continue;
+      if (activeSessions.has(id)) return { error: '此工作区已有会话正在运行，请等待运行结束后重试。' };
+      const blocked = activeSessions.getBlocked(id);
+      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) return { error: `请先在会话 ${id} 中恢复或确认上次运行的副作用。`, blockedSessionId: id };
+    }
+    return null;
+  }
   const info: ChatServerInfo = {
     mode: options.mode ?? (provider instanceof MockProvider ? 'demo' : 'live'),
     model,
@@ -761,6 +779,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           messages: active ? record.messages.slice(0, liveViews.get(id)?.baseCount) : record.messages,
           runs: record.runs ?? [],
           blockedRun: activeSessions.getBlocked(id) ?? null,
+          startConflict: startConflict(record),
           activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
         };
         const historyRevision = createHash('sha256')
@@ -873,24 +892,20 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       return;
     }
 
-    const initial = await store.get(sessionId);
+    // Recovery previews are read-only; final admission below always reloads the main session.
+    const initial = recoveryPreviews.get(sessionId) ?? await store.get(sessionId);
     if (initial === undefined) {
       sendJson(response, 404, { error: 'session not found.' });
       return;
     }
-    if (initial.archivedAt) {
-      sendJson(response, 409, { error: '请先恢复已归档的会话。' }); return;
-    }
+    const conflict = startConflict(initial);
+    if (conflict) { sendJson(response, 409, conflict); return; }
     const workspace = registry.get(initial.workspaceId);
     if (workspace === undefined) {
       sendJson(response, 409, { error: 'workspace not found.' });
       return;
     }
 
-    if (settingsSaving || activeSessions.has(sessionId)) {
-      sendJson(response, 409, { error: '配置正在保存或会话正在运行。' });
-      return;
-    }
     let projectContext = '';
     try {
       projectContext = await projectContextFor(workspace);
@@ -904,12 +919,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!session) {
         sendJson(response, 404, { error: 'session not found.' }); return;
       }
-      if (session.archivedAt) {
-        sendJson(response, 409, { error: '请先恢复已归档的会话。' }); return;
-      }
-      if (!isKnownModel(session.model ?? model)) {
-        sendJson(response, 409, { error: models.length ? '此会话的模型已被移除，请先选择其他模型。' : '尚未配置模型，请打开模型设置并添加连接。' }); return;
-      }
+      const conflict = startConflict(session);
+      if (conflict) { sendJson(response, 409, conflict); return; }
       return startRun(session, workspace, images);
     });
     if (!admission) return;
@@ -931,28 +942,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
 
     function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[]) {
-    if (!registry.get(session.workspaceId)) {
-      sendJson(response, 409, { error: 'workspace not found.' });
-      return;
-    }
-    if (settingsSaving || activeSessions.has(sessionId)) {
-      sendJson(response, 409, { error: '配置正在保存或会话正在运行。' });
-      return;
-    }
-    if (activeSessions.getBlocked(sessionId)) {
-      sendJson(response, 409, { error: '上次运行保存失败或工具执行结果不确定，此会话已阻止继续执行。请先人工检查副作用与保存状态。', blockedRun: activeSessions.getBlocked(sessionId) });
-      return;
-    }
-    for (const [id, owner] of runWorkspaces) {
-      if (owner !== undefined && owner !== workspace.id) continue;
-      if (activeSessions.has(id)) {
-        sendJson(response, 409, { error: '此工作区已有会话正在运行，请等待运行结束后重试。' }); return;
-      }
-      const blocked = activeSessions.getBlocked(id);
-      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) {
-        sendJson(response, 409, { error: `请先在会话 ${id} 中恢复或确认上次运行的副作用。`, blockedSessionId: id }); return;
-      }
-    }
     const agent = agentFor(session, workspace, projectContext);
     const modelUsed = session.model ?? model;
     const startedAt = Date.now();

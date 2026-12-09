@@ -20,19 +20,21 @@ test('unknown outcome requires confirmation; save failure only retries persisten
     openSession: async () => {}, showStatus() {},
   });
   vm.runInContext(source.slice(source.indexOf('function showBlockedRun('), source.indexOf('// Restore the active run')), context);
-  vm.runInContext("showBlockedRun('s', {reason:'save-failed',runId:'r'})", context);
+  vm.runInContext("showBlockedRun('s', {reason:'save-failed',runId:'r',recoveryAction:'retry-save'})", context);
   assert.equal(buttons, 1);
   confirmed = true;
   await click!();
   assert.equal(requests.pop().path, '/api/runs/retry-save');
   confirmed = false;
-  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r',toolHint:'write (effects.txt)'})", context);
+  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r',recoveryAction:'acknowledge',toolHint:'write (effects.txt)'})", context);
   assert.equal(buttons, 2);
   await click!();
   assert.equal(requests.length, 0);
   confirmed = true;
   await click!();
   assert.deepEqual(requests, [{ path: '/api/runs/acknowledge', body: { sessionId: 's', runId: 'r', confirmed: true } }]);
+  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r',recoveryAction:null})", context);
+  assert.equal(buttons, 2, 'no button when recovery is unavailable');
   assert.match(notices[0]!, /保存失败/);
   assert.match(notices[1]!, /不要直接重跑/);
   assert.match(notices[1]!, /write \(effects\.txt\)/);
