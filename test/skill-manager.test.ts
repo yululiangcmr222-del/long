@@ -25,6 +25,16 @@ test('managed package discovery, preview and serialized toggles preserve install
     await Promise.all([manager.mutate(root, 'enable', '', 'sample'), manager.mutate(root, 'disable', '', 'other')]);
     assert.deepEqual((await skillSettings(root)).disabled, ['other']);
     assert.deepEqual((await skillSettings(root)).packages, [pkg]);
+    await manager.mutate(root, 'disable-package', pkg.source);
+    assert.equal((await loadSkills(root, join(root, 'absent'))).length, 0);
+    assert.equal((await manager.list(root)).skills.length, 1);
+    assert.deepEqual((await skillSettings(root)).disabled, ['other']);
+    await manager.mutate(root, 'disable', '', 'sample');
+    await manager.mutate(root, 'enable-package', pkg.source);
+    assert.equal((await loadSkills(root, join(root, 'absent'))).length, 0, 'package enable preserves individual choices');
+    await manager.mutate(root, 'enable', '', 'sample');
+    assert.equal((await loadSkills(root, join(root, 'absent'))).length, 1);
+    await assert.rejects(manager.mutate(root, 'disable-package', 'owner/missing'), /not installed/);
     await assert.rejects(manager.mutate(root, 'install', '../bad'), /owner\/repository/);
     await assert.rejects(manager.mutate(root, 'update', 'owner/missing'), /not installed/);
     await assert.rejects(manager.mutate(root, 'disable', '', '../bad'), /Invalid skill/);

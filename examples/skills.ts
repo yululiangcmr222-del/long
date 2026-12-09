@@ -13,7 +13,7 @@ async function readSkill(path: string): Promise<string> {
   return text;
 }
 
-export interface SkillPackage { source: string; revision: string; directory: string; names: string[]; paths?: Record<string, string> }
+export interface SkillPackage { source: string; revision: string; directory: string; names: string[]; paths?: Record<string, string>; disabled?: boolean }
 export interface SkillSettings { packages: SkillPackage[]; disabled: string[] }
 export interface SkillIssue { path: string; message: string }
 export interface SkillScanOptions { settings?: SkillSettings; settingsRoot?: string; issues?: SkillIssue[]; repository?: string }
@@ -23,6 +23,7 @@ export async function skillSettings(root: string): Promise<SkillSettings> {
     if (!value || !Array.isArray(value.packages) || !Array.isArray(value.disabled)
       || !value.disabled.every(name => typeof name === 'string')
       || !value.packages.every(p => p && typeof p.source === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.source) && /^[a-f0-9]{40,64}$/.test(p.revision)
+        && (p.disabled === undefined || typeof p.disabled === 'boolean')
         && /^[a-f0-9-]+$/.test(p.directory) && Array.isArray(p.names) && p.names.every(n => typeof n === 'string')
         && (p.paths === undefined || (p.paths && typeof p.paths === 'object' && p.names.every(n => typeof p.paths![n] === 'string' && /^[^/\\\\.][^/\\\\]*$/.test(p.paths![n]!)))))) throw new Error('Invalid skill package registry');
     return value;
@@ -36,7 +37,7 @@ export async function loadSkills(userDirectory: string, workspace: string, inclu
     const settings = root === (options.settingsRoot ?? userDirectory) && options.settings ? options.settings : await skillSettings(root);
     const rootNames = new Set<string>();
     const locations = [{ directory: root, names: undefined as string[] | undefined, paths: undefined as Record<string, string> | undefined },
-      ...settings.packages.map(p => ({ directory: join(root, '.packages', p.directory, 'skills'), names: p.names, paths: p.paths }))];
+      ...settings.packages.filter(p => includeDisabled || !p.disabled).map(p => ({ directory: join(root, '.packages', p.directory, 'skills'), names: p.names, paths: p.paths }))];
     for (const { directory, names: selected, paths } of locations) {
     let entries;
     try { entries = await readdir(directory, { withFileTypes: true }); }

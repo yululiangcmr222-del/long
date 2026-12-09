@@ -8,6 +8,7 @@ export function describeToolTarget(call) {
   };
   const path = oneLine(args.path);
   switch (call.name) {
+    case 'load_skill': return oneLine(args.name);
     case 'run_js': return oneLine(args.description) || 'JavaScript 脚本';
     case 'shell':
     case 'bash': return [oneLine(args.command), oneLine(args.cwd)].filter(Boolean).join(' · ');

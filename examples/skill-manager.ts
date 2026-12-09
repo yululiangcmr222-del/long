@@ -64,7 +64,11 @@ export class SkillManager {
     let candidate: string | undefined;
     let committed = false;
     try {
-    if (action === 'enable' || action === 'disable') {
+    if (action === 'enable-package' || action === 'disable-package') {
+      const pkg = settings.packages.find(item => item.source === source);
+      if (!pkg) throw new Error('Package is not installed');
+      pkg.disabled = action === 'disable-package';
+    } else if (action === 'enable' || action === 'disable') {
       if (!name || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw new Error('Invalid skill name');
       settings.disabled = settings.disabled.filter(value => value !== name);
       if (action === 'disable') settings.disabled.push(name);
@@ -97,7 +101,7 @@ export class SkillManager {
         if (occupied.some(skill => names.includes(skill.name))) throw new Error('A local skill already uses an installed name; installation cancelled');
         candidate = join(packages, directory);
         await rename(stage, candidate);
-        settings.packages = [...settings.packages.filter(item => item.source !== source), { source, revision: stdout.trim(), directory, names, paths: Object.fromEntries(names.map(n => {
+        settings.packages = [...settings.packages.filter(item => item.source !== source), { source, revision: stdout.trim(), directory, names, ...(existing?.disabled !== undefined ? { disabled: existing.disabled } : {}), paths: Object.fromEntries(names.map(n => {
           const skill = skills.find(skill => skill.name === n)!;
           const path = relative(join(stage, 'skills'), dirname(skill.path));
           if (!path || path.includes(sep) || path.startsWith('.')) throw new Error(`Selected skill must be a direct child of skills/: ${n}`);
@@ -107,7 +111,7 @@ export class SkillManager {
         // Keep old revisions: active runs may still reference their resource paths.
       } finally { await rm(stage, { recursive: true, force: true }); }
     } else throw new Error('Unknown skill operation');
-    if (action === 'install' || action === 'update' || action === 'enable') {
+    if (action === 'install' || action === 'update' || action === 'enable' || action === 'enable-package') {
       for (const context of contexts) {
         try { await loadSkills(context.user, context.workspace, false, { settings, settingsRoot: root }); }
         catch (error) { throw new Error(`Workspace ${context.workspace}: ${error instanceof Error ? error.message : String(error)}`); }

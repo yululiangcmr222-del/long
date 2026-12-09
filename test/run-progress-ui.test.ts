@@ -84,6 +84,7 @@ test('tool rows show the main target without dumping contents or request headers
   assert.equal(describeToolTarget({ name: 'read', arguments: { path: 'src/app.ts', offset: 42 } }), 'src/app.ts:42');
   assert.equal(describeToolTarget({ name: 'search', arguments: { pattern: 'TODO', glob: '*.ts' } }), 'TODO · . · *.ts');
   assert.equal(describeToolTarget({ name: 'write', arguments: { path: 'app.ts', content: 'file contents' } }), 'app.ts');
+  assert.equal(describeToolTarget({ name: 'load_skill', arguments: { name: 'systematic-debugging' } }), 'systematic-debugging');
   assert.equal(describeToolTarget({ name: 'http_request', arguments: { headers: { authorization: 'secret' } } }), '');
   assert.equal(describeToolTarget({ name: 'shell', arguments: { command: 'x'.repeat(500) } }), `${'x'.repeat(160)}…`);
 });
