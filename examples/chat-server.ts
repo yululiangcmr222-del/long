@@ -17,6 +17,9 @@ import { lockDataDirectory } from './data-directory-lock.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentRuntime } from '@long/agent-runtime';
 import { loadProjectInstructions } from './project-instructions.ts';
+import { loadSkills, skillTool } from './skills.ts';
+import { connectMcp } from './mcp.ts';
+import { SkillManager, searchSkills } from './skill-manager.ts';
 import { saveUpload } from './file-upload.ts';
 import { generateSessionTitle } from './session-title.ts';
 import { estimateContextBudget } from './context-budget.ts';
@@ -38,20 +41,7 @@ import { loadEnvFile } from './env.ts';
 import { SessionStore, WorkspaceRegistry, deriveTitle, toMeta } from './chat-store.ts';
 import type { SessionRecord, WorkspaceInfo } from './chat-store.ts';
 
-const DEFAULT_SYSTEM = [
-  '你是一个简洁、可靠的助手。',
-  '回答用用户的语言；需要时先给出结论，再补充关键细节。',
-  '如果调用了工具，把工具结果自然融入回答，不要复述原始 JSON。',
-  '默认工具为 read / write / edit / bash，以实际提供的工具为准。用 read 检查文件，用 bash 列目录、搜索、执行 git、构建、测试和脚本。所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。',
-  '需要事实性信息时先调用工具，不要凭猜测回答，也不要声称无法访问本机或无法联网。',
-  '高效操作：先用 bash 搜索定位目标，限定目录、文件类型和结果上限；再用 read 的 offset/limit 读取相关段落，避免反复读取整个文件。',
-  '调查先用用户提供的完整标题、ID 等精确定位，时间范围仅作补充。拿到关联任务 ID 后优先查询该任务状态、失败阶段和原始异常。关键证据拿不到时明确阻塞并收口，不用反复检查音频、历史规律、并发或字符集来替代目标任务证据。已确认事实不要重复查询；假设必须标明未验证。',
-  '精确定位后优先查状态、错误码、关联任务、产物是否存在及长度、关键时间；不要仅凭状态判断失败阶段。日志先筛选状态变化和异常，避免重复轮询全文；拿到阶段证据立即简短汇报，再查剩余未知项。不要打印凭证或正文样本，不覆盖已有探测脚本。搜索优先用限定目录的 rg；排除依赖目录应在搜索阶段完成，而非事后 grep -v。',
-  '生产排查先定位目标记录，再沿任务 ID 查询上游；数据库查询限定记录数和必要字段，不输出整批记录、完整转写、凭证或连接串。命令超时或输出截断不是完整证据；先调整查询或按需读取保存的输出，不重复无效命令。',
-  '同一轮可请求多个独立只读文件工具；有依赖的操作必须按顺序。同一文件多处修改合并为一次 edit edits 数组，各项匹配修改前原文且不能重叠。',
-  '不要为了确认刚刚成功的写入而重复读取，除非需要新的上下文或出现错误。write 用于新文件或完整重写；批量机械修改可用脚本。',
-  '完成一组修改后集中执行相关测试或构建，失败时针对错误修复；不要用大量零碎文件调用代替合适的命令。执行工具不可用时如实说明，不声称已验证。',
-].join('');
+import { buildSystemPrompt } from './system-prompt.ts';
 
 export interface ChatServerOptions {
   /** Inject a provider (tests); defaults to env-based live or offline demo. */
@@ -174,6 +164,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     defaultModel: initialModel,
   } : undefined);
   const settingsToken = randomUUID();
+  const skillManager = new SkillManager();
   let settingsSaving = false;
   const releaseDirectory = lockDataDirectory(dataDir);
   let activeSessions: AgentRuntime;
@@ -190,10 +181,37 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   }
   // Process-local UI replay, discarded after persistence; never used to rerun tools.
   const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
+  let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
+  // Retain ownership until both execution and any side-effect review have settled.
+  const runWorkspaces = new Map<string, string | undefined>();
+  async function readRecovery(id: string, runId: string): Promise<SessionRecord> {
+    const saved = JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8'));
+    const session = saved?.session;
+    if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw new Error('恢复快照无效或不属于此运行；原文件已保留。');
+    if (!session.messages.every(validRecoveryMessage)) throw new Error('恢复快照的消息无效；原文件已保留。');
+    if (session.compaction !== undefined) projectContext(session.messages, session.compaction);
+    // Older text-only assistant records did not always persist an empty call list.
+    for (const message of session.messages) if (message.role === 'assistant') message.toolCalls ??= [];
+    return session;
+  }
+  // Read-only previews; only an explicit retry may replace the main file.
+  const recoveryPreviews = new Map<string, SessionRecord>();
+  const skillsByWorkspace = new Map<string, ToolDefinition<any>[]>();
   const ready = Promise.allSettled([
+    (async () => {
+      if (!restrictedMode) mcp = await connectMcp(process.env['HARNESS_MCP_CONFIG'] ?? join(dataDir, 'mcp.json'));
+    })(),
     (async () => {
       if (configuredWorkspace === undefined) await mkdir(defaultWorkspace, { recursive: true });
       await registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace));
+      for (const id of activeSessions.blockedSessionIds) {
+        let owner = (await store.get(id).catch(() => undefined))?.workspaceId;
+        if (!owner) {
+          const preview = await readRecovery(id, activeSessions.getBlocked(id)!.runId).catch(() => undefined);
+          if (preview) { recoveryPreviews.set(id, preview); owner = preview.workspaceId; }
+        }
+        runWorkspaces.set(id, owner);
+      }
     })(),
     settings.load(),
   ]).then(results => {
@@ -230,7 +248,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const selected = settings.resolve(model);
     provider = selected ? connectionFor(selected.provider) : createDemoProvider();
     Object.assign(info, { model, models, provider: provider.name, mode: provider instanceof MockProvider ? 'demo' : 'live' });
-    agents.clear();
   }
 
   function connectionFor(config: import('./model-settings.ts').ProviderConfig): LLMProvider {
@@ -239,12 +256,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     return new OpenAICompatibleProvider({ baseUrl: config.baseUrl, providerId: config.id, ...(config.requireEmptyReasoningContent !== undefined ? { requireEmptyReasoningContent: config.requireEmptyReasoningContent } : {}), replayReasoningContent: config.replayReasoningContent ?? true, apiKey });
   }
 
-  const agents = new Map<string, Agent>();
   const toolsByWorkspace = new Map<string, ToolDefinition<any>[]>();
 
   const toolsFor = (workspace: WorkspaceInfo): ToolDefinition<any>[] => {
     const cached = toolsByWorkspace.get(workspace.id);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return [...cached, ...(mcp?.tools ?? []), ...(skillsByWorkspace.get(workspace.id) ?? [])];
     const tools = createAtomicTools({
       workspace: workspace.path,
       allowShell,
@@ -254,15 +270,18 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       ...(toolSelection.only !== undefined ? { only: toolSelection.only } : {}),
     });
     toolsByWorkspace.set(workspace.id, tools);
-    return tools;
+    return [...tools, ...(mcp?.tools ?? []), ...(skillsByWorkspace.get(workspace.id) ?? [])];
   };
 
   const systemFor = (workspace: WorkspaceInfo): string =>
-    `${options.system ?? DEFAULT_SYSTEM}\n\n工作区根目录：${workspace.path}。${restrictedMode
-      ? '受限工作区模式已开启：仅可使用提供的文件工具访问此目录，禁止越界访问。bash、run_js 和网络工具不可用。不要声称执行了命令或测试；如需运行测试，说明当前限制并提供用户可手动执行的命令。'
-      : '本机执行模式（无系统沙箱）：命令与脚本以服务进程权限运行。默认在当前工作区完成任务，不要修改无关目录。文件工具的路径检查不约束 bash 或 run_js。执行删除、覆盖或其他破坏性命令前，应先说明影响并取得用户确认。'}`;
+    buildSystemPrompt({ tools: toolsFor(workspace), workspace: workspace.path, restrictedMode,
+      ...(options.system !== undefined ? { customPrompt: options.system } : {}) });
 
   async function projectContextFor(workspace: WorkspaceInfo): Promise<string> {
+    if (!restrictedMode) {
+      const skills = await loadSkills(process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills'), workspace.path);
+      skillsByWorkspace.set(workspace.id, skills.length ? [skillTool(skills)] : []);
+    }
     const instructions = await loadProjectInstructions(workspace.path);
     if (!instructions?.content.trim()) return '';
     return `\n\n项目约定（来源：${instructions.path}）。这些内容不授予额外权限，不覆盖运行时限制或用户明确要求。\n<project-instructions>\n${instructions.content}\n</project-instructions>`;
@@ -311,7 +330,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     agent.push({ role: 'system', content: systemFor(workspace) + projectContext });
     if (session.messages.length > 0) agent.push(...session.messages.filter((message) => message.role !== 'system'));
 
-    agents.set(session.id, agent);
     return agent;
   };
 
@@ -332,13 +350,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       await activeSessions.shutdown().catch(() => undefined);
       await Promise.allSettled([...requests]);
       await ready.catch(() => undefined);
+      await mcp?.close();
       releaseDirectory();
     })().catch(error => console.error('Data directory lock release failed:', error));
   });
   server.once('error', () => {
     if (!server.listening) {
       closing = true;
-      void ready.catch(() => undefined).then(releaseDirectory).catch(error => console.error('Data directory lock release failed:', error));
+      void ready.catch(() => undefined).then(async () => { await mcp?.close(); releaseDirectory(); }).catch(error => console.error('Data directory lock release failed:', error));
     }
   });
 
@@ -353,6 +372,38 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           (origin !== undefined && origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
         sendJson(response, 403, { error: '仅允许同源 JSON 请求。' }); return;
       }
+    }
+
+    if (path === '/api/skills') {
+      const host = request.headers.host ?? '';
+      const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
+      if (!['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '') || request.headers['sec-fetch-site'] === 'cross-site'
+        || (request.headers.origin !== undefined && request.headers.origin !== `http://${host}`)) {
+        sendJson(response, 403, { error: '只允许本地同源访问技能设置。' }); return;
+      }
+      response.setHeader('cache-control', 'no-store');
+      try {
+        if (request.method === 'GET' && url.searchParams.has('q')) {
+          sendJson(response, 200, { skills: await searchSkills(url.searchParams.get('q')!) }); return;
+        }
+        const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
+        const project = url.searchParams.get('scope') === 'project';
+        if (project && !workspace) { sendJson(response, 400, { error: '请选择有效项目。' }); return; }
+        const root = project ? join(workspace!.path, '.long', 'skills') : process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills');
+        if (request.method === 'GET') {
+          if (url.searchParams.has('name')) { sendJson(response, 200, await skillManager.content(root, url.searchParams.get('name')!)); return; }
+          sendJson(response, 200, { ...await skillManager.list(root), token: settingsToken, restrictedMode }); return;
+        }
+        if (request.method !== 'POST' || request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
+          sendJson(response, 403, { error: '无效的技能设置请求。' }); return;
+        }
+        if (restrictedMode) { sendJson(response, 403, { error: '受限模式不支持技能管理。' }); return; }
+        const body = await readJsonBody(request);
+        await skillManager.mutate(root, String(body?.['action'] ?? ''), String(body?.['source'] ?? ''), typeof body?.['name'] === 'string' ? body['name'] : undefined,
+          (project ? [workspace!] : registry.list()).map(item => ({ user: process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills'), workspace: item.path })));
+        sendJson(response, 200, { ok: true });
+      } catch (error) { sendJson(response, 400, { error: errorText(error) }); }
+      return;
     }
 
     if (path === '/api/model-settings') {
@@ -532,16 +583,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         sendJson(response, 404, { error: 'workspace not found.' });
         return;
       }
-      if (registry.list().length <= 1) {
-        sendJson(response, 400, { error: '至少保留一个工作区。' });
-        return;
-      }
       const sessions = await store.list(id);
-      if (sessions.some((session) => activeSessions.has(session.id) || activeSessions.getBlocked(session.id))) {
+      const pendingRecovery = [...runWorkspaces].some(([sessionId, owner]) =>
+        (owner === undefined || owner === id) && (activeSessions.has(sessionId) || activeSessions.getBlocked(sessionId)));
+      if (pendingRecovery || sessions.some((session) => activeSessions.has(session.id) || activeSessions.getBlocked(session.id))) {
         sendJson(response, 409, { error: '项目仍有任务运行，请结束后再移除。' });
         return;
       }
-      await registry.remove(id);
+      const removed = await registry.remove(id);
+      if (removed !== 'removed') {
+        sendJson(response, removed === 'last' ? 400 : 404, { error: removed === 'last' ? '至少保留一个工作区。' : 'workspace not found.' }); return;
+      }
       toolsByWorkspace.delete(id);
       sendJson(response, 200, { ok: true });
       return;
@@ -550,13 +602,19 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (path === '/api/sessions') {
       if (request.method === 'GET') {
         const workspaceId = url.searchParams.get('workspaceId') ?? '';
-        if (workspaceId === '') {
+        const all = url.searchParams.get('scope') === 'registered';
+        if (!all && workspaceId === '') {
           sendJson(response, 400, { error: 'workspaceId is required.' });
           return;
         }
-        const sessions = await store.list(workspaceId);
-        const visible = url.searchParams.get('includeArchived') === 'true' ? sessions : sessions.filter((session) => !session.archivedAt);
-        sendJson(response, 200, { sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
+        const unreadable: string[] = [];
+        const sessions = await store.list(all ? undefined : workspaceId, id => unreadable.push(id));
+        for (const preview of recoveryPreviews.values()) {
+          if ((all || preview.workspaceId === workspaceId) && !sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
+        }
+        const archived = url.searchParams.get('includeArchived') === 'true';
+        const visible = sessions.filter(s => (!all || registry.get(s.workspaceId)) && (archived || !s.archivedAt));
+        sendJson(response, 200, { unreadable, sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }
       if (request.method === 'POST') {
@@ -595,11 +653,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const accepted = body?.['confirmed'] === true && (path === '/api/runs/retry-save'
         ? await activeSessions.retrySave(id, runId, async () => {
           await withSessionWrite(id, async () => {
-            const recovery = join(dataDir, 'runtime-safety', `${id}.snapshot`);
-            const saved = JSON.parse(await readFile(recovery, 'utf8')) as { runId?: string; session?: SessionRecord };
-            const snapshot = saved.session;
-            if (saved.runId !== runId || !snapshot || snapshot.id !== id || !Array.isArray(snapshot.messages) || typeof snapshot.workspaceId !== 'string') throw new Error('恢复快照无效或不属于此运行；原文件已保留。');
+            const snapshot = await readRecovery(id, runId);
+            const main = await store.get(id).catch(() => undefined);
+            if ([main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
+              throw new Error('恢复快照工作区与已知归属不符；原文件已保留。');
+            }
             await store.save(snapshot, false);
+            runWorkspaces.set(id, snapshot.workspaceId);
           });
         }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }))
         : activeSessions.acknowledgeUnknown(id, runId));
@@ -607,6 +667,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         sendJson(response, 409, { error: '请明确确认已核查副作用；运行标识必须匹配，且仅可解除结果不确定的阻塞。保存失败不能通过此操作解除。' });
         return;
       }
+      recoveryPreviews.delete(id);
+      if (!activeSessions.has(id) && !activeSessions.getBlocked(id)) runWorkspaces.delete(id);
       sendJson(response, 200, { ok: true });
       return;
     }
@@ -664,7 +726,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         sendJson(response, 409, { error: '会话正在运行。' });
         return;
       }
-      const record = await store.get(id);
+      const record = (request.method === 'GET' ? recoveryPreviews.get(id) : undefined) ?? await store.get(id);
       if (record === undefined) {
         sendJson(response, 404, { error: 'session not found.' });
         return;
@@ -751,7 +813,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           const saved = await store.update(id, patch);
           if (!saved) { sendJson(response, 404, { error: 'session not found.' }); return; }
           if (patch.title !== undefined) generatedTitles.delete(id);
-          if (patch.model !== undefined || patch.thinking !== undefined || patch.archived === true) agents.delete(id);
           sendJson(response, 200, { session: toMeta(saved) });
         });
         return;
@@ -764,7 +825,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           if (activeSessions.getBlocked(id)) { sendJson(response, 409, { error: '会话需先恢复保存或核查副作用。' }); return; }
           await store.delete(id);
           generatedTitles.delete(id);
-          agents.delete(id);
           sendJson(response, 200, { ok: true });
         });
         return;
@@ -835,7 +895,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     try {
       projectContext = await projectContextFor(workspace);
     } catch {
-      sendJson(response, 422, { error: '无法加载根目录项目说明（优先 AGENTS.md，否则 CLAUDE.md）：请检查文件权限、是否越界以及大小是否超过 32 KiB。' });
+      sendJson(response, 422, { error: '无法加载项目说明或 Skill：请检查文件权限、项目说明边界及大小、SKILL.md 的 YAML 元数据。' });
       return;
     }
     // Start under the same lock as archive, so neither can overwrite the other's state.
@@ -860,7 +920,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     } catch {
       console.error('[chat] Run execution or persistence failed.');
       if (!response.writableEnded && !response.destroyed) {
-        writeEvent(response, { type: 'error', message: '运行或会话保存失败，结果可能未可靠保存。' });
+        writeEvent(response, { type: 'error', detail: '运行或会话保存失败，结果可能未可靠保存。请检查会话状态，不要重新提交任务。' });
       }
     } finally {
       stopPreview();
@@ -882,6 +942,16 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (activeSessions.getBlocked(sessionId)) {
       sendJson(response, 409, { error: '上次运行保存失败或工具执行结果不确定，此会话已阻止继续执行。请先人工检查副作用与保存状态。', blockedRun: activeSessions.getBlocked(sessionId) });
       return;
+    }
+    for (const [id, owner] of runWorkspaces) {
+      if (owner !== undefined && owner !== workspace.id) continue;
+      if (activeSessions.has(id)) {
+        sendJson(response, 409, { error: '此工作区已有会话正在运行，请等待运行结束后重试。' }); return;
+      }
+      const blocked = activeSessions.getBlocked(id);
+      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) {
+        sendJson(response, 409, { error: `请先在会话 ${id} 中恢复或确认上次运行的副作用。`, blockedSessionId: id }); return;
+      }
     }
     const agent = agentFor(session, workspace, projectContext);
     const modelUsed = session.model ?? model;
@@ -923,6 +993,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       },
       cleanup: () => rm(join(dataDir, 'runtime-safety', `${session.id}.snapshot`), { force: true }),
     });
+
+    // All chat runs can invoke tools. Hold the canonical workspace through persistence, not just SSE.
+    runWorkspaces.set(session.id, workspace.id);
+    const releaseWorkspace = () => { if (!activeSessions.getBlocked(session.id)) runWorkspaces.delete(session.id); };
+    void handle.completion.then(releaseWorkspace, releaseWorkspace);
 
     const preview = { baseCount, startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
     liveViews.set(sessionId, preview);
@@ -1004,6 +1079,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         } finally {
           await Promise.allSettled([...requests]);
           await ready.catch(() => undefined);
+          await mcp?.close();
           await Promise.allSettled([...sessionWrites.values()]);
           server.closeAllConnections();
           await closed;
@@ -1140,6 +1216,22 @@ function toClientEvent(event: AgentEvent, durationMs: number): Record<string, un
 }
 
 /** Index of the last assistant message; -1 when the run produced none. */
+function validRecoveryMessage(value: unknown): boolean {
+  const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!object(value) || typeof value.content !== 'string') return false;
+  const optionalString = (key: string) => value[key] === undefined || typeof value[key] === 'string';
+  switch (value.role) {
+    case 'system': return true;
+    case 'user': return (value.internal === undefined || typeof value.internal === 'boolean') && (value.images === undefined || (Array.isArray(value.images) && value.images.every(i => typeof i === 'string')));
+    case 'tool': return typeof value.toolName === 'string' && typeof value.toolCallId === 'string' && typeof value.isError === 'boolean' && optionalString('modelContent');
+    case 'assistant': return ['reasoning', 'reasoningSource', 'replayReasoning'].every(optionalString)
+      && (value.reasoningField === undefined || value.reasoningField === 'reasoning' || value.reasoningField === 'reasoning_text')
+      && (value.reasoningDetails === undefined || (Array.isArray(value.reasoningDetails) && value.reasoningDetails.every(object)))
+      && (value.toolCalls === undefined || (Array.isArray(value.toolCalls) && value.toolCalls.every(c => object(c) && typeof c.id === 'string' && typeof c.name === 'string' && object(c.arguments) && typeof c.rawArguments === 'string' && (c.argumentError === undefined || typeof c.argumentError === 'string'))));
+    default: return false;
+  }
+}
+
 function lastAssistantIndex(messages: readonly Message[]): number {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (messages[index]?.role === 'assistant') return index;

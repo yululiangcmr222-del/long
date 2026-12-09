@@ -17,6 +17,7 @@ import { finishActivity } from './finish-activity.js';
 import { getSessionView, saveSessionView, deleteSessionView } from './session-view-cache.js';
 let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
+import { bindSkillSettings } from './skill-settings.js';
 import { bindModelSettings } from './model-settings.js';
 import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from './run-progress.js';
 
@@ -151,6 +152,7 @@ void init();
 
 async function init() {
   bindEvents();
+  bindSkillSettings({ api, workspaceId: () => state.workspaceId });
   bindModelSettings({ api, isBusy: () => state.busy, onSaved: async () => {
     const previous = dom.modelSelect.value;
     await loadInfo();
@@ -570,9 +572,9 @@ function showBlockedRun(sessionId, blockedRun) {
   if (!blockedRun) return;
   const view = appendSystemNotice();
   const unknown = blockedRun.reason === 'outcome-unknown';
-  showNotice(view, unknown
+  showNotice(view, (unknown
     ? '工具中断或上次运行未正常收尾，执行结果不确定。请先检查相关进程是否停止、文件或外部操作是否已生效；不要直接重跑旧命令。'
-    : '会话保存失败，结果可能未可靠保存。修复存储问题后可仅重试保存，不会重跑工具；若恢复快照也未写入，需保留数据目录并人工核查。', true);
+    : '会话保存失败，结果可能未可靠保存。修复存储问题后可仅重试保存，不会重跑工具；若恢复快照也未写入，需保留数据目录并人工核查。') + (blockedRun.toolHint ? ` 最近工具记录：${blockedRun.toolHint}` : ''), true);
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'button ghost';
@@ -1403,12 +1405,10 @@ async function send(text) {
 async function refreshSessions() {
   const request = ++state.sessionsRequest;
   try {
-    const groups = await Promise.all(state.workspaces.map(async (workspace) => {
-      const { sessions } = await api(`/api/sessions?workspaceId=${encodeURIComponent(workspace.id)}&includeArchived=true`);
-      return [workspace.id, sessions];
-    }));
+    const { sessions, unreadable = [] } = await api('/api/sessions?scope=registered&includeArchived=true');
     if (request !== state.sessionsRequest) return;
-    state.sessionGroups = new Map(groups);
+    state.sessionGroups = new Map(state.workspaces.map(workspace => [workspace.id, []]));
+    for (const session of sessions) state.sessionGroups.get(session.workspaceId)?.push(session);
     state.sessions = state.sessionGroups.get(state.workspaceId) ?? [];
     const current = state.sessions.find((session) => session.id === state.sessionId);
     if (current !== undefined && !state.busy) {
@@ -1416,8 +1416,9 @@ async function refreshSessions() {
       if (Boolean(current.archivedAt) !== Boolean(state.archived)) setArchivedView(Boolean(current.archivedAt));
     }
     renderSessionList();
-  } catch {
-    /* non critical */
+    if (unreadable.length) showStatus(`有 ${unreadable.length} 个会话文件无法读取，原文件已保留。请检查 sessions/${unreadable[0]}.json。`, true);
+  } catch (error) {
+    if (request === state.sessionsRequest) showStatus(`无法读取会话列表：${error.message}`, true);
   }
 }
 

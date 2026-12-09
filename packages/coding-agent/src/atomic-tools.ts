@@ -163,6 +163,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'read',
+      promptGuidelines: ['用 read 检查文件，按需用 offset/limit 分页；读取足以理解行为的上下文，规则密集或互相引用的文件必要时完整读取。避免无目的重复读取，不得遗漏相关规则。'],
       renderForModel: (value, maxChars) => {
         const { path, offset, lines, totalLines, content } = value as {
           path: string; offset: number; lines: number; totalLines: number; content: string;
@@ -220,6 +221,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'write',
+      promptGuidelines: ['write 用于新文件或完整重写；不要仅为确认成功写入而重复读取，验证逻辑或补充上下文时可以重读。'],
       description:
         'Write a UTF-8 text file. mode "overwrite" replaces the file, "append" adds to the end. Parent directories are created.',
       parameters: {
@@ -249,6 +251,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'edit',
+      promptGuidelines: ['局部修改用 edit；同一文件多处修改合并为一次 edits 数组，各项匹配修改前原文且不能重叠，oldText 应提供足够上下文以唯一定位。'],
       description:
         'Edit a file with exact replacements. Prefer edits[] to batch multiple changes to the SAME file. All matches refer to the original file; missing, ambiguous or overlapping matches fail before writing. Alternatively use oldText/newText/all for a single edit. Matching ignores LF/CRLF differences; replacement line endings follow the matched region (or the file). Other replacement text is literal. Prefer over rewriting files.',
       parameters: {
@@ -295,28 +298,43 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         }
         offsets[normalized.length] = original.length;
         const fileEol = original.match(/\r?\n/)?.[0] ?? '\n';
-        const spans: { start: number; end: number; text: string }[] = [];
+        const spans: { start: number; end: number; text: string; editIndex: number }[] = [];
         let occurrences = 0;
-        for (const edit of edits) {
-          if (!edit.oldText || typeof edit.newText !== 'string') throw new Error('必须提供非空 oldText 和 newText。');
+        for (const [editIndex, edit] of edits.entries()) {
+          const location = `${args.path}: edits[${editIndex}]`;
+          if (!edit.oldText || typeof edit.newText !== 'string') throw new Error(`${location} 必须提供非空 oldText 和 newText。`);
           const oldText = edit.oldText.replace(/\r\n/g, '\n');
           const count = countOccurrences(normalized, oldText);
-          if (count === 0) throw new Error('未找到要替换的文本，请先 read 确认内容。');
-          if (count > 1 && edit.all !== true) throw new Error(`文本出现 ${count} 次，请提供更长的上下文，或设置 all=true。`);
+          if (count === 0) throw new Error(`${location} 未找到要替换的文本，请先 read 确认内容。`);
+          if (count > 1 && edit.all !== true) {
+            const lines: number[] = [];
+            let position = normalized.indexOf(oldText);
+            let previous = 0;
+            let line = 1;
+            while (position !== -1 && lines.length < 10) {
+              line += normalized.slice(previous, position).split('\n').length - 1;
+              lines.push(line);
+              previous = position;
+              position = normalized.indexOf(oldText, position + oldText.length);
+            }
+            throw new Error(`${location}.oldText 文本出现 ${count} 次，匹配起始行：${lines.join(', ')}${count > lines.length ? '（仅显示前 10 处）' : ''}。请提供更长的上下文以唯一定位；仅当确实需要全部替换时设置 all=true。`);
+          }
           occurrences += count;
           let start = normalized.indexOf(oldText);
           while (start !== -1) {
             const rawStart = offsets[start]!;
             const rawEnd = offsets[start + oldText.length]!;
             const eol = original.slice(rawStart, rawEnd).match(/\r?\n/)?.[0] ?? fileEol;
-            spans.push({ start: rawStart, end: rawEnd, text: edit.newText.replace(/\r?\n/g, eol) });
+            spans.push({ start: rawStart, end: rawEnd, text: edit.newText.replace(/\r?\n/g, eol), editIndex });
             if (!edit.all) break;
             start = normalized.indexOf(oldText, start + oldText.length);
           }
         }
         spans.sort((a, b) => a.start - b.start);
         for (let i = 1; i < spans.length; i++) {
-          if (spans[i]!.start < spans[i - 1]!.end) throw new Error('替换区域重叠，请合并相关编辑。');
+          if (spans[i]!.start < spans[i - 1]!.end) {
+            throw new Error(`${args.path}: edits[${spans[i - 1]!.editIndex}] 与 edits[${spans[i]!.editIndex}] 替换区域重叠，请合并相关编辑。`);
+          }
         }
         let updated = original;
         for (const span of [...spans].reverse()) {
@@ -544,6 +562,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
+        promptGuidelines: ['用 bash 列目录、搜索、执行 git、构建、测试和脚本。搜索先限定目录、文件类型和结果上限；所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。命令超时或输出截断时先检查已有结果和副作用，再决定是否重试。'],
         outcomeUnknown: (value) => (value as ShellResult).outcomeUnknown === true,
         renderForModel: (value) => {
           const result = value as ShellResult;
@@ -584,9 +603,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           if (args.command.trim() === '') throw new Error('command 不能为空。');
           const cwd = await safePath(args.cwd ?? '.');
           const timeoutMs = args.timeoutMs ?? shellTimeoutMs;
-          const result = await runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
-          if (!result.outcomeUnknown && (result.timedOut || result.aborted)) throw new Error(JSON.stringify(result));
-          return result;
+          return runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
         },
       }),
     );
@@ -881,6 +898,7 @@ export function runShell(
         stderrTruncated,
         timedOut,
         aborted,
+        ...(timedOut || aborted ? { outcomeUnknown: true } : {}),
         ...extra,
         ...(warning ? { warning } : {}),
       });

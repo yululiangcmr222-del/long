@@ -17,6 +17,7 @@ examples/
   chat-store.ts      工作区与会话文件存储
   model-settings.ts  模型配置、凭据解析与模型发现
   project-instructions.ts 根 AGENTS.md 加载
+  system-prompt.ts   基础编码规则、当前工具指引与运行边界组装
   web/               浏览器页面
 test/                自动化测试
 ```
@@ -45,13 +46,25 @@ Web / 示例
 - Web 的 persist 回调负责会话格式与保存；runtime 等待保存成功后才发 done。
 - 断开观察不会取消执行；取消通过独立操作请求。
 
+## 指令组装边界
+
+- `system-prompt.ts` 保留通用编码原则，不内置具体业务的生产排障流程；项目专属规则放在根目录 `AGENTS.md`（缺失时使用 `CLAUDE.md`）。
+- 工具可通过 `ToolDefinition.promptGuidelines` 提供使用指引。宿主只组装当前启用工具的规则并去重；该字段不进入 provider 的工具 schema。
+- 模型请求和上下文预算使用同一构建函数，避免预算与实际指令漂移。
+- 自定义 `system` 仍替换默认角色及工具指引，但不会移除宿主运行边界或项目说明；指令不是权限控制，权限仍由运行时实现。
+- 这不是技能加载器或完成验收器；模型行为改善需通过真实模型评测验证，见 [目标完整性评测](evals/goal-completeness.md)。
+
 ## 已有可靠性边界
 
 - 工具结果整批进入历史后再逐条通知；提前关闭补齐未配对调用。
 - 同 Agent 并发及运行中 push/reset 被拒绝。
 - 工具超时不能证明实际副作用停止；当前保守阻止后续模型调用和同会话新运行。
 - runtime 记录 outcome-unknown/save-failed，Web 查询返回 blockedRun。
-- 阻塞记录只在内存，重启不保留；结果不确定有人工核查后二次确认入口，不自动重跑。保存失败没有解除入口。
+- Web 按注册工作区限制一次一个聊天运行，直到运行及保存收尾；断开 SSE 不释放。不同工作区可并行，不限制外部编辑器或重叠目录。
+- runtime 在执行前写运行安全记录。重启遇到未收尾运行时要求核查；有匹配的保存快照时可只重试保存，不重跑工具。工具副作用不确定时由人检查后确认。
+- 运行安全记录附带最近一次已请求或已返回的工具批次（尽力写入、长度受限）。文件写入类工具可附目标路径；不记录命令正文、文件内容或输出。它是人工核查线索，不是副作用完成证明，也不是完整审计日志。
+- 会话列表可展示健康会话并报告无法读取的记录；工作区移除仍要求完整清单。目录读取失败不当成空列表。
+- 自动压缩保留原始历史，长工具输出送摘要时截取首尾。双轮回归见 `test/compaction-fidelity.test.ts`；配置 `HARNESS_MODEL`、`OPENAI_API_KEY` 和可选 `OPENAI_BASE_URL` 后，设置 `LONG_LIVE_COMPACTION_EVAL=1` 再运行 `node --test test/compaction-fidelity.test.ts` 可评测真实模型（会产生模型调用）。
 - 文件保存是临时文件 + rename，不是 journal 或掉电耐久保证。
 - 目前不是单一持久历史所有者，Web 仍负责 Agent 组装；完整 AgentSession 未实现。
 

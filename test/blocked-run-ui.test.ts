@@ -26,7 +26,7 @@ test('unknown outcome requires confirmation; save failure only retries persisten
   await click!();
   assert.equal(requests.pop().path, '/api/runs/retry-save');
   confirmed = false;
-  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r'})", context);
+  vm.runInContext("showBlockedRun('s', {reason:'outcome-unknown',runId:'r',toolHint:'write (effects.txt)'})", context);
   assert.equal(buttons, 2);
   await click!();
   assert.equal(requests.length, 0);
@@ -35,4 +35,5 @@ test('unknown outcome requires confirmation; save failure only retries persisten
   assert.deepEqual(requests, [{ path: '/api/runs/acknowledge', body: { sessionId: 's', runId: 'r', confirmed: true } }]);
   assert.match(notices[0]!, /保存失败/);
   assert.match(notices[1]!, /不要直接重跑/);
+  assert.match(notices[1]!, /write \(effects\.txt\)/);
 });

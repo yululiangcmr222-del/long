@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -57,13 +58,52 @@ describe('WorkspaceRegistry', () => {
     try {
       const registry = new WorkspaceRegistry(indexDir);
       await registry.load([sandbox]);
-      const only = registry.list()[0]!;
-      assert.equal(await registry.remove(only.id), true);
-      assert.equal(registry.list().length, 0);
-      assert.equal(await registry.remove(only.id), false);
+      const first = registry.list()[0]!;
+      const second = await registry.add(indexDir);
+      assert.deepEqual(await Promise.all([registry.remove(first.id), registry.remove(second.id)]), ['removed', 'last']);
+      assert.equal(await registry.remove(first.id), 'missing');
+      const restarted = new WorkspaceRegistry(indexDir);
+      await restarted.load([]);
+      assert.deepEqual(restarted.list(), [second]);
     } finally {
       rmSync(indexDir, { recursive: true, force: true });
     }
+  });
+
+  test('reports the malformed index entry without rewriting valid siblings', async () => {
+    const dir = mkdtempSync(join(dataDir, 'mixed-'));
+    const file = join(dir, 'workspaces.json');
+    const original = Buffer.from(JSON.stringify([sandbox, { path: 42 }], null, 4) + '\n');
+    await writeFile(file, original);
+    await assert.rejects(new WorkspaceRegistry(dir).load([]), /第 2 项/);
+    assert.deepEqual(await readFile(file), original);
+  });
+
+  test('retains an offline saved directory across startup and later registry changes', async () => {
+    const index = mkdtempSync(join(dataDir, 'index-'));
+    const offline = mkdirSync(join(index, 'offline'), { recursive: true })!;
+    const registry = new WorkspaceRegistry(index);
+    const original = await registry.add(offline);
+    rmSync(offline, { recursive: true });
+    const restarted = new WorkspaceRegistry(index);
+    await restarted.load([]);
+    await restarted.add(sandbox);
+    assert.equal(restarted.get(original.id), undefined);
+    mkdirSync(offline);
+    const restored = new WorkspaceRegistry(index);
+    await restored.load([]);
+    assert.deepEqual(restored.get(original.id), original);
+  });
+
+  test('refuses distinct canonical paths with a legacy ID collision', async t => {
+    const parent = mkdtempSync(join(dataDir, 'case-'));
+    const a = join(parent, 'App'), b = join(parent, 'app');
+    mkdirSync(a);
+    if (existsSync(b)) return t.skip('case-insensitive volume');
+    mkdirSync(b);
+    const registry = new WorkspaceRegistry(undefined);
+    await registry.add(a);
+    await assert.rejects(registry.add(b), /ID 冲突/);
   });
 
   test('rejects missing directories', async () => {

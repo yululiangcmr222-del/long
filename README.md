@@ -82,13 +82,17 @@ Use the settings panel for model configuration or copy [`.env.example`](.env.exa
 
 The desktop workflow builds the remote revision, not uncommitted local changes. Unsigned desktop builds may trigger operating-system trust warnings. For the portable edition, extract the ZIP and run `Start.cmd` on Windows or `sh Start.command` on macOS. Keep the terminal open while using the web client.
 
+## Skills and MCP
+
+Long supports on-demand `SKILL.md` workflows and MCP tools over stdio or Streamable HTTP in Web, desktop and CLI. See [configuration and limits](docs/skills-and-mcp.md). No approval layer is added; only enable trusted integrations. Workspace-restricted mode disables both.
+
 ## Security and recovery
 
 Long is intended for a **single user working in trusted projects**. Bash and optional JavaScript tools run with the host account’s permissions. The localhost binding and file-tool path checks are not a security boundary for untrusted users or code. Do not expose the service as a public endpoint.
 
 Model settings can contain plaintext API keys. Prefer a named environment variable when possible. Prompts, tool output, and attached images may be sent to the selected provider. Session history and temporary command logs can contain sensitive data; do not include them in bug reports without redacting them.
 
-Cancellation is cooperative: it cannot undo a file change or a remote request. If a tool’s outcome is unknown, inspect its effects before continuing. Active runs and their safety blocks do not survive a server restart; restarting is not a recovery procedure.
+Cancellation is cooperative: it cannot undo a file change or a remote request. If a tool’s outcome is unknown, inspect its effects before continuing. Restarting the server does not resume a run, replay tools, or clear its safety block. Open the affected session in the web client: if saving failed, fix the storage issue and retry **saving only**. If a tool’s effects are uncertain, inspect the affected files or external operation before acknowledging the block.
 
 ## Contributing
 
@@ -100,7 +104,7 @@ Long is distributed under the [MIT License](LICENSE).
 
 ## Development
 
-The Node.js runtime is split into four npm workspaces with no third-party runtime dependencies. The optional desktop client uses Electron.
+The execution core is split into four npm workspaces. The host uses the official MCP SDK and YAML parser for integrations; the CLI uses Ink/React. The optional desktop client uses Electron.
 
 | Package | Responsibility |
 | --- | --- |

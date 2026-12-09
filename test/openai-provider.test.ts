@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
 import { OpenAICompatibleProvider, mapFinishReason, toWireMessages } from '@long/ai';
 import { AbortedError, ProviderError } from '@long/ai';
+import { Agent } from '@long/agent-core';
 import { TurnAssembler } from '@long/ai';
 import { collectProviderEvents } from '@long/ai';
 import type { ChatRequest } from '@long/ai';
@@ -328,14 +329,60 @@ describe('OpenAICompatibleProvider: streaming', () => {
     );
   });
 
-  test('synthesizes a finish event when the stream ends without one', async () => {
+  test('does not forward model requests through redirects', async () => {
+    await withServer((_req, res) => sendSSE(res, ['DONE']), async (destination, forwarded) => {
+      for (const status of [307, 308]) {
+        await withServer((_req, res) => res.writeHead(status, { location: destination }).end(), async (base, received) => {
+          await assert.rejects(collectProviderEvents(provider(base), simpleRequest), ProviderError);
+          assert.equal(received.length, 1);
+          assert.equal(forwarded.length, 0);
+        });
+      }
+    });
+  });
+
+  test('only sends single-choice requests', async () => {
+    await withServer((_req, res) => sendSSE(res, ['DONE']), async (base, requests) => {
+      await assert.rejects(collectProviderEvents(provider(base), { ...simpleRequest, extra: { n: 2 } }), /single choice/i);
+      assert.equal(requests.length, 0);
+      await collectProviderEvents(provider(base), { ...simpleRequest, extra: { n: 1 } });
+      assert.equal(requests.length, 1);
+    });
+  });
+
+  for (const variant of ['same chunk', 'later chunk']) test(`rejects alternative choices in ${variant} before tool execution`, async () => {
+    let calls = 0;
+    const call = { index: 0, delta: { tool_calls: [{ index: 0, id: 'one', function: { name: 'count', arguments: '{}' } }] }, finish_reason: 'tool_calls' };
+    const other = { index: 1, delta: { content: 'alternative' } };
+    await withServer((_req, res) => sendSSE(res, variant === 'same chunk' ? [{ choices: [call, other] }, 'DONE'] : [{ choices: [call] }, { choices: [other] }, 'DONE']), async base => {
+      const agent = new Agent({ model: 'test', provider: provider(base), maxSteps: 2, tools: [{ name: 'count', description: 'count', parameters: { type: 'object' }, execute: () => ++calls }] });
+      let reason;
+      for await (const event of agent.run('go')) if (event.type === 'done') reason = event.result.finishReason;
+      assert.equal(calls, 0);
+      assert.equal(reason, 'error');
+    });
+  });
+
+  test('explicit unknown finish reason never dispatches an assembled tool call', async () => {
+    let calls = 0;
+    await withServer((_req, res) => sendSSE(res, [
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'one', function: { name: 'count', arguments: '{}' } }] }, finish_reason: 'error' }] }, 'DONE',
+    ]), async base => {
+      const agent = new Agent({ model: 'test', provider: provider(base), maxSteps: 2, tools: [{ name: 'count', description: 'count', parameters: { type: 'object' }, execute: () => ++calls }] });
+      let reason;
+      for await (const e of agent.run('go')) if (e.type === 'done') reason = e.result.finishReason;
+      assert.equal(calls, 0);
+      assert.equal(reason, 'error');
+    });
+  });
+
+  test('rejects EOF even after a complete tool delta without a finish marker', async () => {
     await withServer(
       (_request, response) => {
-        sendSSE(response, [{ choices: [{ delta: { content: 'no finish' } }] }]);
+        sendSSE(response, [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'one', function: { name: 'write', arguments: '{}' } }] } }] }]);
       },
       async (baseUrl) => {
-        const events = await collectProviderEvents(provider(baseUrl), simpleRequest);
-        assert.deepEqual(events.at(-1), { type: 'finish', reason: 'stop' });
+        await assert.rejects(collectProviderEvents(provider(baseUrl), simpleRequest), /Incomplete provider stream/);
       },
     );
   });

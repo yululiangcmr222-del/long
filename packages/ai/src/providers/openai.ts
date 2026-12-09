@@ -118,13 +118,14 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
     let sawToolCall = false;
     let sawFinish = false;
+    let sawDone = false;
 
     try {
       for await (const payload of readSSE(response.body, {
         ...(request.signal ? { signal: request.signal } : {}),
         idleTimeoutMs: this.idleTimeoutMs,
       })) {
-        if (payload === '[DONE]') break;
+        if (payload === '[DONE]') { sawDone = true; break; }
 
         const chunk = parseJsonChunk(payload) as OpenAIChunk;
         if (chunk.error) {
@@ -154,6 +155,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
     // Some servers close the stream after [DONE] without a finish_reason chunk.
     if (!sawFinish) {
+      if (!sawDone) throw new ProviderError('Incomplete provider stream: EOF before finish_reason or [DONE].', { retryable: false });
       yield { type: 'finish', reason: sawToolCall ? 'tool-calls' : 'stop' };
     }
   }
@@ -162,6 +164,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     if (request.extra && (Object.hasOwn(request.extra, 'model') || Object.hasOwn(request.extra, 'messages'))) {
       throw new ProviderError('extra cannot override model or messages.');
     }
+    if (request.extra?.['n'] !== undefined && request.extra['n'] !== 1) throw new ProviderError('Only a single choice (n=1) is supported.');
     const body: JsonObject = {
       model: request.model,
       messages: toWireMessages(request.messages, replaySource, this.requireEmptyReasoningContent),
@@ -192,6 +195,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       try {
         response = await this.fetchImpl(url, {
           method: 'POST',
+          redirect: 'manual', // Inspect redirects without forwarding the body or retrying the original request.
           headers,
           body: JSON.stringify(body),
           ...(signal ? { signal } : {}),
@@ -211,6 +215,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (response.ok) return response;
 
       const status = response.status;
+      if (status >= 300 && status < 400) {
+        await response.body?.cancel().catch(() => {});
+        throw new ProviderError(`Provider returned HTTP ${status}; redirects are not followed. Configure the final API URL.`, { status });
+      }
       const bodyText = await readErrorBody(response);
       const retryable = isRetryableStatus(status);
       if (retryable && attempt < this.maxRetries) {
@@ -318,7 +326,9 @@ export function mapChunk(chunk: OpenAIChunk, replaySource?: string): ProviderEve
     events.push({ type: 'usage', usage });
   }
 
+  if ((chunk.choices?.length ?? 0) > 1) throw new ProviderError('Expected a single choice per provider chunk.');
   for (const choice of chunk.choices ?? []) {
+    if (choice.index !== undefined && choice.index !== 0) throw new ProviderError('Unexpected provider choice index; expected 0.');
     const delta = choice.delta ?? {};
 
     if (typeof delta.content === 'string' && delta.content !== '') {
@@ -350,9 +360,10 @@ export function mapChunk(chunk: OpenAIChunk, replaySource?: string): ProviderEve
       });
     }
 
-    if (typeof choice.finish_reason === 'string' && choice.finish_reason !== '') {
+    if (choice.finish_reason != null) {
       const reason = mapFinishReason(choice.finish_reason);
-      if (reason !== undefined) events.push({ type: 'finish', reason });
+      if (!reason) throw new ProviderError('Unrecognized provider finish_reason.', { retryable: false });
+      events.push({ type: 'finish', reason });
     }
   }
 

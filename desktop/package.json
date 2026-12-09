@@ -4,7 +4,7 @@
   "private": true,
   "main": "dist/main.mjs",
   "scripts": {
-    "bundle": "npm --prefix .. run build && esbuild main.mjs --bundle --platform=node --format=esm --external:electron --outfile=dist/main.mjs",
+    "bundle": "npm --prefix .. run build && node bundle.mjs",
     "package": "npm run bundle && electron-builder"
   },
   "devDependencies": {

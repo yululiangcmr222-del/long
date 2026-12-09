@@ -78,8 +78,22 @@
       <div class="folder-footer"><div class="folder-selection"><span>当前选择</span><strong id="folder-current"></strong></div><button id="folder-select" class="button primary" type="button">添加此项目</button></div>
     </dialog>
     <dialog id="model-settings-dialog" class="folder-dialog" aria-labelledby="model-settings-title">
+      <header class="settings-header"><h2 id="model-settings-title">设置</h2><nav aria-label="设置分类"><button id="skills-model-tab" type="button" aria-current="page" aria-controls="model-settings-form">模型</button><button id="skills-settings-open" type="button" aria-controls="skills-dialog">技能</button></nav><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭设置">×</button></header>
+      <section id="skills-dialog" aria-label="技能设置" hidden>
+      <div class="skills-layout">
+        <aside class="skills-sidebar"><label class="skills-scope-label" for="skills-scope">技能范围</label><select id="skills-scope"><option value="global">全局</option><option value="project">当前项目</option></select><div class="skills-list-heading">已安装 <span id="skills-count">0</span></div><div id="skills-list"></div><button id="skills-add" class="button ghost" type="button">＋ 添加技能</button></aside>
+        <main class="skills-main">
+          <section id="skills-add-panel"><div class="skills-heading"><h3>添加技能</h3><a href="https://skills.sh" target="_blank" rel="noreferrer">skills.sh ↗</a></div><p id="skills-root" class="skills-path"></p>
+            <div class="skills-install-tabs" aria-label="安装方式"><button id="skills-search-tab" type="button" aria-pressed="true">搜索技能</button><button id="skills-repo-tab" type="button" aria-pressed="false">从 GitHub 安装</button></div>
+            <div id="skills-search-panel"><form id="skills-search-form" class="skills-input-row"><input id="skills-query" aria-label="搜索技能" placeholder="搜索技能，例如 superpowers" /><button id="skills-search" class="button primary" type="submit">搜索</button></form><div id="skills-results"><p class="skills-empty">搜索社区技能，选择后安装到当前范围。</p></div></div>
+            <div id="skills-repo-panel" hidden><form id="skills-install-form" class="skills-input-row"><input id="skills-source" aria-label="GitHub 仓库" placeholder="owner/repository" /><button id="skills-install" class="button primary" type="submit">安装整包</button></form><p class="settings-note">例如 obra/superpowers。安装仓库 skills/ 下的全部技能，不执行安装脚本。</p></div>
+          </section>
+          <section id="skills-detail-panel" hidden><div class="skills-heading"><h3 id="skills-detail-title"></h3><button id="skills-toggle" class="button ghost" type="button">停用</button></div><p id="skills-detail-source" class="skills-path"></p><p id="skills-detail-description" class="settings-note"></p><pre id="skills-content"></pre><div id="skills-packages"></div></section>
+        </main>
+      </div>
+      <footer class="skills-footer"><p id="skills-message" role="status" aria-live="polite">仅安装可信技能，变更将在下一轮对话生效。</p><button id="skills-refresh" class="button ghost" type="button">刷新列表</button></footer>
+      </section>
       <form id="model-settings-form" class="model-settings-form">
-        <div class="folder-header"><div><h2 id="model-settings-title">模型设置</h2></div><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭模型设置">×</button></div>
         <div class="settings-layout">
         <nav class="settings-nav" aria-label="服务商与模型"><button id="settings-default-open" class="settings-provider-entry" type="button">默认模型</button><div id="settings-provider-list"></div><button id="provider-add" class="button ghost" type="button">＋ 添加服务商</button></nav>
         <div class="settings-body">

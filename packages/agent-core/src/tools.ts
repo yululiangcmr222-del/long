@@ -21,6 +21,8 @@ export interface ToolContext {
 export interface ToolDefinition<A extends JsonObject = JsonObject> {
   name: string;
   description: string;
+  /** Host-side guidance included only when this tool is exposed; not part of its API schema. */
+  promptGuidelines?: readonly string[];
   parameters: JsonObject;
   execute(args: A, context: ToolContext): unknown | Promise<unknown>;
   /** Optional compact model view; structured content remains available to the UI. */
@@ -311,7 +313,9 @@ export class ToolRegistry {
 
   private truncate(content: string): string {
     if (content.length <= this.maxResultChars) return content;
-    return `${content.slice(0, this.maxResultChars)}\n\n[truncated: ${content.length - this.maxResultChars} characters omitted]`;
+    const head = Math.ceil(this.maxResultChars / 2);
+    const tail = this.maxResultChars - head;
+    return `${content.slice(0, head)}\n[truncated: ${content.length - this.maxResultChars} characters omitted]\n${content.slice(content.length - tail)}`;
   }
 }
 

@@ -10,10 +10,12 @@
     "@long/agent-runtime": "0.1.0",
     "@long/ai": "0.1.0",
     "@long/coding-agent": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ink": "^8.0.0",
     "ink-text-input": "^6.0.0",
     "marked": "^18.4.0",
-    "react": "^19.3.1"
+    "react": "^19.3.1",
+    "yaml": "^2.9.1"
   },
   "description": "Long: a local-first AI coding agent in TypeScript with terminal, web and desktop clients, supporting OpenAI-compatible models.",
   "homepage": "https://github.com/yululiangcmr222-del/long#readme",

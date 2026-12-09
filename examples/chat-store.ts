@@ -136,6 +136,7 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 export class WorkspaceRegistry {
   private readonly indexPath: string | undefined;
   private readonly roots = new Map<string, WorkspaceInfo>();
+  private readonly unavailable = new Set<string>();
   private changes: Promise<unknown> = Promise.resolve();
 
   private change<T>(action: () => Promise<T>): Promise<T> {
@@ -155,8 +156,12 @@ export class WorkspaceRegistry {
   /** Load saved roots plus the given defaults (duplicates collapse by real path). */
   async load(defaultPaths: readonly string[]): Promise<void> {
     const saved = await this.readSaved();
-    for (const path of [...defaultPaths, ...saved]) {
-      await this.add(path, { persist: false }).catch(() => undefined);
+    for (const path of new Set([...saved, ...defaultPaths])) {
+      try { await this.add(path, { persist: false }); }
+      catch (error) {
+        if (saved.includes(path)) this.unavailable.add(path);
+        console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error));
+      }
     }
     await this.persist();
   }
@@ -179,36 +184,48 @@ export class WorkspaceRegistry {
     const real = await realpath(absolute);
     const id = workspaceId(real);
     const existing = this.roots.get(id);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      if (existing.path !== real) throw new Error(`工作区 ID 冲突：${real} 与 ${existing.path}。请重命名其中一个目录。`);
+      return existing;
+    }
+    for (const path of this.unavailable) {
+      if (workspaceId(path) === id && path !== real) throw new Error(`工作区 ID 与已保存目录冲突：${path}`);
+    }
 
     const workspace: WorkspaceInfo = { id, path: real, name: basename(real) || real };
     this.roots.set(id, workspace);
     if (options.persist !== false) await this.persist();
+    this.unavailable.delete(real);
     return workspace;
     });
   }
 
   /** Drop a workspace from the index (session files on disk are kept). */
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string): Promise<'missing' | 'last' | 'removed'> {
     return this.change(async () => {
-      const removed = this.roots.delete(id);
-      if (removed) await this.persist();
-      return removed;
+      if (!this.roots.has(id)) return 'missing';
+      if (this.roots.size === 1) return 'last';
+      this.roots.delete(id);
+      await this.persist();
+      return 'removed';
     });
   }
 
   private async readSaved(): Promise<string[]> {
     if (this.indexPath === undefined) return [];
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(await readFile(this.indexPath, 'utf8'));
-      if (!Array.isArray(parsed)) throw new Error('Invalid workspace index.');
-      return parsed
-        .map((entry) => (typeof entry === 'string' ? entry : (entry as { path?: unknown }).path))
-        .filter((path): path is string => typeof path === 'string' && path !== '');
+      parsed = JSON.parse(await readFile(this.indexPath, 'utf8'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw new Error('无法读取工作区索引；原文件已保留。', { cause: error });
     }
+    if (!Array.isArray(parsed)) throw new Error('工作区索引不是数组；原文件已保留。');
+    return parsed.map((entry, index) => {
+      const path = typeof entry === 'string' ? entry : asRecord(entry)?.['path'];
+      if (typeof path !== 'string' || !path.trim()) throw new Error(`工作区索引第 ${index + 1} 项缺少有效路径；原文件已保留。`);
+      return path;
+    });
   }
 
   private async persist(): Promise<void> {
@@ -216,7 +233,7 @@ export class WorkspaceRegistry {
     await mkdir(join(this.indexPath, '..'), { recursive: true });
     const temporary = `${this.indexPath}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporary, JSON.stringify(this.list().map((workspace) => workspace.path), null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await writeFile(temporary, JSON.stringify([...new Set([...this.list().map(workspace => workspace.path), ...this.unavailable])], null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporary, this.indexPath);
     } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   }
@@ -230,15 +247,20 @@ export class SessionStore {
     this.directory = join(dataDir, 'sessions');
   }
 
-  async list(workspaceIdValue: string): Promise<SessionMeta[]> {
+  async list(workspaceIdValue: string | undefined, onUnreadable?: (id: string) => void): Promise<SessionMeta[]> {
     await mkdir(this.directory, { recursive: true });
-    const files = await readdir(this.directory).catch(() => []);
+    const files = await readdir(this.directory);
 
     const metas: SessionMeta[] = [];
     for (const file of files) {
       if (!file.endsWith('.json')) continue;
-      const record = await this.read(file.slice(0, -'.json'.length));
-      if (record !== undefined && record.workspaceId === workspaceIdValue) metas.push(toMeta(record));
+      const id = file.slice(0, -'.json'.length);
+      const record = await this.read(id).catch(error => {
+        if (!onUnreadable) throw error; // Destructive callers require a complete inventory.
+        onUnreadable(id);
+        return undefined;
+      });
+      if (record !== undefined && (workspaceIdValue === undefined || record.workspaceId === workspaceIdValue)) metas.push(toMeta(record));
     }
     return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }

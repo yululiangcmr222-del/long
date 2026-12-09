@@ -64,9 +64,10 @@ export function compactingProvider(provider: LLMProvider, options: {
           if (message.role === 'assistant') return `[Assistant] ${message.content}\n${JSON.stringify(message.toolCalls.map(({ name, arguments: args }) => ({ name, arguments: args })))}`;
           if (message.role === 'tool') {
             const content = message.modelContent ?? message.content;
-            return `[Tool ${message.toolName}] ${content.slice(0, 2000)}${content.length > 2000 ? '\n[truncated]' : ''}`;
+            const preview = content.length <= 2000 ? content : `${content.slice(0, 990)}\n[truncated]\n${content.slice(-990)}`;
+            return `[Tool ${message.toolName}] ${preview}`;
           }
-          return `[User] ${message.content}`;
+          return `[User] ${message.content}${message.images?.length ? `\n[${message.images.length} image attachment(s); contents not inspected]` : ''}`;
         }).join('\n\n');
         let mergedSummary = record?.summary ?? '(none)';
         let summaryUsage = record?.usage ?? emptyUsage();

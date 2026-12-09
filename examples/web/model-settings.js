@@ -3,6 +3,7 @@ import { mergeDiscoveredModels } from './model-discovery.js';
 export function bindModelSettings({ api, onSaved, isBusy }) {
   const $ = (id) => document.getElementById(id);
   const dialog = $('model-settings-dialog');
+  const setHeaderBusy = busy => dialog.querySelectorAll('.settings-header button').forEach(button => { button.disabled = busy; });
   const error = $('model-settings-error');
   const key = $('settings-api-key');
   const save = $('model-settings-save');
@@ -159,7 +160,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   $('models-discover').addEventListener('click', async () => {
     if (!editable || saving || !draft || !validateDraft()) return;
     capture();
-    saving = true;
+    saving = true; setHeaderBusy(true);
     const p = provider();
     for (const control of $('model-settings-form').elements) control.disabled = true;
     error.dataset.state = 'pending';
@@ -187,15 +188,15 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       error.textContent = `${err.message} 若连接配置已保存，无需重新打开设置，可直接重试。`;
     } finally {
       saving = false;
-      for (const control of $('model-settings-form').elements) control.disabled = !editable;
-      $('model-settings-close').disabled = false;
+      for (const control of $('model-settings-form').elements) control.disabled = !editable && control.id !== 'skills-settings-open';
+      setHeaderBusy(false);
       render();
     }
   });
   $('model-settings-open').addEventListener('click', async () => {
     if (isBusy()) return;
     const request = ++loadRequest;
-    draft = undefined; error.dataset.state = ''; error.textContent = ''; save.disabled = true; dialog.showModal();
+    draft = undefined; error.dataset.state = ''; error.textContent = ''; save.disabled = true; setHeaderBusy(true); $('model-settings-close').disabled = false; dialog.showModal();
     for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = true;
     try {
       const config = await api('/api/model-settings');
@@ -203,10 +204,11 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       token = config.token; editable = config.editable;
       draft = { version: 2, providers: config.providers, defaultModel: config.defaultModel };
       pi = 0; mi = 0; view = 'provider';
-      for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable;
+      for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable && control.id !== 'skills-settings-open';
       render();
       if (!editable) error.textContent = '固定 provider / 强制 demo 模式下只读。';
     } catch (err) { if (dialog.open && request === loadRequest) error.textContent = err.message; }
+    finally { if (request === loadRequest) setHeaderBusy(false); }
   });
   $('model-settings-close').addEventListener('click', () => { if (!saving) dialog.close(); });
   dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
@@ -222,7 +224,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
   }, true);
   $('model-settings-form').addEventListener('submit', async (event) => {
     event.preventDefault(); if (!editable || saving || !draft || !validateDraft()) return;
-    capture(); saving = true;
+    capture(); saving = true; setHeaderBusy(true);
     for (const control of $('model-settings-form').elements) control.disabled = true;
     error.textContent = '';
     try {
@@ -231,8 +233,8 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     } catch (err) { error.dataset.state = 'error'; error.textContent = err.message; }
     finally {
       saving = false;
-      for (const control of $('model-settings-form').elements) control.disabled = !editable;
-      $('model-settings-close').disabled = false;
+      for (const control of $('model-settings-form').elements) control.disabled = !editable && control.id !== 'skills-settings-open';
+      setHeaderBusy(false);
       if (draft) render();
     }
   });

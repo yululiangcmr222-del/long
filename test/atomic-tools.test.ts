@@ -26,7 +26,8 @@ before(() => {
 });
 
 after(() => {
-  rmSync(workspace, { recursive: true, force: true });
+  // Windows can retain directory handles briefly after process-tree termination.
+  rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('compact model views preserve file text and shell diagnostics', async () => {
@@ -226,15 +227,16 @@ describe('shell', () => {
   test('kills a command that exceeds its timeout', async () => {
     const started = Date.now();
     const result = await registry.execute(
-      call('bash', { command: 'node -e "setTimeout(() => console.log(\'late\'), 5000)"', timeoutMs: 400 }),
+      call('bash', { command: 'node -e "setTimeout(() => console.log(\'late\'), 30000)"', timeoutMs: 400 }),
       context,
     );
     assert.equal(result.isError, true);
-    assert.notEqual(result.outcomeUnknown, true);
-    const payload = JSON.parse(result.content.slice(result.content.indexOf('{'))) as { timedOut: boolean; stdout: string };
+    assert.equal(result.outcomeUnknown, true);
+    const payload = JSON.parse(result.content) as { timedOut: boolean; stdout: string };
     assert.equal(payload.timedOut, true);
     assert.doesNotMatch(payload.stdout, /late/);
-    assert.ok(Date.now() - started < 4000, 'the timeout must kill the process, not wait for it');
+    // Cleanup has its own 5s deadline; the assertion must allow that documented grace period.
+    assert.ok(Date.now() - started < 10000, 'timeout plus bounded cleanup must finish before the 30s command');
   });
 
   test('truncates large output', async () => {

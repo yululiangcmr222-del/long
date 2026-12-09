@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { writeFile, rename } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
@@ -30,7 +31,7 @@ interface RunningServer {
 
 const temporaryDirs: string[] = [];
 
-async function startServer(overrides: { models?: string[]; restrictedMode?: boolean } = {}): Promise<RunningServer> {
+async function startServer(overrides: { models?: string[]; restrictedMode?: boolean; system?: string } = {}): Promise<RunningServer> {
   const dataDir = mkdtempSync(join(tmpdir(), 'harness-chat-'));
   temporaryDirs.push(dataDir);
   const provider = echoProvider();
@@ -67,6 +68,88 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
   });
 }
 
+test('model requests include goal-completeness guidance unless the system prompt is overridden', async () => {
+  for (const system of [undefined, 'Custom system instructions.']) {
+    const server = await startServer(system === undefined ? {} : { system });
+    try {
+      const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+      const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+      for (const message of ['修改默认行为', '针对本次目标整体 review']) {
+        const response = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message });
+        assert.equal(response.status, 200);
+        await response.text();
+        const prompts = server.provider.requests.at(-1)!.messages.filter(message => message.role === 'system');
+        assert.equal(prompts.length, 1);
+        const prompt = prompts[0]!.content;
+        assert.match(prompt, /工作区根目录/);
+        if (system === undefined) {
+          for (const rule of [
+            '最小改动是完整解决目标所需的最少修改',
+            '缺失信息追问和成功反馈',
+            '必要时完整读取',
+            '修改后用 diff 和相关搜索检查遗漏',
+            '不以最近一条反馈代替整体目标',
+            '区分已有回归测试与本次目标的针对性验证',
+            '全部累计修改及相关现有逻辑',
+          ]) assert.ok(prompt.includes(rule), `Missing guidance: ${rule}`);
+        } else {
+          assert.ok(prompt.startsWith(system));
+          assert.ok(!prompt.includes('最小改动是完整解决目标所需的最少修改'));
+        }
+      }
+    } finally { await server.close(); }
+  }
+});
+
+test('chat admission excludes another session in the same workspace until completion', async () => {
+  const server = await startServer();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  server.provider.stream = async function* (request) {
+    if (request.messages.at(-1)?.content === 'hold') await gate;
+    yield* textTurn('done');
+  };
+  try {
+    const post = (path: string, body: unknown) => api(server.baseUrl, 'POST', path, body);
+    const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+    const { workspace } = await (await post('/api/workspaces', { path: server.dataDir })).json();
+    const session = async (workspaceId: string) => (await (await post('/api/sessions', { workspaceId })).json()).session.id;
+    const [a, b, c] = await Promise.all([session(workspaces[0].id), session(workspaces[0].id), session(workspace.id)]);
+    const chat = (sessionId: string, message: string) => post('/api/chat', { sessionId, message });
+    const first = await chat(a, 'hold');
+    assert.equal(first.status, 200);
+    assert.equal((await chat(b, 'conflict')).status, 409);
+    const other = await chat(c, 'independent');
+    assert.equal(other.status, 200);
+    await other.text();
+    release();
+    await first.text();
+    const next = await chat(b, 'retry');
+    assert.equal(next.status, 200);
+    await next.text();
+  } finally { release(); await server.close(); }
+});
+
+test('session list isolates a corrupt file, but workspace removal requires a complete inventory', async () => {
+  const server = await startServer();
+  try {
+    const { workspace } = await (await api(server.baseUrl, 'POST', '/api/workspaces', { path: server.dataDir })).json();
+    const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspace.id })).json();
+    const directory = join(server.dataDir, 'sessions');
+    const corrupt = join(directory, 'bad-session.json');
+    await writeFile(corrupt, '{broken');
+    const list = () => api(server.baseUrl, 'GET', `/api/sessions?workspaceId=${workspace.id}`);
+    const listing = await (await list()).json();
+    assert.deepEqual(listing.sessions.map((s: { id: string }) => s.id), [session.id]);
+    assert.deepEqual(listing.unreadable, ['bad-session']);
+    assert.equal((await api(server.baseUrl, 'DELETE', `/api/workspaces/${workspace.id}`)).status, 500);
+    assert.equal(readFileSync(corrupt, 'utf8'), '{broken');
+    await rename(directory, directory + '-backup');
+    await writeFile(directory, 'not a directory');
+    assert.equal((await list()).status, 500);
+  } finally { await server.close(); }
+});
+
 test('CLI streams an answer and continues the same session', async () => {
   const server = await startServer();
   try {
@@ -101,6 +184,7 @@ test('interactive CLI accepts multiple prompts, reviews history and switches ses
 });
 
 interface StreamEvent {
+  detail?: string;
   type: string;
   text?: string;
   result?: {
@@ -366,6 +450,24 @@ describe('chat server: sessions', () => {
 });
 
 describe('chat server: chat', () => {
+  test('terminal save errors carry detail for both stream clients', async () => {
+    const server = await startServer();
+    try {
+      const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+      const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+      server.provider.stream = async function* () {
+        const sessions = join(server.dataDir, 'sessions');
+        await rename(sessions, sessions + '-original');
+        await writeFile(sessions, 'not a directory');
+        yield { type: 'finish', reason: 'stop' };
+      };
+      const response = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'go' });
+      const error = parseEvents(await response.text()).at(-1);
+      assert.equal(error?.type, 'error');
+      assert.match(String(error?.detail), /未可靠保存/);
+    } finally { await server.close(); }
+  });
+
   test('streams a run, persists messages and derives the title', async () => {
     const server = await startServer();
     try {

@@ -1,5 +1,6 @@
 """Build the portable chat distribution after npm run build."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
@@ -21,6 +22,22 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
             z.write(pkg / 'package.json', dest + 'package.json')
             for file in (pkg / 'dist').rglob('*.js'):
                 z.write(file, dest + file.relative_to(pkg).as_posix())
+        # Include production dependencies (MCP/YAML); workspace packages were copied above.
+        npm = 'npm.cmd' if os.name == 'nt' else 'npm'
+        dependencies = subprocess.check_output([npm, 'ls', '--omit=dev', '--all', '--parseable'], cwd=root, text=True)
+        copied = set()
+        for line in dependencies.splitlines():
+            package = Path(line)
+            if (not package.is_relative_to(root / 'node_modules')
+                    or package.is_relative_to(root / 'node_modules' / '@long')
+                    or package.is_symlink()):
+                continue
+            for file in package.rglob('*'):
+                if file.is_file():
+                    name = 'Long/' + file.relative_to(root).as_posix()
+                    if name not in copied:
+                        copied.add(name)
+                        z.write(file, name)
         z.writestr('Long/Start.cmd', '@echo off\r\ncd /d "%~dp0" || exit /b 1\r\nnode examples/chat-server.ts\r\nif errorlevel 1 pause\r\n')
         launcher = ZipInfo('Long/Start.command')
         launcher.create_system = 3

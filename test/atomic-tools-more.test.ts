@@ -147,6 +147,51 @@ describe('edit', () => {
     assert.equal(parse(all).replacements, 2);
   });
 
+  test('ambiguity identifies the batch item and match lines without writing', async () => {
+    for (const eol of ['\n', '\r\n']) {
+      const original = ['header', 'foo', 'middle', 'foo'].join(eol);
+      writeFileSync(join(workspace, 'diagnostic.txt'), original);
+      const result = await registry.execute(call('edit', {
+        path: 'diagnostic.txt', edits: [
+          { oldText: 'header', newText: 'changed' },
+          { oldText: 'foo', newText: 'bar' },
+        ],
+      }), context);
+      assert.equal(result.isError, true);
+      assert.match(result.content, /diagnostic\.txt: edits\[1\]\.oldText/);
+      assert.match(result.content, /匹配起始行：2, 4/);
+      assert.equal(readFileSync(join(workspace, 'diagnostic.txt'), 'utf8'), original);
+    }
+  });
+
+  test('ambiguity limits match locations and handles multiple matches on one line', async () => {
+    writeFileSync(join(workspace, 'many-matches.txt'), 'foo foo\n' + 'foo\n'.repeat(10));
+    const result = await registry.execute(call('edit', {
+      path: 'many-matches.txt', oldText: 'foo', newText: 'bar',
+    }), context);
+    assert.equal(result.isError, true);
+    assert.match(result.content, /出现 12 次/);
+    assert.match(result.content, /匹配起始行：1, 1, 2, 3, 4, 5, 6, 7, 8, 9（仅显示前 10 处）/);
+  });
+
+  test('overlap and missing matches identify the offending edits', async () => {
+    const file = join(workspace, 'diagnostic-batch.txt');
+    writeFileSync(file, 'abcdef');
+    for (const [oldText, expected] of [
+      ['bc', /diagnostic-batch\.txt: edits\[0\] 与 edits\[1\] 替换区域重叠/],
+      ['absent', /diagnostic-batch\.txt: edits\[1\] 未找到/],
+    ] as const) {
+      const result = await registry.execute(call('edit', {
+        path: 'diagnostic-batch.txt', edits: [
+          { oldText: 'abc', newText: 'x' }, { oldText, newText: 'y' },
+        ],
+      }), context);
+      assert.equal(result.isError, true);
+      assert.match(result.content, expected);
+      assert.equal(readFileSync(file, 'utf8'), 'abcdef');
+    }
+  });
+
   test('reports a missing fragment as an error', async () => {
     writeFileSync(join(workspace, 'missing.txt'), 'hello');
     const result = await registry.execute(

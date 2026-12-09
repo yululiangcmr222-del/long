@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Agent, ToolRegistry, defineTool } from '@long/agent-core';
 import { MockProvider, textTurn, toolCallTurn } from '@long/ai';
 import { createAtomicTools } from '@long/coding-agent';
@@ -20,11 +23,10 @@ for (const parallelToolCalls of [false, 'read-only'] as const) {
   });
 }
 
-test('bash returns timeout errors while run_js retains uncertainty protection', () => {
+test('shell cleanup uncertainty and run_js interruption propagate to the agent', () => {
   const tools = createAtomicTools({ workspace: process.cwd(), only: ['bash', 'run_js'] });
   assert.equal(tools.length, 2);
   const bash = tools.find(tool => tool.name === 'bash')!;
-  assert.equal(bash.outcomeUnknown!({ timedOut: true }), false);
   assert.equal(bash.outcomeUnknown!({ outcomeUnknown: true }), true);
   for (const tool of tools.filter(tool => tool.name !== 'bash')) {
     assert.equal(tool.outcomeUnknown!({ timedOut: true }), true);
@@ -33,17 +35,21 @@ test('bash returns timeout errors while run_js retains uncertainty protection', 
   }
 });
 
-test('bash timeout returns an error to the model without blocking continuation', async () => {
+test('a timed-out shell write is not repeated and later calls are skipped', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'long-shell-effects-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
   const provider = new MockProvider([
-    toolCallTurn([{ name: 'bash', arguments: { command: 'node -e "setTimeout(() => {}, 5000)"', timeoutMs: 100 } }]),
+    toolCallTurn([{ name: 'bash', arguments: { command: `node -e "require('node:fs').appendFileSync('effects', 'first\\n'); setTimeout(() => {}, 30000)"`, timeoutMs: 1000 } },
+      { name: 'bash', arguments: { command: 'echo second >> effects' } }]),
     textTurn('Inspect partial results before retrying.'),
   ]);
-  const agent = new Agent({ provider, model: 'mock', toolTimeoutMs: 0,
-    tools: createAtomicTools({ workspace: process.cwd(), only: ['bash'] }) });
+  const agent = new Agent({ provider, model: 'mock', toolTimeoutMs: 0, parallelToolCalls: 'read-only',
+    tools: createAtomicTools({ workspace, only: ['bash'] }) });
   const result = await agent.runToCompletion('run tests');
-  assert.equal(result.finishReason, 'stop');
-  assert.equal(provider.callCount, 2);
-  assert.equal(agent.outcomeUnknown, false);
+  assert.equal(result.finishReason, 'error');
+  assert.equal(provider.callCount, 1);
+  assert.equal(agent.outcomeUnknown, true);
+  assert.equal((await readFile(join(workspace, 'effects'), 'utf8')).trim(), 'first');
   assert.ok(result.messages.some(message => message.role === 'tool' && message.isError && message.content.includes('timed out')));
 });
 

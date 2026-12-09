@@ -45,7 +45,7 @@ test('failed persistence rejects completion, suppresses done and releases lock',
   await assert.rejects(handle.completion, /disk failure/);
   assert.equal(done, false);
   assert.equal(runtime.size, 0);
-  assert.deepEqual(runtime.getBlocked('s'), { runId: handle.runId, reason: 'save-failed' });
+  assert.deepEqual(runtime.getBlocked('s'), { runId: handle.runId, reason: 'save-failed', needsEffectReview: false });
   assert.equal(runtime.acknowledgeUnknown('s', handle.runId), false);
   assert.throws(() => runtime.start({ sessionId: 's', agent: agent(), input: 'retry', persist: async () => {} }), /blocked/);
 });
@@ -71,6 +71,27 @@ test('timeout blocks continuation even with a freshly constructed Agent', async 
   assert.equal(runtime.acknowledgeUnknown('s', handle.runId), true);
   assert.equal(runtime.acknowledgeUnknown('s', handle.runId), false);
   assert.equal((await runtime.start({ sessionId: 's', agent: agent(), input: 'continue', persist: async () => {} }).completion).text, 'answer');
+});
+
+test('an interrupted generator stays blocked after persistence and save retry', async () => {
+  for (const failSave of [false, true]) {
+    const runtime = new AgentRuntime();
+    const worker = agent();
+    worker.run = async function* () { throw new Error('interrupted execution'); };
+    let fail = failSave;
+    const handle = runtime.start({ sessionId: 's', agent: worker, input: 'go', persist: async () => {
+      if (fail) throw new Error('disk failure');
+    } });
+    await assert.rejects(handle.completion, failSave ? /disk failure/ : /interrupted execution/);
+    if (failSave) {
+      assert.equal(runtime.getBlocked('s')?.needsEffectReview, true);
+      fail = false;
+      assert.equal(await runtime.retrySave('s', handle.runId), true);
+    }
+    assert.equal(runtime.getBlocked('s')?.reason, 'outcome-unknown');
+    assert.throws(() => runtime.start({ sessionId: 's', agent: agent(), input: 'again', persist: async () => {} }), /blocked/);
+    assert.equal(runtime.acknowledgeUnknown('s', handle.runId), true);
+  }
 });
 
 test('explicit cancel is scoped to a run identity', async () => {

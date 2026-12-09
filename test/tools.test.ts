@@ -173,10 +173,10 @@ describe('ToolRegistry', () => {
       name: 'verbose',
       description: 'returns a lot of text',
       parameters: { type: 'object', properties: {} },
-      execute: () => 'x'.repeat(50),
+      execute: () => 'START' + 'x'.repeat(40) + 'ERROR',
     });
     const registry = new ToolRegistry([verbose], { maxResultChars: 10 });
     const result = await registry.execute(makeCall('verbose', {}), context);
-    assert.match(result.content, /\[truncated: 40 characters omitted\]/);
+    assert.match(result.content, /^START\s*\[truncated: 40 characters omitted\]\s*ERROR$/);
   });
 });

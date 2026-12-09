@@ -3,6 +3,15 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, unlink
 import { join } from 'node:path';
 import type { Agent, AgentEvent, RunResult } from '@long/agent-core';
 
+interface BlockedRun {
+  runId: string;
+  reason: 'save-failed' | 'outcome-unknown';
+  /** Last tool batch observed, not proof of external effects. Never includes command text or output. */
+  toolHint?: string;
+  /** False only when execution settled and just persistence failed. */
+  needsEffectReview?: boolean;
+}
+
 export interface ActiveRun {
   runId: string;
   cancelling: boolean;
@@ -27,7 +36,7 @@ export interface StartRunOptions {
 /** Execution owner with optional restart safety records; never replays tool execution. */
 export class AgentRuntime {
   private readonly runs = new Map<string, { runId: string; controller: AbortController; agent: Agent; accepting: boolean }>();
-  private readonly blocked = new Map<string, { runId: string; reason: 'save-failed' | 'outcome-unknown' }>();
+  private readonly blocked = new Map<string, BlockedRun>();
 
   private readonly failedSaves = new Map<string, () => Promise<void>>();
   private readonly saveRetries = new Set<Promise<void>>();
@@ -38,8 +47,16 @@ export class AgentRuntime {
   async retrySave(sessionId: string, runId: string, recover?: () => Promise<void>, cleanup?: () => Promise<void>): Promise<boolean> {
     const retry = this.failedSaves.get(sessionId) ?? (recover && this.blocked.get(sessionId)?.reason === 'save-failed' ? async () => {
       await recover();
-      this.record(sessionId, runId, 'outcome-unknown');
-      this.blocked.set(sessionId, { runId, reason: 'outcome-unknown' });
+      const previous = this.blocked.get(sessionId)!;
+      if (previous.needsEffectReview === false) {
+        this.clearRecord(sessionId);
+        this.blocked.delete(sessionId);
+        await cleanup?.().catch(() => undefined);
+        return;
+      }
+      const state = { ...previous, reason: 'outcome-unknown' as const };
+      this.record(sessionId, runId, state.reason, state.toolHint);
+      this.blocked.set(sessionId, state);
       await cleanup?.().catch(() => undefined);
     } : undefined);
     if (this.closing || this.retryingSessions.has(sessionId) || this.runs.has(sessionId) || this.blocked.get(sessionId)?.runId !== runId || !retry) return false;
@@ -69,19 +86,20 @@ export class AgentRuntime {
           const snapshot = JSON.parse(readFileSync(join(journalDirectory, `${record.sessionId}.snapshot`), 'utf8'));
           hasSnapshot = snapshot?.runId === record.runId;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Invalid recovery snapshot. Manual recovery required.', { cause: error });
+          // An unreadable snapshot requires repair, not acknowledgement or a host-wide startup failure.
+          hasSnapshot = (error as NodeJS.ErrnoException).code !== 'ENOENT';
         }
       }
-      this.blocked.set(record.sessionId, { runId: record.runId, reason: record.reason === 'save-failed' || hasSnapshot ? 'save-failed' : 'outcome-unknown' });
+      this.blocked.set(record.sessionId, { runId: record.runId, ...(record.reason === 'save-failed' && record.needsEffectReview === false ? { needsEffectReview: false } : {}), ...(typeof record.toolHint === 'string' ? { toolHint: record.toolHint.slice(0, 1024) } : {}), reason: record.reason === 'save-failed' || hasSnapshot ? 'save-failed' : 'outcome-unknown' });
     }
   }
 
-  private record(sessionId: string, runId: string, reason: string): void {
+  private record(sessionId: string, runId: string, reason: string, toolHint?: string, needsEffectReview?: boolean): void {
     if (!this.journalDirectory) return;
     if (!/^[a-zA-Z0-9-]+$/.test(sessionId)) throw new Error('Invalid session id.');
     const target = join(this.journalDirectory, `${sessionId}.json`);
     const temporary = `${target}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ sessionId, runId, reason }), { mode: 0o600 });
+    writeFileSync(temporary, JSON.stringify({ sessionId, runId, reason, toolHint, needsEffectReview }), { mode: 0o600 });
     renameSync(temporary, target);
   }
 
@@ -98,8 +116,10 @@ export class AgentRuntime {
     if (failed?.status === 'rejected') throw failed.reason;
   }
 
+  get blockedSessionIds(): string[] { return [...this.blocked.keys()]; }
+
   /** Safety latch; unresolved records are never silently evicted. */
-  getBlocked(sessionId: string): { runId: string; reason: 'save-failed' | 'outcome-unknown' } | undefined {
+  getBlocked(sessionId: string): BlockedRun | undefined {
     const state = this.blocked.get(sessionId);
     return state && { ...state };
   }
@@ -151,9 +171,32 @@ export class AgentRuntime {
     // Defer until the caller has received the handle and can subscribe.
     const completion = Promise.resolve().then(async () => {
       let result: RunResult | undefined;
+      let toolStep = 0;
+      let batch = '';
+      let toolHint: string | undefined;
+      const checkpoint = () => {
+        // Diagnostic only: the mandatory pre-run safety latch is already on disk.
+        try { this.record(options.sessionId, runId, 'running', toolHint); } catch { /* retain previous checkpoint */ }
+      };
       try {
         try {
           for await (const event of options.agent.run(options.input, { signal: controller.signal })) {
+            if (this.journalDirectory && event.type === 'tool-call' && toolStep !== event.step) {
+              toolStep = event.step;
+              const msg = options.agent.history.at(-1);
+              if (msg?.role === 'assistant') {
+                batch = msg.toolCalls.map(call => {
+                  const args = call.arguments;
+                  const target = ['write', 'edit', 'delete'].includes(call.name) ? args['path'] : undefined;
+                  return call.name.slice(0, 80) + (typeof target === 'string' ? ` (${target.slice(0, 160)})` : '');
+                }).join(', ').slice(0, 900);
+                toolHint = `第 ${toolStep} 步已请求：${batch}。未记录整批返回，不代表未执行。`;
+                checkpoint();
+              }
+            } else if (event.type === 'step-finish' && batch && toolStep === event.step) {
+              toolHint = `第 ${toolStep} 步已返回：${batch}。返回不代表副作用成功或已撤销。`;
+              checkpoint();
+            }
             if (event.type === 'done') {
               this.runs.get(options.sessionId)!.accepting = false;
               result = event.result;
@@ -162,26 +205,27 @@ export class AgentRuntime {
           }
         } finally {
           this.runs.get(options.sessionId)!.accepting = false;
-          if (options.agent.outcomeUnknown) this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown' });
+          const needsEffectReview = options.agent.outcomeUnknown || !result;
+          if (needsEffectReview) this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown', ...(toolHint && { toolHint }) });
           try {
             await options.persist(result);
-            if (options.agent.outcomeUnknown) this.record(options.sessionId, runId, 'outcome-unknown');
+            if (needsEffectReview) this.record(options.sessionId, runId, 'outcome-unknown', toolHint);
             else this.clearRecord(options.sessionId);
             await options.cleanup?.().catch(() => undefined);
           } catch (error) {
-            this.blocked.set(options.sessionId, { runId, reason: 'save-failed' });
+            this.blocked.set(options.sessionId, { runId, reason: 'save-failed', needsEffectReview, ...(toolHint && { toolHint }) });
             this.failedSaves.set(options.sessionId, async () => {
               await options.persist(result);
-              if (options.agent.outcomeUnknown) {
-                this.record(options.sessionId, runId, 'outcome-unknown');
-                this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown' });
+              if (needsEffectReview) {
+                this.record(options.sessionId, runId, 'outcome-unknown', toolHint);
+                this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown', ...(toolHint && { toolHint }) });
               } else {
                 this.clearRecord(options.sessionId);
                 this.blocked.delete(options.sessionId);
               }
               await options.cleanup?.().catch(() => undefined);
             });
-            try { this.record(options.sessionId, runId, 'save-failed'); } catch { /* Keep the pre-execution record if storage is unavailable. */ }
+            try { this.record(options.sessionId, runId, 'save-failed', toolHint, needsEffectReview); } catch { /* Keep the pre-execution record if storage is unavailable. */ }
             throw error;
           }
         }
