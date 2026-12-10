@@ -30,7 +30,7 @@ import { mkdir, readdir, realpath, stat, readFile, writeFile, rename, rm } from 
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { addTree, listTrees, removeTree } from './worktrees.ts';
+import { addTree, CheckoutChanged, checkoutIdentity, listTrees, removeTree, verifyCheckout } from './worktrees.ts';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Agent } from '@long/agent-core';
@@ -590,7 +590,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
       try {
         const trees = await listTrees(workspace.path);
-        if (request.method === 'GET') { response.setHeader('cache-control','no-store'); sendJson(response,200,{trees:trees.filter(t=>!t.missing),token:settingsToken}); return; }
+        if (request.method === 'GET') {
+          const entries = await Promise.all(trees.filter(t=>!t.missing).map(async tree => ({
+            ...tree, checkoutId: await checkoutIdentity(tree.path,true).catch(() => undefined),
+          })));
+          response.setHeader('cache-control','no-store'); sendJson(response,200,{trees:entries,token:settingsToken}); return;
+        }
         if (request.method !== 'POST' || request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0] !== 'application/json') { sendJson(response,403,{error:'请求无效。'}); return; }
         const body = await readJsonBody(request);
         if (body?.['action'] === 'create' && typeof body['branch'] === 'string') {
@@ -599,6 +604,10 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         }
         const target = trees.find(t=>!t.missing && t.path === body?.['path']);
         if (!target) throw new Error('工作区不属于当前仓库。');
+        if (body?.['action'] === 'remove' && (target.main || target.locked)) throw new Error('不能移除此工作区。');
+        const checkoutId = body?.['checkoutId'];
+        if (typeof checkoutId !== 'string') throw new CheckoutChanged();
+        await verifyCheckout(target.path,checkoutId);
         if (body?.['action'] === 'select') { sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target.path), trees[0]!.path)}); return; }
         if (body?.['action'] !== 'remove' || removingTree) throw new Error('无法执行工作区操作。');
         removingTree = true;
@@ -607,11 +616,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw new Error('有运行或待恢复任务，不能移除。');
           await registry.rememberProject(target.path, trees[0]!.path);
           const affected = registry.list().filter(w => inside(w.path));
-          await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true));
+          await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true,checkoutId));
           for (const w of affected) toolsByWorkspace.delete(w.id);
           sendJson(response,200,{ok:true}); return;
         } finally { removingTree=false; }
-      } catch(error) { sendJson(response,400,{error:errorText(error)}); return; }
+      } catch(error) { sendJson(response,error instanceof CheckoutChanged ? 409 : 400,{error:errorText(error)}); return; }
     }
 
     if (path === '/api/workspaces') {

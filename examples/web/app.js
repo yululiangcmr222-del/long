@@ -827,17 +827,17 @@ async function manageWorktrees(workspace, selecting = false) {
       const branch=document.createElement('strong'); branch.textContent=tree.branch ?? '分离 HEAD';
       const status=document.createElement('span'); status.className='worktree-status';
       const current=state.workspaces.find(w=>w.id===state.workspaceId)?.path===tree.path;
-      status.textContent=[current && '当前',tree.main && '主工作区',tree.locked && '已锁定'].filter(Boolean).join(' · ');
+      status.textContent=[current && '当前',tree.main && '主工作区',tree.locked && '已锁定', !tree.checkoutId && '无法确认工作树身份'].filter(Boolean).join(' · ');
       const path=document.createElement('span'); path.className='worktree-path'; path.textContent=tree.path; path.title=tree.path;
       info.append(branch,status,path); row.append(info);
-      if (selecting) {
+      if (selecting && tree.checkoutId) {
         const select=document.createElement('button'); select.className='button'; select.textContent=current ? '使用当前' : '选择';
         select.setAttribute('aria-label',`选择 ${tree.branch ?? tree.path}`);
-        select.onclick=()=>void perform({action:'select',path:tree.path}); row.append(select);
+        select.onclick=()=>void perform({action:'select',path:tree.path,checkoutId:tree.checkoutId}); row.append(select);
       }
-      if (!selecting && !tree.main && !tree.locked) {
+      if (!selecting && !tree.main && !tree.locked && tree.checkoutId) {
         const remove=document.createElement('button'); remove.className='button worktree-remove'; remove.textContent='移除'; remove.setAttribute('aria-label',`移除 ${tree.branch ?? tree.path}`);
-        remove.onclick=()=>{ if(confirm(`移除工作目录 ${tree.path}？分支和对话保留。`)) void perform({action:'remove',path:tree.path}); }; row.append(remove);
+        remove.onclick=()=>{ if(confirm(`移除工作目录 ${tree.path}？分支和对话保留。`)) void perform({action:'remove',path:tree.path,checkoutId:tree.checkoutId}); }; row.append(remove);
       }
       return row;
     }));

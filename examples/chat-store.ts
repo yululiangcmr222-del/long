@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { checkoutIdentity } from './worktrees.ts';
+import { checkoutIdentity, inGitDirectory } from './worktrees.ts';
 import type { Message, Usage } from '@long/ai';
 
 export interface WorkspaceInfo {
@@ -167,12 +167,30 @@ export class WorkspaceRegistry {
   /** Load saved roots plus the given defaults (duplicates collapse by real path). */
   async load(defaultPaths: readonly string[]): Promise<void> {
     const saved = await this.readSaved();
-    for (const path of new Set([...saved, ...defaultPaths])) {
-      try { await this.add(path, { persist: false }); }
+    for (const path of new Set(saved)) {
+      try {
+        // A saved path alone cannot prove which checkout owned its sessions.
+        const id = this.currentId(path);
+        if (!this.identities.has(id) && (this.projects.has(path) || await inGitDirectory(path))) {
+          this.retired.set(id, {id, path, name:basename(path), projectRoot:this.projects.get(path)});
+          continue;
+        }
+        await this.add(path, { persist: false });
+      }
       catch (error) {
-        if (saved.includes(path)) this.unavailable.add(path);
+        this.unavailable.add(path);
         console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error));
       }
+    }
+    // Defaults fill gaps only. Compare directory locations, never infer ownership from them.
+    const recorded = new Set([...saved, ...[...this.hidden.values(), ...this.retired.values()].map(w => w.path)]);
+    const location = (path: string) => realpath(path).catch(() => resolve(path));
+    const known = new Set(await Promise.all([...recorded].map(location)));
+    for (const path of defaultPaths) {
+      const key = await location(path);
+      if (known.has(key)) continue;
+      try { await this.add(key, { persist: false }); known.add(key); }
+      catch (error) { console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error)); }
     }
     await this.persist();
   }
@@ -250,7 +268,8 @@ export class WorkspaceRegistry {
     // Restoring the registry must never silently accept a replacement checkout.
     const identity = expected && options.persist === false ? expected : await checkoutIdentity(real, true);
     const previousHidden = this.hidden.get(id);
-    if (expected && expected !== identity) {
+    const unverified = !expected && identity && (this.unavailable.has(real) || previousHidden);
+    if ((expected && expected !== identity) || unverified) {
       const old = this.roots.get(id) ?? previousHidden ?? {id, path:real, name:basename(real)};
       if (old.path !== real) throw new Error(`工作区 ID 冲突：${real}`);
       this.retired.set(id, {...old, projectRoot:this.projects.get(real)});

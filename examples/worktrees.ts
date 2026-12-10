@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, realpath, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 
 const run = promisify(execFile);
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -10,9 +10,19 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return (await run('git', ['-C', cwd, ...args], {env: {...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0'}, timeout: 120000, maxBuffer: 2 ** 20})).stdout;
 }
 
+export async function inGitDirectory(cwd: string): Promise<boolean> {
+  let parent = cwd;
+  while (!await lstat(join(parent, '.git')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) {
+    const next = dirname(parent);
+    if (next === parent) return false;
+    parent = next;
+  }
+  return true;
+}
+
 // Per-checkout Git metadata survives branch switches but not worktree removal.
 export async function checkoutIdentity(cwd: string, register = false): Promise<string | undefined> {
-  if (!await lstat(join(cwd, '.git')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) return undefined;
+  if (!await inGitDirectory(cwd)) return undefined;
   const admin = (await git(cwd, 'rev-parse', '--absolute-git-dir')).trimEnd();
   const marker = join(admin, 'long-checkout-id');
   if (register) {
@@ -22,6 +32,14 @@ export async function checkoutIdentity(cwd: string, register = false): Promise<s
   const id = await readFile(marker, 'utf8');
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('无效的工作树标识。');
   return id;
+}
+
+export class CheckoutChanged extends Error {
+  constructor() { super('工作树身份已变化或无法确认，请关闭并重新打开列表。'); }
+}
+
+export async function verifyCheckout(path: string, expected: unknown) {
+  if (!expected || await checkoutIdentity(path).catch(() => undefined) !== expected) throw new CheckoutChanged();
 }
 
 export async function listTrees(cwd: string) {
@@ -56,7 +74,7 @@ export async function addTree(cwd: string, branch: string) {
   return target;
 }
 
-export async function removeTree(cwd: string, path: string, force: boolean) {
+export async function removeTree(cwd: string, path: string, force: boolean, checkoutId: string) {
   const trees = await listTrees(cwd);
   const tree = trees.find(t => !relative(t.path,path));
   if (!tree || tree.main || tree.locked || tree.missing) throw new Error('不能移除此工作区。');
@@ -68,5 +86,6 @@ export async function removeTree(cwd: string, path: string, force: boolean) {
   if (!force && await git(tree.path,'ls-files','--others','--ignored','--exclude-standard','--directory','-z')) {
     throw new Error('工作区包含被 Git 忽略的本地文件；普通移除已取消。');
   }
+  await verifyCheckout(tree.path, checkoutId);
   await git(cwd,'worktree','remove',...(force ? ['--force'] : []),'--',tree.path);
 }

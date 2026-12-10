@@ -75,6 +75,9 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     const root = workspaces[0];
     const git = (...args:string[]) => promisify(execFile)('git',['-C',root.path,...args]);
     await git('init','-q'); await git('-c','user.name=test','-c','user.email=test@example.org','commit','--allow-empty','-qm','base');
+    // The default directory was registered before git init. Explicitly register the new checkout.
+    const registeredRoot = await (await api(server.baseUrl,'POST','/api/workspaces',{path:root.path})).json();
+    assert.equal(registeredRoot.workspace.id,root.id);
     const endpoint = server.baseUrl+'/api/worktrees?workspaceId='+root.id;
     const outside = join(server.dataDir,'legacy-checkout');
     await git('worktree','add','-b','legacy',outside);
@@ -87,7 +90,11 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     assert.equal(session.workspaceId,workspace.id);
     assert.equal((await post({action:'remove',path:root.path})).status,400);
     assert.equal((await api(server.baseUrl,'DELETE','/api/workspaces/'+workspace.id)).status,200);
-    assert.equal((await post({action:'remove',path:workspace.path})).status,200);
+    const candidates = (await (await fetch(endpoint)).json()).trees as {path:string; checkoutId:string}[];
+    const idFor = (path:string) => candidates.find(t=>t.path===path)!.checkoutId;
+    assert.ok(idFor(workspace.path));
+    assert.equal((await post({action:'remove',path:workspace.path})).status,409);
+    assert.equal((await post({action:'remove',path:workspace.path,checkoutId:idFor(workspace.path)})).status,200);
     assert.equal((await fetch(server.baseUrl+'/api/sessions/'+session.id)).status,200);
     assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'test'})).status,409);
     const history = await (await fetch(server.baseUrl+'/api/sessions?scope=registered')).json();
@@ -96,7 +103,11 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     assert.equal(replacement.workspace.path, workspace.path);
     assert.notEqual(replacement.workspace.id, workspace.id);
     assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'must not run'})).status,409);
-    assert.equal((await post({action:'remove',path:outside})).status,200);
+    for (const force of [false,true]) {
+      assert.equal((await post({action:'remove',path:replacement.workspace.path,checkoutId:idFor(workspace.path),force})).status,409);
+    }
+    assert.equal((await post({action:'select',path:replacement.workspace.path,checkoutId:idFor(workspace.path)})).status,409);
+    assert.equal((await post({action:'remove',path:outside,checkoutId:idFor(outside)})).status,200);
     const moved = replacement.workspace.path + '-moved';
     const created = await (await api(server.baseUrl,'POST','/api/sessions',{workspaceId:replacement.workspace.id})).json();
     await rename(replacement.workspace.path, moved);

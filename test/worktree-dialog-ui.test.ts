@@ -14,12 +14,12 @@ function setup() {
     append(...children: any[]) { this.children.push(...children); }, setAttribute() {}, focus() {},
     showModal() { this.open = true; }, close() { this.open = false; }, querySelectorAll() { return []; },
   });
-  const requests: { url: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];
+  const requests: { url: string; body?: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];
   const context = {
     state: { sessionId: null, creatingSession: false, workspaces: [], workspaceId: null }, readingImages: false,
     document: { getElementById(id: string) { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); }, createElement: node },
     renderSessionList() {}, renderImagePreviews() {}, confirm: () => true, showStatus() {}, FormData: class { get() { return 'new-branch'; } },
-    api(url: string) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
+    api(url: string, options?: {body:string}) { return new Promise((resolve, reject) => requests.push({ url, body:options?.body, resolve, reject })); },
   };
   runInNewContext(body, context);
   return { elements, requests, open: (id: string) => runInNewContext(`manageWorktrees({id: '${id}'})`, context) as Promise<void> };
@@ -42,8 +42,9 @@ for (const removesOwner of [true, false]) test(`remove refreshes only the origin
   const { elements, requests, open } = setup();
   const owner = removesOwner ? 'B' : 'A';
   const opening = open(owner);
-  requests[0]!.resolve({ trees: [...trees('A').trees, { path: '/B', branch: 'B' }], token: owner }); await opening;
+  requests[0]!.resolve({ trees: [...trees('A').trees, { path: '/B', branch: 'B', checkoutId:'identity-B' }], token: owner }); await opening;
   elements.get('worktree-options').children[1].children[1].onclick();
+  assert.deepEqual(JSON.parse(requests[1]!.body!),{action:'remove',path:'/B',checkoutId:'identity-B'});
   requests[1]!.resolve({ ok: true }); await new Promise(resolve => setImmediate(resolve));
   requests[2]!.resolve({ workspaces: [{ id: 'A', path: '/A' }, { id: 'B', path: '/B', unavailable: true }] });
   await new Promise(resolve => setImmediate(resolve));
