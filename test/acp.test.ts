@@ -117,6 +117,32 @@ test('killing an ACP process cancels only its run on the shared server', {timeou
   assert.equal((await killed.status()).runs.at(-1).aborted,true);
 });
 
+test('resource links reach chat in prompt order as references', {timeout: 15000}, async t => {
+  const {send,next,streams} = await fixture(t);
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]}); const sessionId = (await next()).result.sessionId;
+  send(3,'session/prompt',{sessionId,prompt:[{type:'resource_link',name:'broken'}]});
+  assert.equal((await next()).error.code,-32602);
+  send(4,'session/prompt',{sessionId,prompt:[{type:'text',text:'Compare'},
+    {type:'resource_link',name:'my file',uri:'file:///workspace/my%20file'},
+    {type:'text',text:'with'}, {type:'resource_link',name:'remote',uri:'https://example.invalid/ref'}]});
+  assert.equal((await next()).params?.update.content.text,'Compare\nmy file: file:///workspace/my%20file\nwith\nremote: https://example.invalid/ref');
+  streams.get(sessionId)!.end('data: {"type":"done","result":{}}\n\n');
+  assert.equal((await next()).result.stopReason,'end_turn');
+});
+
+test('tool results update known calls and introduce skipped calls in their terminal state', {timeout:15000}, async t => {
+  const call = {id:'a',name:'read'}, skipped = {id:'b',name:'write'};
+  const events = [{type:'tool-call',call}, {type:'tool-result',result:{call,content:'ok',isError:false}},
+    {type:'tool-result',result:{call:skipped,content:'Not executed',isError:true}}, {type:'done',result:{}}];
+  const {send,next,prompt} = await fixture(t,res=>res.end(events.map(e=>`data: ${JSON.stringify(e)}\n\n`).join('')));
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]}); prompt(3,(await next()).result.sessionId);
+  const updates=[]; for(let i=0;i<3;i++) updates.push((await next()).params.update);
+  assert.deepEqual(updates.map(u=>[u.sessionUpdate,u.toolCallId,u.status]),[
+    ['tool_call','a','in_progress'],['tool_call_update','a','completed'],['tool_call','b','failed']]);
+  assert.equal(updates[2].title,'write'); assert.equal(updates[2].content[0].content.text,'Not executed');
+  assert.equal((await next()).result.stopReason,'end_turn');
+});
+
 test('late persistence error overrides done', {timeout: 15000}, async t => {
   const {send,next,prompt} = await fixture(t, res => res.end('data: {"type":"done","result":{}}\n\ndata: {"type":"error","detail":"save failed"}\n\n'));
   send(2,'session/new',{cwd:resolve('.'),mcpServers:[]}); const session = (await next()).result.sessionId;

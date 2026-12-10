@@ -46,12 +46,18 @@ export async function runAcp() {
     if (method === 'session/cancel') { if (active) await cancel(active); return {}; }
     if (active) throw rpcError(-32600, 'Session is busy');
     const prompt = params['prompt'];
-    if (!Array.isArray(prompt) || !prompt.length || !prompt.every(p => p?.type === 'text' && typeof p.text === 'string')) throw rpcError(-32602, 'Expected text prompt');
+    if (!Array.isArray(prompt) || !prompt.length) throw rpcError(-32602, 'Expected non-empty prompt');
+    const message = prompt.map(block => {
+      if (block?.type === 'text' && typeof block.text === 'string') return block.text;
+      if (block?.type === 'resource_link' && typeof block.name === 'string' && typeof block.uri === 'string' && URL.canParse(block.uri)) return `${block.name}: ${block.uri}`;
+      throw rpcError(-32602, 'Expected text or a named resource link with a URI');
+    }).join('\n');
     const turn: Turn = { sessionId, cancelled: false };
     turns.set(sessionId, turn);
     const update = (value: object) => send({ method: 'session/update', params: { sessionId, update: value } });
     try {
-      const { body } = await post('chat', { sessionId, cancelOnDisconnect: true, message: prompt.map(p => p.text).join('\n') });
+      const { body } = await post('chat', { sessionId, cancelOnDisconnect: true, message });
+      const announced = new Set<string>();
       if (!body) throw new Error('Missing run stream');
       const lines = createInterface({ input: Readable.fromWeb(body as ReadableStream<Uint8Array>), crlfDelay: Infinity });
       let stopReason: string | undefined, error: string | undefined;
@@ -61,8 +67,16 @@ export async function runAcp() {
         switch (e.type) {
           case 'run-start': turn.runId = e.runId; if (turn.cancelled) await cancel(turn); break;
           case 'text-delta': update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: e.text } }); break;
-          case 'tool-call': update({ sessionUpdate: 'tool_call', toolCallId: e.call.id, title: e.call.name, status: 'in_progress' }); break;
-          case 'tool-result': update({ sessionUpdate: 'tool_call_update', toolCallId: e.result.call.id, status: e.result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: e.result.content } }] }); break;
+          case 'tool-call':
+            announced.add(e.call.id);
+            update({ sessionUpdate: 'tool_call', toolCallId: e.call.id, title: e.call.name, status: 'in_progress' });
+            break;
+          case 'tool-result': {
+            const { call, isError, content } = e.result;
+            update({ sessionUpdate: announced.delete(call.id) ? 'tool_call_update' : 'tool_call', toolCallId: call.id,
+              title: call.name, status: isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: content } }] });
+            break;
+          }
           case 'error': error = e.detail; break;
           case 'done':
             if (e.result.aborted) stopReason = 'cancelled';
