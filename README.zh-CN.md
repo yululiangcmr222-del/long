@@ -41,6 +41,14 @@ npm run cli -- --workspace . "解释这个项目的目录结构"
 
 CLI 与本地服务共享模型、工具和历史记录。工具执行没有逐次审批，只应打开可信项目。
 
+### 在 T3 Code 中使用 Long（ACP v1）
+
+1. 在 Long 仓库执行 `npm run chat`，并保持服务运行。多个 T3 线程共用此服务，模型和密钥在服务端配置。
+2. 在 T3 Code 的 **Settings → Providers → Add provider → Show more → Local ACP command** 中，程序填 `node`，参数分两行填：第一行是 T3 服务所在机器上的 `examples/cli.ts` 绝对路径，第二行是 `acp`。不要通过 npm 启动协议进程，stdout 专供 JSON-RPC。
+3. 若聊天服务不在默认端口 `3210`，给该 provider 设置相同的 `PORT`。新建线程并选择 Long，即可发送文本、查看工具状态或取消当前任务。
+
+不同线程使用不同会话；需要隔离文件修改时请使用不同工作目录。此入口不提供工具审批或沙箱，也不负责自动拆分任务。
+
 ## 配置、打包与开发
 
 - [环境变量与模型配置](README.md#configuration)
