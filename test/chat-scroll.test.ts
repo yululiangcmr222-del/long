@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import { turnSpacer } from '../examples/web/chat-scroll.js';
+import { createChatScroll, turnSpacer } from '../examples/web/chat-scroll.js';
 
 test('turn spacer fills only the space needed to align the prompt', () => {
   assert.equal(turnSpacer(1000, 1150, 600), 434);
@@ -12,8 +11,7 @@ test('turn spacer fills only the space needed to align the prompt', () => {
   assert.match(css, /\.messages::after \{[^}]*height: var\(--turn-spacer, 0px\)/);
 });
 
-test('prompt anchors until output fills the viewport; manual scrolling pauses following', () => {
-  const source = readFileSync(new URL('../examples/web/chat-scroll.js', import.meta.url), 'utf8').replaceAll('export ', '').replace(/^import .*;\n/m, '');
+test('prompt anchors until output fills the viewport; manual scrolling pauses following', (t) => {
   let bottom = 1150;
   const listeners = new Map<string, (event: any) => void>();
   const container = {
@@ -24,11 +22,17 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   };
   const anchor = { isConnected: true, getBoundingClientRect: () => ({ top: 1000 - container.scrollTop }) };
   const jump = { hidden: true };
-  const controller = runInNewContext(`${source}\ncreateChatScroll(container, jump);`, {
-    container, jump, startScrollDiagnostics: () => null, getComputedStyle: () => ({ paddingBottom: '0', marginBottom: '0' }),
+  const globals = {
+    location: { search: '' }, getComputedStyle: () => ({ paddingBottom: '0', marginBottom: '0' }),
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} },
-  });
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => original ? Object.defineProperty(globalThis, name, original) : Reflect.deleteProperty(globalThis, name));
+  }
+  const controller = createChatScroll(container, jump);
   controller.beginTurn(anchor); controller.update();
   assert.equal(container.scrollTop, 984);
   assert.equal(container.style.spacer, '434px');
@@ -40,8 +44,8 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   assert.equal(container.style.spacer, '', 'reset removes the temporary spacer');
   controller.beginTurn(anchor); controller.update();
   assert.equal(jump.hidden, true, 'visible output remains free of a redundant jump button');
-  controller.request(true); controller.update();
-  assert.equal(container.scrollTop, 984, 'ordinary forced updates must not override the prompt anchor');
+  controller.request(); controller.update();
+  assert.equal(container.scrollTop, 984, 'scheduled updates must not override the prompt anchor');
   bottom = 2000; controller.update();
   assert.equal(container.scrollTop, 1400, 'long output follows naturally once the viewport is full');
   assert.equal(jump.hidden, true);
@@ -70,10 +74,10 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   bottom = 3000; controller.update();
   assert.equal(container.scrollTop, 1700, 'streaming paint must respect scrolling before the scroll event arrives');
   container.scrollTop = 0; listeners.get('scroll')!({});
-  controller.request(true); bottom = 3050; controller.update();
+  controller.request(); bottom = 3050; controller.update();
   assert.equal(container.scrollTop, 0, 'forced render requests must not resume following in restored sessions without an anchor');
   assert.equal(controller.following, false);
-  controller.reset(false); controller.request(true); controller.update();
+  controller.reset(false); controller.request(); controller.update();
   assert.equal(container.scrollTop, 0, 'history replacement can preserve paused reading');
   assert.equal(controller.following, false);
   bottom = 3000;
