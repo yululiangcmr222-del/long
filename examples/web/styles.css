@@ -388,6 +388,22 @@ body {
   border-radius: 10px;
   background: var(--surface);
   font-size: 13px;
+/* ---------- edit diff ---------- */
+.edit-output { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.edit-output > .edit-diff { white-space: normal; }
+.edit-diff { max-height: 440px; overflow: auto; border-top: 1px solid var(--border); }
+.edit-diff:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.edit-diff-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr); min-width: 560px; font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.edit-diff-heading { padding: 4px 10px; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--border); }
+.edit-diff-cell { display: grid; grid-template-columns: 4ch 2ch minmax(0, 1fr); padding: 0 6px; border-right: 1px solid var(--border); }
+.edit-diff-line, .edit-diff-sign { color: var(--muted); text-align: right; user-select: none; padding-right: 4px; }
+.edit-diff-code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text); }
+.edit-diff-old { background: color-mix(in srgb, #e5484d 12%, var(--surface)); }
+.edit-diff-new { background: color-mix(in srgb, #30a46c 14%, var(--surface)); }
+.edit-diff-old .edit-diff-sign { color: #c9373c; }
+.edit-diff-new .edit-diff-sign { color: #23834f; }
+.edit-diff-gap { grid-column: 1 / -1; padding: 2px 8px; color: var(--muted); background: var(--surface); border-block: 1px solid var(--border); }
+
   overflow: hidden;
 }
 

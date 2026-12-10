@@ -7,6 +7,7 @@
  */
 
 import { renderMarkdown } from './markdown.js';
+import { renderEditDiff } from './edit-diff.js';
 import { updateMarkdown } from './update-markdown.js';
 import { initSidebarResize } from './sidebar-resize.js';
 import { createChatScroll } from './chat-scroll.js';
@@ -2038,13 +2039,14 @@ function addToolCard(view, call) {
   const args = document.createElement('pre');
   args.textContent = JSON.stringify(call.arguments ?? {}, null, 2);
 
-  const output = document.createElement('pre');
+  const output = document.createElement(call.name === 'edit' ? 'div' : 'pre');
+  if (call.name === 'edit') output.className = 'edit-output';
   output.hidden = true;
 
   card.append(summary, args, output);
   view.tools.append(card);
 
-  const entry = { status, output, call, view, startedAt: performance.now() };
+  const entry = { status, output, args, call, view, startedAt: performance.now() };
   view.toolCards.set(call.id, entry);
   if (view.trace.hidden && !view.finalized) view.trace.open = true;
   view.trace.hidden = false;
@@ -2059,7 +2061,15 @@ function updateToolCard(entry, result) {
     ? `失败${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`
     : `完成${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`;
   entry.output.hidden = false;
-  entry.output.textContent = String(result.content ?? '');
+  const content = String(result.content ?? '');
+  const diff = !result.isError && entry.call.name === 'edit' ? renderEditDiff(content) : null;
+  entry.args.hidden = Boolean(diff);
+  if (diff) entry.output.replaceChildren(diff);
+  else if (entry.call.name === 'edit') {
+    const text = document.createElement('pre');
+    text.textContent = content;
+    entry.output.replaceChildren(text);
+  } else entry.output.textContent = content;
   if (!result.isError) recordFileChange(entry.view, entry.call);
 }
 

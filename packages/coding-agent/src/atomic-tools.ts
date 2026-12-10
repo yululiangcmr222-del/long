@@ -36,6 +36,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ToolDefinition } from '@long/agent-core';
 import { createCodeTool } from './code-tool.ts';
 import { defineTool } from '@long/agent-core';
+import { buildEditDiff } from './edit-diff.ts';
 
 export interface AtomicToolOptions {
   /** Root directory for file tools; also the default shell cwd. Defaults to `process.cwd()`. */
@@ -251,6 +252,10 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'edit',
+      renderForModel: (value) => {
+        const { diff: _diff, ...stats } = value as Record<string, unknown>;
+        return JSON.stringify(stats);
+      },
       promptGuidelines: ['局部修改用 edit；同一文件多处修改合并为一次 edits 数组，各项匹配修改前原文且不能重叠，oldText 应提供足够上下文以唯一定位。'],
       description:
         'Edit a file with exact replacements. Prefer edits[] to batch multiple changes to the SAME file. All matches refer to the original file; missing, ambiguous or overlapping matches fail before writing. Alternatively use oldText/newText/all for a single edit. Matching ignores LF/CRLF differences; replacement line endings follow the matched region (or the file). Other replacement text is literal. Prefer over rewriting files.',
@@ -341,6 +346,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           updated = updated.slice(0, span.start) + span.text + updated.slice(span.end);
         }
         if (Buffer.byteLength(updated, 'utf8') > maxWriteBytes) throw new Error('编辑结果超过单次写入上限。');
+        const diff = buildEditDiff(original, spans);
         await writeFile(filePath, updated, 'utf8');
         return {
           path: display(filePath),
@@ -348,6 +354,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           occurrences,
           bytesBefore: Buffer.byteLength(original, 'utf8'),
           bytesAfter: Buffer.byteLength(updated, 'utf8'),
+          diff,
         };
       },
     }),

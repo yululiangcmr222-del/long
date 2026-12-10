@@ -47,6 +47,18 @@ test('compact model views preserve file text and shell diagnostics', async () =>
     stdoutTruncated: false, stderrTruncated: false, outputFile: undefined, outputFileTruncated: false, warning: undefined }, 100_000), 'ok');
 });
 
+test('edit persists bounded diff while keeping model output compact', async () => {
+  writeFileSync(join(workspace, 'diff.txt'), 'a\r\nb\r\na\r\n');
+  const result = await registry.execute(call('edit', { path: 'diff.txt', oldText: 'a', newText: 'A', all: true }), context);
+  assert.equal(result.isError, false);
+  const payload = JSON.parse(result.content);
+  assert.ok(payload.diff.rows.some((row: any) => row.oldText === 'a' && row.newText === 'A'));
+  assert.equal(payload.replacements, 2);
+  assert.equal(JSON.parse(result.modelContent!).replacements, 2);
+  assert.equal(JSON.parse(result.modelContent!).diff, undefined);
+  assert.equal(readFileSync(join(workspace, 'diff.txt'), 'utf8'), 'A\r\nb\r\nA\r\n');
+});
+
 test('file tools expose generic names without legacy aliases', async () => {
   const names = registry.specs().map((tool) => tool.name);
   for (const name of ['read', 'write', 'edit', 'list', 'search', 'stat', 'move', 'delete']) {
