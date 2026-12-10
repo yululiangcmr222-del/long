@@ -21,6 +21,7 @@ const safe = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''
 const report = (error: unknown) => console.error(safe(error instanceof Error ? error.message : String(error)));
 
 async function main() {
+  if (process.argv.length === 3 && process.argv[2] === 'acp') return (await import('./acp.ts')).runAcp();
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, workspace: { type: 'string' }, session: { type: 'string' },
   } });

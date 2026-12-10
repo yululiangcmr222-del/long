@@ -3,6 +3,7 @@ export function bindSkillSettings({ api, workspaceId }) {
   const dialog = $('skills-dialog');
   const settings = $('model-settings-dialog');
   let data, busy = false, selected = null, loadedRoute = '';
+  const collapsedGroups = new Set();
   function syncControls() {
     dialog.querySelectorAll('button,input,select').forEach(el => { el.disabled = busy; });
     settings.querySelectorAll('.settings-header button').forEach(el => { el.disabled = busy; });
@@ -44,14 +45,58 @@ export function bindSkillSettings({ api, workspaceId }) {
   }
   function renderList() {
     $('skills-count').textContent = String(data?.skills.length || 0);
-    $('skills-list').replaceChildren(...(data?.skills || []).map(skill => {
+    const list = $('skills-list');
+    list.replaceChildren();
+    const groups = new Map();
+    for (const pkg of data?.packages ?? []) {
+      const group = document.createElement('section'); group.className = 'skills-group';
+      const header = document.createElement('div'); header.className = 'skills-group-header';
+      const children = document.createElement('div'); children.className = 'skills-group-items';
+      const key = `${route()}:${pkg.source}`;
+      children.hidden = collapsedGroups.has(key);
+      children.id = `skills-group-${groups.size}`;
+      const heading = button('', () => {
+        children.hidden = !children.hidden;
+        if (children.hidden) collapsedGroups.add(key); else collapsedGroups.delete(key);
+        heading.setAttribute('aria-expanded', String(!children.hidden));
+      });
+      heading.className = 'skills-group-heading';
+      heading.setAttribute('aria-expanded', String(!children.hidden));
+      heading.setAttribute('aria-controls', children.id);
+      heading.title = pkg.source;
+      const title = document.createElement('strong'); title.textContent = pkg.source.split('/').at(-1);
+      const source = document.createElement('span'); source.className = 'skills-group-source'; source.textContent = pkg.source;
+      heading.append(title, source);
+      const toggle = button(pkg.disabled ? '启用技能包' : '停用技能包', () => run(() => mutate(pkg.disabled ? 'enable-package' : 'disable-package', pkg.source)));
+      toggle.textContent = '';
+      toggle.className = 'skills-group-switch';
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-checked', String(!pkg.disabled));
+      toggle.title = pkg.disabled ? '启用技能包' : '停用技能包';
+      toggle.dataset.mutation = 'true';
+      toggle.setAttribute('aria-label', `${pkg.disabled ? '启用' : '停用'}技能包 ${pkg.source}`);
+      const status = document.createElement('p'); status.className = 'skills-group-status';
+      status.textContent = pkg.disabled ? '整包已停用 · 保留单项设置' : `${pkg.names.filter(name => !data.disabled.includes(name)).length}/${pkg.names.length} 项已启用`;
+      header.append(heading, toggle);
+      group.append(header, status, children); list.append(group);
+      groups.set(pkg.source, children);
+    }
+    let local;
+    for (const skill of data?.skills ?? []) {
       const item = button(skill.name, () => run(() => showDetail(skill.name)));
       item.className = 'skills-list-item';
       item.setAttribute('aria-current', String(selected === skill.name));
-      item.dataset.enabled = String(!data.disabled.includes(skill.name));
-      item.title = skill.name + (data.disabled.includes(skill.name) ? '（已停用）' : '（已启用）');
-      return item;
-    }));
+      const pkg = data.packages.find(pkg => pkg.names.includes(skill.name));
+      const disabled = pkg?.disabled || data.disabled.includes(skill.name);
+      item.dataset.enabled = String(!disabled);
+      item.title = skill.name + (pkg?.disabled ? '（技能包已停用）' : disabled ? '（已停用）' : '（已启用）');
+      if (!pkg && !local) {
+        local = document.createElement('section'); local.className = 'skills-group';
+        const label = document.createElement('p'); label.className = 'skills-group-status'; label.textContent = '本地技能';
+        local.append(label); list.append(local);
+      }
+      (groups.get(pkg?.source) ?? local).append(item);
+    }
     if (!data?.skills.length) { const empty = document.createElement('p'); empty.className = 'skills-empty'; empty.textContent = '暂无已安装技能'; $('skills-list').append(empty); }
     for (const issue of data?.issues ?? []) {
       const error = document.createElement('p'); error.className = 'skills-empty'; error.textContent = `${issue.path}: ${issue.message}`;
@@ -78,7 +123,7 @@ export function bindSkillSettings({ api, workspaceId }) {
     const pkg = data.packages.find(pkg => pkg.names.includes(name));
     $('skills-packages').replaceChildren();
     if (pkg) {
-      const text = document.createElement('span'); text.textContent = `${pkg.source} · ${pkg.revision.slice(0, 8)}`;
+      const text = document.createElement('span'); text.textContent = `${pkg.source} · ${pkg.revision.slice(0, 8)}${pkg.disabled ? ' · 技能包已停用，单项设置将在整包启用后生效' : ''}`;
       const update = button('更新技能包', () => run(() => mutate('update', pkg.source), '正在更新技能包…'));
       update.dataset.mutation = 'true';
       const remove = button('移除技能包', () => {

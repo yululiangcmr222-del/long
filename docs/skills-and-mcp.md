@@ -8,7 +8,7 @@ Web, desktop and CLI use the same chat-server integration. There is no approval 
 
 Open **Settings → Skills**, choose **Global** or **Current project**. Search skills.sh and install a result, or enter a GitHub `owner/repository` to install its entire `skills/` collection. For Superpowers enter **`obra/superpowers`** and click **Install package**. No command line or junction setup is required. Git must be installed on the server host.
 
-The panel lists skill sources, lets you read instructions, enable/disable individual skills, and update installed packages. Changes apply on the next turn. Search queries are sent to skills.sh; installation downloads from GitHub. Search ranking is not a trust endorsement.
+The panel groups skills by installed package, lets you read instructions, enable/disable whole packages or individual skills, and update installed packages. Package disable preserves individual choices; re-enabling restores those choices. Package updates preserve the package switch. Disabled packages remain inspectable but are excluded from runtime discovery. Tool rows show the loaded skill name beside `load_skill`. Changes apply on the next turn. Search queries are sent to skills.sh; installation downloads from GitHub. Search ranking is not a trust endorsement.
 
 This is Long's own package storage, not Pi's `npx skills add --agent pi` installation. Only GitHub repositories with `skills/<directory>/SKILL.md` are supported in this version. A search result using another layout reports an installation error rather than claiming success. Packages are cloned without running install scripts; there is no npm plugin execution.
 

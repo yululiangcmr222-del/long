@@ -697,7 +697,9 @@ describe('chat server: run stats', () => {
   });
 
   for (const cancel of [false, true]) test(`disconnected run ${cancel ? 'can be explicitly cancelled' : 'continues and persists its answer'}`, async () => {
-    // The provider waits on a gate so the test can drop the connection first.
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    // The provider signals entry, then waits while the test drops the connection.
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -705,6 +707,7 @@ describe('chat server: run stats', () => {
     const slow = new MockProvider(
       [
         async () => {
+          markStarted();
           await gate;
           return textTurn('late answer', { usage: { inputTokens: 3, outputTokens: 1 } });
         },
@@ -737,8 +740,13 @@ describe('chat server: run stats', () => {
         .then((response) => response.text())
         .catch(() => undefined);
 
-      // Let the run start, then drop the connection.
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Wait for actual execution, not a wall-clock guess under concurrent test load.
+      let startTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([started, new Promise<never>((_, reject) => {
+          startTimer = setTimeout(() => reject(new Error('Provider did not start within 10s')), 10000);
+        })]);
+      } finally { clearTimeout(startTimer); }
       controller.abort();
       await pending;
 

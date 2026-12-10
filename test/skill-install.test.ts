@@ -43,7 +43,7 @@ test('skill installation transactions', async t => {
   syncBuiltinESMExports();
   try {
     const { SkillManager } = await import('../examples/skill-manager.ts');
-    const { skillSettings } = await import('../examples/skills.ts');
+    const { skillSettings, loadSkills } = await import('../examples/skills.ts');
     const manager = new SkillManager();
     await t.test('rejects a candidate exceeding the root limit without activating it', async () => {
       const limited = join(root, 'limited');
@@ -51,6 +51,26 @@ test('skill installation transactions', async t => {
       await assert.rejects(manager.mutate(limited, 'install', 'owner/repo'), /Too many skills/);
       assert.deepEqual((await skillSettings(limited)).packages, []);
       assert.deepEqual(await readdir(join(limited, '.packages')), []);
+    });
+    await t.test('updating a disabled package preserves its switch and individual choices', async () => {
+      const directory = join(root, 'disabled-update');
+      const workspace = join(root, 'empty-project');
+      await manager.mutate(directory, 'install', 'owner/repo');
+      await manager.mutate(directory, 'disable', '', 'new-skill');
+      await manager.mutate(directory, 'disable-package', 'owner/repo');
+      const previous = await skillSettings(directory);
+      await manager.mutate(directory, 'update', 'owner/repo');
+      const updated = await skillSettings(directory);
+      assert.notEqual(updated.packages[0]!.directory, previous.packages[0]!.directory);
+      assert.equal(updated.packages[0]!.disabled, true);
+      assert.deepEqual(updated.disabled, previous.disabled);
+      assert.equal((await manager.list(directory)).skills.length, 1);
+      assert.deepEqual(await loadSkills(directory, workspace), []);
+      // Enable the individual skill to prove the package switch itself still blocks discovery.
+      await manager.mutate(directory, 'enable', '', 'new-skill');
+      assert.deepEqual(await loadSkills(directory, workspace), []);
+      await manager.mutate(directory, 'enable-package', 'owner/repo');
+      assert.deepEqual((await loadSkills(directory, workspace)).map(skill => skill.name), ['new-skill']);
     });
     const installed = join(root, 'installed');
     await manager.mutate(installed, 'install', 'owner/repo');

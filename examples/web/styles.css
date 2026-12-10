@@ -1341,6 +1341,22 @@ img.brand-mark, img.welcome-mark, img.avatar { object-fit: contain; flex-shrink:
 .skills-sidebar select { margin: 0 8px; width: calc(100% - 16px); padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--bg); font: inherit; font-size: 12px; }
 .skills-list-heading { display: flex; justify-content: space-between; margin-top: 10px; }
 #skills-list { flex: 1; min-height: 0; overflow: auto; }
+.skills-group { margin: 0 0 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); min-width: 0; }
+.skills-group-header { display: flex; align-items: center; gap: 8px; }
+.skills-group-heading { flex: 1; min-width: 0; position: relative; padding: 0 0 0 14px; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.skills-group-heading::before { content: '▸'; position: absolute; left: 0; top: 0; color: var(--muted); }
+.skills-group-heading[aria-expanded="true"]::before { content: '▾'; }
+.skills-group-heading strong, .skills-group-source { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-group-heading strong { font-size: 12px; font-weight: 600; }
+.skills-group-source { font-size: 10px; color: var(--muted); }
+.skills-group-status { margin: 4px 0 6px 14px; color: var(--muted); font-size: 10px; }
+.skills-group-switch { flex: 0 0 28px; width: 28px; height: 16px; padding: 2px; border: 0; border-radius: 9px; background: var(--muted); cursor: pointer; }
+.skills-group-switch::after { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.skills-group-switch[aria-checked="true"] { background: var(--accent); }
+.skills-group-switch[aria-checked="true"]::after { transform: translateX(12px); }
+.skills-group-switch:disabled { opacity: .5; cursor: default; }
+.skills-group-heading:focus-visible, .skills-group-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.skills-group-items { padding-left: 6px; }
 .skills-list-item { display: block; width: 100%; padding: 9px 8px; border: 0; border-radius: 5px; background: transparent; text-align: left; color: var(--muted); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .skills-list-item::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); margin-right: 8px; }
 .skills-list-item[data-enabled="true"]::before { background: var(--accent); }

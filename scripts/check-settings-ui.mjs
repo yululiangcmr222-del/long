@@ -47,12 +47,17 @@ try {
  if (!(await page.locator('#skills-list').innerText()).includes('Missing YAML frontmatter')) throw Error('Discovery issue hidden');
  if (!await page.getByRole('button', { name: '移除 fixture/broken', exact: true }).isEnabled()) throw Error('Missing package recovery');
  await page.unroute('**/api/skills?scope=*');
- let removed = false, removalRequests = 0;
+ let removed = false, removalRequests = 0, packageDisabled = false;
  const skill = { name: 'healthy', description: 'Healthy package', path: '/fixture/healthy/SKILL.md' };
  await page.route('**/api/skills?scope=*', async route => {
    if (route.request().method() === 'POST') {
      const body = route.request().postDataJSON();
-     if (body.action !== 'remove' || body.source !== 'fixture/healthy') throw Error('Wrong package removal request');
+     if (body.source !== 'fixture/healthy') throw Error('Wrong package source');
+     if (body.action === 'enable-package' || body.action === 'disable-package') {
+       packageDisabled = body.action === 'disable-package';
+       await route.fulfill({ json: { ok: true } }); return;
+     }
+     if (body.action !== 'remove') throw Error('Wrong package removal request');
      removalRequests++; removed = true;
      await route.fulfill({ json: { ok: true } }); return;
    }
@@ -60,12 +65,26 @@ try {
      await route.fulfill({ json: { ...skill, content: 'Healthy instructions' } }); return;
    }
    const response = await route.fetch(); const list = await response.json();
-   await route.fulfill({ json: { ...list, skills: removed ? [] : [skill], packages: removed ? [] : [{ source: 'fixture/healthy', revision: 'a'.repeat(40), names: ['healthy'] }], issues: [] } });
+   await route.fulfill({ json: { ...list, skills: removed ? [] : [skill], packages: removed ? [] : [{ source: 'fixture/healthy', revision: 'a'.repeat(40), names: ['healthy'], disabled: packageDisabled }], issues: [] } });
  });
  await page.click('#skills-refresh');
  await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
+ const heading = page.locator('.skills-group-heading');
+ await heading.click();
+ if (await page.getByRole('button', { name: 'healthy', exact: true }).isVisible()) throw Error('Group did not collapse');
+ await page.click('#skills-refresh');
+ await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
+ if (await page.locator('.skills-group-heading').getAttribute('aria-expanded') !== 'false') throw Error('Refresh lost collapse state');
+ await page.locator('.skills-group-heading').click();
+ if (process.env.UI_SCREENSHOT) await page.screenshot({ path: process.env.UI_SCREENSHOT + '.groups.png' });
  await page.getByRole('button', { name: 'healthy', exact: true }).click();
  await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
+ await page.getByRole('switch', { name: '停用技能包 fixture/healthy', exact: true }).click();
+ await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
+ if (!packageDisabled || !(await page.locator('#skills-packages').innerText()).includes('技能包已停用')) throw Error('Package disable state missing');
+ await page.getByRole('switch', { name: '启用技能包 fixture/healthy', exact: true }).click();
+ await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
+ if (packageDisabled) throw Error('Package enable failed');
  const removePackage = page.getByRole('button', { name: '移除技能包', exact: true });
  if (!await removePackage.count()) throw Error('Healthy package has no removal control');
  page.once('dialog', dialog => dialog.dismiss()); await removePackage.click();
