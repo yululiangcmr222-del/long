@@ -53,6 +53,20 @@ async function client(t: TestContext, port: number) {
   return { proc, next, send, prompt };
 }
 
+test('invalid request IDs are rejected before creating a session', {timeout: 15000}, async t => {
+  const {proc, next, roots} = await fixture(t);
+  const request = (id: unknown) => proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method:'session/new',params:{cwd:resolve('.'),mcpServers:[]}})+'\n');
+  for (const id of [{bad:1}, [], false]) {
+    request(id);
+    const response = await next();
+    assert.equal(response.id, null);
+    assert.equal(response.error.code, -32600);
+  }
+  assert.deepEqual(roots, []);
+  request('valid');
+  assert.deepEqual(await next(), {jsonrpc:'2.0',id:'valid',result:{sessionId:'s1'}});
+});
+
 test('ACP stdio routes simultaneous turns and cancels only the selected session', { timeout: 15000 }, async t => {
   const {proc,next,send,prompt,roots,streams} = await fixture(t);
   proc.stdin.write('{\n'); assert.equal((await next()).error.code,-32700);

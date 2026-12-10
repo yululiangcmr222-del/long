@@ -99,7 +99,11 @@ export async function runAcp() {
   async function handle(line: string) {
     let req;
     try { req = JSON.parse(line); } catch { send({ id: null, error: { code: -32700, message: 'Invalid JSON' } }); return; }
-    if (req?.jsonrpc !== '2.0' || typeof req.method !== 'string') { send({ id: null, error: { code: -32600, message: 'Invalid request' } }); return; }
+    const id = req?.id;
+    if (req?.jsonrpc !== '2.0' || typeof req.method !== 'string' ||
+        (id != null && typeof id !== 'string' && !Number.isFinite(id))) {
+      send({ id: null, error: { code: -32600, message: 'Invalid request' } }); return;
+    }
     if (req.id === undefined && req.method !== 'session/cancel') return;
     try { const result = await dispatch(req.method, req.params ?? {}); if (req.id !== undefined) send({ id: req.id, result }); }
     catch (err) { const message = err instanceof Error ? err.message : String(err); if (req.id !== undefined) send({ id: req.id, error: { code: (err as {code?: number}).code ?? -32603, message } }); else console.error(message); }
