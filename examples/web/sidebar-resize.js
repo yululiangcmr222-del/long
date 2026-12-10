@@ -1,11 +1,11 @@
 export function sidebarWidth(value, viewport) {
   const width = Number(value);
-  return Math.round(Math.max(220, Math.min(420, viewport * 0.4, Number.isFinite(width) && width > 0 ? width : 250)));
+  return Math.round(Math.max(220, Math.min(420, viewport * 0.4, Number.isFinite(width) && width > 0 ? width : 232)));
 }
 
 export function initSidebarResize(sidebar, storage) {
   const handle = document.getElementById('sidebar-resize');
-  let preferredWidth = storage.get('sidebar-width', '250');
+  let preferredWidth = storage.get('sidebar-width', '232');
   let width;
   let drag = null;
   const apply = (value) => {
@@ -37,7 +37,7 @@ export function initSidebarResize(sidebar, storage) {
   handle.addEventListener('pointercancel', finish);
   handle.addEventListener('lostpointercapture', finish);
   handle.addEventListener('dblclick', () => {
-    preferredWidth = 250;
+    preferredWidth = 232;
     apply(preferredWidth);
     storage.set('sidebar-width', String(preferredWidth));
   });

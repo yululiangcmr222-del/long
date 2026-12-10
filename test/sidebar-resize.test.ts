@@ -6,9 +6,9 @@ import { runInNewContext } from 'node:vm';
 
 test('sidebar width validates stored values and leaves room for chat', () => {
   assert.equal(sidebarWidth('320', 1400), 320);
-  assert.equal(sidebarWidth('bad', 1400), 250);
-  assert.equal(sidebarWidth('', 1400), 250);
-  assert.equal(sidebarWidth(-10, 1400), 250);
+  assert.equal(sidebarWidth('bad', 1400), 232);
+  assert.equal(sidebarWidth('', 1400), 232);
+  assert.equal(sidebarWidth(-10, 1400), 232);
   assert.equal(sidebarWidth(100, 1400), 220);
   assert.equal(sidebarWidth(9999, 1400), 420);
   assert.equal(sidebarWidth(420, 950), 380);
@@ -45,8 +45,8 @@ test('dragging, keyboard, reset and viewport changes preserve the preferred widt
   handlers.get('keydown')!({ key: 'ArrowLeft', preventDefault() {} });
   assert.equal(pixels, 310);
   handlers.get('dblclick')!();
-  assert.equal(pixels, 250);
-  assert.equal(saved.get('sidebar-width'), '250');
+  assert.equal(pixels, 232);
+  assert.equal(saved.get('sidebar-width'), '232');
   handlers.get('pointerdown')!({ button: 0, clientX: 250, pointerId: 2, preventDefault() {} });
   handlers.get('pointercancel')!();
   assert.equal(classes.size, 0);

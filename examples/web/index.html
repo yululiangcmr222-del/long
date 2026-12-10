@@ -14,9 +14,9 @@
       <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="关闭导航" hidden></button>
       <aside id="sidebar" class="sidebar" aria-label="工作区与会话">
         <div class="sidebar-head">
-          <div class="workspace-brand"><img class="brand-mark" src="/dragon.svg" alt="中国龙标识" /><strong>Long</strong><button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="关闭导航">×</button></div>
+          <div class="workspace-brand"><img class="brand-mark" src="/dragon.svg" alt="中国龙标识" /><strong>Long</strong><button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="关闭导航"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
           <button id="new-session" class="button sidebar-new" type="button"><span>新会话</span><kbd>Alt N</kbd></button>
-          <label class="session-search"><span aria-hidden="true">⌕</span><input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" /><kbd>Ctrl K</kbd></label>
+          <label class="session-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" /><kbd>Ctrl K</kbd></label>
         </div>
         <div class="section-label history-label"><span>工作区</span><button id="workspace-toggle" class="icon-button" type="button" aria-label="添加项目目录" title="添加项目目录"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 13v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l3 4h3M19 2v8m-4-4h8"/></svg></button><span id="session-count" hidden>0</span></div>
         <div class="sidebar-history">
@@ -31,7 +31,7 @@
       </aside>
       <section class="main">
         <header class="topbar">
-          <button id="sidebar-toggle" class="icon-button mobile-only" type="button" aria-label="打开导航" aria-expanded="false">☰</button>
+          <button id="sidebar-toggle" class="icon-button mobile-only" type="button" aria-label="打开导航" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           <div class="brand-text"><div id="current-project" class="breadcrumb"></div><h1 id="session-title">新会话</h1></div>
           <button id="context-budget" class="button ghost context-budget" type="button" aria-expanded="false" aria-controls="session-overview" aria-label="会话信息" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5 19V13M12 19V5M19 19V9"/></svg></button>
         </header>
@@ -66,7 +66,7 @@
       </section>
     </div>
     <dialog id="folder-dialog" class="folder-dialog" aria-labelledby="folder-title">
-      <div class="folder-header"><div><h2 id="folder-title">添加项目</h2></div><button id="folder-close" class="icon-button" type="button" aria-label="关闭文件夹选择器">×</button></div>
+      <div class="folder-header"><div><h2 id="folder-title">添加项目</h2></div><button id="folder-close" class="icon-button" type="button" aria-label="关闭文件夹选择器"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
       <div class="folder-body">
         <nav class="folder-places" aria-label="快捷位置"><h3>快捷位置</h3><div id="folder-shortcuts" class="folder-shortcuts"></div></nav>
         <div class="folder-browser">
@@ -79,7 +79,7 @@
       <div class="folder-footer"><div class="folder-selection"><span>当前选择</span><strong id="folder-current"></strong></div><button id="folder-select" class="button primary" type="button">添加此项目</button></div>
     </dialog>
     <dialog id="model-settings-dialog" class="folder-dialog" aria-labelledby="model-settings-title">
-      <header class="settings-header"><h2 id="model-settings-title">设置</h2><nav aria-label="设置分类"><button id="skills-model-tab" type="button" aria-current="page" aria-controls="model-settings-form">模型</button><button id="skills-settings-open" type="button" aria-controls="skills-dialog">技能</button></nav><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭设置">×</button></header>
+      <header class="settings-header"><h2 id="model-settings-title">设置</h2><nav aria-label="设置分类"><button id="skills-model-tab" type="button" aria-current="page" aria-controls="model-settings-form">模型</button><button id="skills-settings-open" type="button" aria-controls="skills-dialog">技能</button></nav><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭设置"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
       <section id="skills-dialog" aria-label="技能设置" hidden>
       <div class="skills-layout">
         <aside class="skills-sidebar"><label class="skills-scope-label" for="skills-scope">技能范围</label><select id="skills-scope"><option value="global">全局</option><option value="project">当前项目</option></select><div class="skills-list-heading">已安装 <span id="skills-count">0</span></div><div id="skills-list"></div><button id="skills-add" class="button ghost" type="button">＋ 添加技能</button></aside>

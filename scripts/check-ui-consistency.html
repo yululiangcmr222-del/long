@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>UI consistency browser checks</title>
+<link rel="stylesheet" href="../examples/web/styles.css">
+<link rel="stylesheet" href="../examples/web/conversation-outline.css">
+<div class="app"><aside class="sidebar"></aside><section class="main"><header class="topbar"><div class="brand-text"><h1>Long</h1></div><button class="icon-button" aria-label="Menu">+</button></header><main class="messages"><article class="markdown">正文与长内容 <code>const result = true;</code></article><button class="button primary" id="normal">保存</button><button class="button" hidden id="hidden">隐藏</button></main><form class="composer"><div class="composer-inner"><textarea aria-label="消息"></textarea></div></form></section></div>
+<dialog id="model-settings-dialog" class="folder-dialog"><header class="settings-header"><h2>设置</h2></header><div class="settings-body"><button class="button primary" id="settings">保存</button><label>接口地址<input value="https://example.com/very/long/path" aria-label="接口地址"></label></div></dialog>
+<pre id="result" style="position:fixed;inset:0;z-index:999;white-space:pre-wrap;background:white;color:black"></pre>
+<script>
+window.addEventListener('load', () => {
+  const failures = [];
+  const check = (condition, message) => { if (!condition) failures.push(message); };
+  const style = selector => getComputedStyle(document.querySelector(selector));
+  const normal = style('#normal');
+  const settings = style('#settings');
+  check(normal.fontSize === settings.fontSize && normal.borderRadius === settings.borderRadius && normal.minHeight === settings.minHeight, 'Dialog and regular buttons must share typography, radius and minimum height');
+  check(parseFloat(style('.markdown').fontSize) <= 13 && parseFloat(style('.markdown').fontSize) >= 12, 'Chat body must be compact but readable');
+  check(parseFloat(style('.markdown code').fontSize) >= 11, 'Inline code must remain readable');
+  check(style('#hidden').display === 'none', 'Hidden controls must remain hidden');
+  check(style('body').zoom === '1', 'Density must not rely on global zoom');
+  check(document.documentElement.scrollWidth <= innerWidth, 'Main layout must not overflow horizontally');
+  document.querySelector('dialog').showModal();
+  check(document.querySelector('dialog').getBoundingClientRect().width <= innerWidth, 'Dialog must fit the viewport');
+  if (matchMedia('(pointer: coarse)').matches) check(parseFloat(style('.icon-button').minHeight) >= 36, 'Touch icon targets must remain usable');
+  document.querySelector('#result').textContent = JSON.stringify({ passed: failures.length === 0, viewport: innerWidth, failures });
+});
+</script>
