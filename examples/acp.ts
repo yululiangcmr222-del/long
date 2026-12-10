@@ -12,7 +12,9 @@ export async function runAcp() {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
   const post = async (route: string, body: object) => {
     const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`); });
-    if (!response.ok) throw new Error((await response.json()).error ?? `HTTP ${response.status}`);
+    // A stale cancel does not decide the outcome; the original chat stream does.
+    if (route === 'runs/cancel' && response.status === 409) await response.body?.cancel();
+    else if (!response.ok) throw new Error((await response.json()).error ?? `HTTP ${response.status}`);
     return response;
   };
   let closing = false, initialized = false;
@@ -61,7 +63,18 @@ export async function runAcp() {
           case 'tool-call': update({ sessionUpdate: 'tool_call', toolCallId: e.call.id, title: e.call.name, status: 'in_progress' }); break;
           case 'tool-result': update({ sessionUpdate: 'tool_call_update', toolCallId: e.result.call.id, status: e.result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: e.result.content } }] }); break;
           case 'error': error = e.detail; break;
-          case 'done': stopReason = e.result.aborted ? 'cancelled' : e.result.finishReason === 'length' ? 'max_tokens' : 'end_turn'; if (!e.result.aborted && e.result.error) error = e.result.error; break;
+          case 'done':
+            if (e.result.aborted) stopReason = 'cancelled';
+            else {
+              switch (e.result.finishReason) {
+                case 'length': stopReason = 'max_tokens'; break;
+                case 'max-steps': stopReason = 'max_turn_requests'; break;
+                case 'content-filter': stopReason = 'refusal'; break;
+                default: stopReason = 'end_turn';
+              }
+              if (e.result.error) error = e.result.error;
+            }
+            break;
         }
       }
       if (error || !stopReason) throw new Error(error ?? 'Run stream ended without completion');
