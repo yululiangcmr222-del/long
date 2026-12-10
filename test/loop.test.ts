@@ -340,7 +340,7 @@ describe('Agent: tool calling', () => {
     assert.equal(toolMessage.isError, true);
     assert.match(toolMessage.content, /timed out after 20ms/);
     assert.match(String(result.error), /工具「slow」超时或中断/);
-    assert.match(String(result.error), /已人工核查，允许继续/);
+    assert.match(String(result.error), /请核查后继续/);
     assert.equal(result.finishReason, 'error');
     assert.equal(provider.callCount, 1);
     assert.equal(agent.outcomeUnknown, true);

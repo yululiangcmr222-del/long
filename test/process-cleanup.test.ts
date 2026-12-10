@@ -163,6 +163,6 @@ test('cancellation settles an uncooperative tool even with runtime timeout disab
   assert.equal(agent.outcomeUnknown, true);
   assert.equal(writes, 0);
   assert.ok(result.messages.some(m => m.role === 'tool' && m.content.includes('did not settle')));
-  assert.match(String(result.error), /130\.0/);
+  assert.match(String(result.error), /工具「stubborn」超时或中断/);
   await assert.rejects(agent.runToCompletion('retry'), /outcome is unknown/);
 });

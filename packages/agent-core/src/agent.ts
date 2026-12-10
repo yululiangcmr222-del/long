@@ -370,8 +370,8 @@ export class Agent {
       if (this.unsafeOutcome) {
         finishReason = 'error';
         const uncertain = results.find((result) => result.outcomeUnknown);
-        const detail = uncertain ? `工具「${uncertain.call.name}」超时或中断（耗时 ${(uncertain.durationMs / 1000).toFixed(1)} 秒）` : '工具超时或中断';
-        error = new HarnessError(`${detail}，执行结果无法确认，已暂停以避免重复操作。请展开失败工具查看详情，核查进程及文件或外部操作后，点击“已人工核查，允许继续”；旧命令不会自动重跑。`);
+        const detail = uncertain ? `工具「${uncertain.call.name}」超时或中断` : '工具超时或中断';
+        error = new HarnessError(`${detail}，请核查后继续。`);
         yield { type: 'error', step, error };
         yield stepFinish('error');
         break;
