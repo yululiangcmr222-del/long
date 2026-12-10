@@ -11,13 +11,59 @@ function functionSource(name: string): string {
   return source.slice(start, end);
 }
 
+test('a worktree draft keeps text and images and cannot target retired history', () => {
+  const state = {workspaceId:'old',sessionId:null,workspaces:[{id:'next'},{id:'gone',unavailable:true}],sessionGroups:new Map(),collapsedWorkspaces:new Set()};
+  const input = {value:'draft',focus() {}};
+  const context = {state,dom:{input,currentProject:{}},readingImages:false,pendingImages:['image'],composerKey:'new:old',composerDrafts:new Map(), showStatus(){}, leaveCurrentView(){},clearAttachments(){throw Error('lost images');},restoreComposerDraft(){},storage:{set(){}},clearConversation(){},renderSessionList(){},setSidebarOpen(){}};
+  runInNewContext(`${functionSource('newSession')}\nnewSession('gone',true);`,context);
+  assert.equal(state.workspaceId,'old');
+  context.composerDrafts.set('new:next','another draft');
+  Object.assign(context,{confirm:()=>false});
+  runInNewContext(`${functionSource('newSession')}\nnewSession('next',true);`,context);
+  assert.equal(state.workspaceId,'old'); assert.equal(context.composerDrafts.get('new:next'),'another draft');
+  Object.assign(context,{confirm:()=>true});
+  runInNewContext(`${functionSource('newSession')}\nnewSession('next',true);`,context);
+  assert.equal(state.workspaceId,'next'); assert.equal(context.composerKey,'new:next'); assert.equal(input.value,'draft');
+});
+
+test('worktree selection is draft-only and management does not navigate', () => {
+  const body = functionSource('manageWorktrees');
+  assert.match(body,/selecting && state.sessionId/);
+  assert.match(body,/selecting && result.workspace/);
+  assert.match(body,/worktree-search/);
+  assert.match(body,/errorBox.textContent = error.message/);
+  const home = functionSource('renderHomeWorkspace');
+  assert.match(home,/menu.hidden = !!state.sessionId/);
+  assert.match(home,/newSession\(workspace.id,true\)/);
+});
+
 test('sidebar keeps one primary new-chat entry and project actions in menus', () => {
   const html = readFileSync(new URL('../examples/web/index.html', import.meta.url), 'utf8');
   assert.equal((html.match(/id="new-session"/g) ?? []).length, 1);
   assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId))"));
   const render = functionSource('renderSessionList');
-  assert.ok(render.includes("{ label: '新会话', disabled: state.creatingSession, action: () => newSession(workspace.id) }"));
+  assert.ok(render.includes("{ label: '新会话', disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) }"));
   assert.ok(!render.includes('project-new'));
+});
+
+test('unavailable project history disables removal without blocking registered projects', () => {
+  for (const unavailable of [true, false]) {
+    const node = (): any => ({ children: [], dataset: {}, classList: { add() {} },
+      append(...children: any[]) { this.children.push(...children); },
+      replaceChildren(...children: any[]) { this.children = children; }, addEventListener() {}, getAttribute() { return 'false'; } });
+    const workspace = { id: 'history', path: '/history', name: 'History', unavailable };
+    const menus: any[][] = [];
+    runInNewContext(`${functionSource('isLastAvailableWorkspace')}\n${functionSource('renderSessionList')}\nrenderSessionList();`, {
+      state: { workspaces: [workspace, { id: 'live', path: '/live', name: 'Live' }], workspaceId: 'live', sessions: [], sessionGroups: new Map(), collapsedWorkspaces: new Set(), creatingSession: false },
+      dom: { sessionSearch: { value: '' }, sessionCount: node(), sessionList: node() },
+      document: { getElementById: node, createElement: node }, renderHomeWorkspace() {},
+      rowMenu(_label: string, actions: any[]) { menus.push(actions); return node(); },
+    });
+    const [historyRemove, liveRemove] = menus.map(actions => actions.find(action => action.label === '移除'));
+    assert.ok(historyRemove && liveRemove, 'both workspace menus must contain a remove action');
+    assert.equal(Boolean(historyRemove.disabled), unavailable);
+    assert.equal(Boolean(liveRemove.disabled), unavailable);
+  }
 });
 
 test('busy changes update existing sidebar selection without rebuilding the list', () => {

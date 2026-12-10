@@ -52,6 +52,7 @@
             </div>
           </details>
           <section id="steering-queue" class="steering-queue" aria-label="Queued steering" aria-live="polite" hidden></section>
+          <p id="workspace-history-notice" role="status" hidden>原工作目录已不存在。对话记录已保留，请在可用工作区新建会话。</p>
           <div id="image-previews" class="image-previews" role="group" aria-label="待发送图片"></div>
           <div id="composer-inner" class="composer-inner">
             <div id="file-mentions" class="file-mentions" aria-label="选择工作区文件" hidden></div>
@@ -129,5 +130,11 @@
       <img alt="用户发送的图片" />
     </dialog>
     <script type="module" src="/app.js"></script>
-  </body>
+  <dialog id="worktree-dialog" class="folder-dialog" aria-labelledby="worktree-title">
+    <header class="settings-header"><h2 id="worktree-title">Git 工作区</h2><button type="button" class="icon-button" aria-label="关闭工作区窗口" onclick="this.closest('dialog').close()">×</button></header>
+    <div class="worktree-toolbar"><input id="worktree-search" type="search" placeholder="搜索分支或目录…" aria-label="搜索分支或目录" /><p id="worktree-feedback" role="status" aria-live="polite"></p></div>
+    <div id="worktree-options" aria-label="Git 工作区列表"></div>
+    <form id="worktree-form"><div class="worktree-create"><input id="worktree-branch" name="branch" placeholder="已有或新分支名" aria-label="已有或新分支名" required /><button class="button primary">创建工作区</button></div></form>
+  </dialog>
+</body>
 </html>

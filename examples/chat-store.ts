@@ -13,9 +13,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { checkoutIdentity } from './worktrees.ts';
 import type { Message, Usage } from '@long/ai';
 
 export interface WorkspaceInfo {
+  projectRoot?: string;
   id: string;
   /** Absolute, symlink-resolved path. */
   path: string;
@@ -137,6 +139,15 @@ export class WorkspaceRegistry {
   private readonly indexPath: string | undefined;
   private readonly roots = new Map<string, WorkspaceInfo>();
   private readonly unavailable = new Set<string>();
+  private readonly hidden = new Map<string, WorkspaceInfo>();
+  private readonly retired = new Map<string, WorkspaceInfo>();
+  private currentId(path: string): string {
+    let id = workspaceId(path);
+    while (this.retired.has(id)) id = workspaceId(id);
+    return id;
+  }
+  private readonly identities = new Map<string,string>();
+  private readonly projects = new Map<string,string>();
   private changes: Promise<unknown> = Promise.resolve();
 
   private change<T>(action: () => Promise<T>): Promise<T> {
@@ -170,8 +181,59 @@ export class WorkspaceRegistry {
     return [...this.roots.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  async rememberProject(path: string, root: string): Promise<void> {
+    if (this.projects.get(path) === root) return;
+    await this.change(async () => {
+      if (this.projects.get(path) === root || !this.roots.has(this.currentId(path))) return;
+      const previous = this.projects.get(path);
+      this.projects.set(path, root);
+      try { await this.persist(); }
+      catch (error) { if (previous === undefined) this.projects.delete(path); else this.projects.set(path,previous); throw error; }
+    });
+  }
+
+  private unavailableRoots(): WorkspaceInfo[] {
+    return [...this.unavailable].map(path => ({ id: this.currentId(path), path, name: basename(path), projectRoot: this.projects.get(path) }));
+  }
+
+  historyRoots(): WorkspaceInfo[] {
+    return [...this.retired.values(), ...this.unavailableRoots().filter(w => !this.roots.has(w.id))];
+  }
+
+  async retireCheckouts(matches: (path:string) => boolean, remove: () => Promise<void>): Promise<void> {
+    await this.change(async () => {
+      const affected = [...this.list(), ...this.hidden.values(), ...this.unavailableRoots()].filter(w => matches(w.path));
+      const previouslyUnavailable = new Set(this.unavailable);
+      const previouslyHidden = new Set(this.hidden.keys());
+      for (const w of affected) {
+        this.retired.set(w.id, {...w, projectRoot:this.projects.get(w.path)});
+        this.roots.delete(w.id);
+        this.hidden.delete(w.id);
+        this.unavailable.delete(w.path);
+      }
+      // Save the history identities before deleting any files. A crash must fail closed.
+      try { await this.persist(); await remove(); }
+      catch (error) {
+        for (const w of affected) {
+          this.retired.delete(w.id);
+          if (previouslyUnavailable.has(w.path)) this.unavailable.add(w.path);
+          else (previouslyHidden.has(w.id) ? this.hidden : this.roots).set(w.id,w);
+        }
+        await this.persist();
+        throw error;
+      }
+    });
+  }
+
   get(id: string): WorkspaceInfo | undefined {
     return this.roots.get(id);
+  }
+
+  async available(id: string): Promise<boolean> {
+    const w = this.get(id);
+    if (!w || !(await stat(w.path).catch(() => undefined))?.isDirectory()) return false;
+    const expected = this.identities.get(id);
+    return !expected || await checkoutIdentity(w.path).catch(() => undefined) === expected;
   }
 
   /** Register a directory (must exist). Returns the existing entry when known. */
@@ -182,11 +244,24 @@ export class WorkspaceRegistry {
     if (!info.isDirectory()) throw new Error(`不是目录：${absolute}`);
 
     const real = await realpath(absolute);
-    const id = workspaceId(real);
+    const previousId = this.currentId(real);
+    let id = previousId;
+    const expected = this.identities.get(id);
+    // Restoring the registry must never silently accept a replacement checkout.
+    const identity = expected && options.persist === false ? expected : await checkoutIdentity(real, true);
+    const previousHidden = this.hidden.get(id);
+    if (expected && expected !== identity) {
+      const old = this.roots.get(id) ?? previousHidden ?? {id, path:real, name:basename(real)};
+      if (old.path !== real) throw new Error(`工作区 ID 冲突：${real}`);
+      this.retired.set(id, {...old, projectRoot:this.projects.get(real)});
+      this.roots.delete(id);
+      this.hidden.delete(id);
+      id = this.currentId(real);
+    }
     const existing = this.roots.get(id);
     if (existing !== undefined) {
       if (existing.path !== real) throw new Error(`工作区 ID 冲突：${real} 与 ${existing.path}。请重命名其中一个目录。`);
-      return existing;
+      if (expected || !identity) return existing;
     }
     for (const path of this.unavailable) {
       if (workspaceId(path) === id && path !== real) throw new Error(`工作区 ID 与已保存目录冲突：${path}`);
@@ -194,7 +269,15 @@ export class WorkspaceRegistry {
 
     const workspace: WorkspaceInfo = { id, path: real, name: basename(real) || real };
     this.roots.set(id, workspace);
-    if (options.persist !== false) await this.persist();
+    if (identity) this.identities.set(id, identity);
+    this.hidden.delete(id);
+    try { if (options.persist !== false) await this.persist(); }
+    catch (error) {
+      if (id !== previousId) this.retired.delete(previousId);
+      if (!expected || id !== previousId) this.identities.delete(id);
+      if (previousHidden) this.hidden.set(previousId, previousHidden);
+      throw error;
+    }
     this.unavailable.delete(real);
     return workspace;
     });
@@ -203,10 +286,12 @@ export class WorkspaceRegistry {
   /** Drop a workspace from the index (session files on disk are kept). */
   async remove(id: string): Promise<'missing' | 'last' | 'removed'> {
     return this.change(async () => {
-      if (!this.roots.has(id)) return 'missing';
-      if (this.roots.size === 1) return 'last';
+      if (!await this.available(id)) return 'missing';
+      const others = [...this.roots.keys()].filter(other => other !== id);
+      if (!(await Promise.all(others.map(other => this.available(other)))).some(Boolean)) return 'last';
+      this.hidden.set(id, this.roots.get(id)!);
       this.roots.delete(id);
-      await this.persist();
+      try { await this.persist(); } catch (error) { this.hidden.delete(id); throw error; }
       return 'removed';
     });
   }
@@ -221,9 +306,24 @@ export class WorkspaceRegistry {
       throw new Error('无法读取工作区索引；原文件已保留。', { cause: error });
     }
     if (!Array.isArray(parsed)) throw new Error('工作区索引不是数组；原文件已保留。');
-    return parsed.map((entry, index) => {
+    return parsed.flatMap((entry, index) => {
       const path = typeof entry === 'string' ? entry : asRecord(entry)?.['path'];
       if (typeof path !== 'string' || !path.trim()) throw new Error(`工作区索引第 ${index + 1} 项缺少有效路径；原文件已保留。`);
+      const project = asRecord(entry)?.['projectRoot'];
+      const retiredId = asRecord(entry)?.['retiredId'];
+      if (typeof retiredId === 'string') {
+        this.retired.set(retiredId,{path,id:retiredId,name:basename(path),...(typeof project === 'string' ? {projectRoot:project} : {})});
+        return [];
+      }
+      if (typeof project === 'string') this.projects.set(path, project);
+      const identity = asRecord(entry)?.['checkoutIdentity'];
+      const ownerId = asRecord(entry)?.['ownerId'];
+      if (typeof identity === 'string' && typeof ownerId === 'string') this.identities.set(ownerId, identity);
+      const hiddenId = asRecord(entry)?.['hiddenId'];
+      if (typeof hiddenId === 'string') {
+        this.hidden.set(hiddenId,{id:hiddenId,path,name:basename(path)});
+        return [];
+      }
       return path;
     });
   }
@@ -233,7 +333,10 @@ export class WorkspaceRegistry {
     await mkdir(join(this.indexPath, '..'), { recursive: true });
     const temporary = `${this.indexPath}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporary, JSON.stringify([...new Set([...this.list().map(workspace => workspace.path), ...this.unavailable])], null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      const ownership = (id: string) => this.identities.has(id) ? {ownerId:id, checkoutIdentity:this.identities.get(id)} : {};
+      const active = [...new Set([...this.list().map(w => w.path), ...this.unavailable])].map(path => this.projects.has(path) || this.identities.has(this.currentId(path)) ? {path, projectRoot:this.projects.get(path), ...ownership(this.currentId(path))} : path);
+      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot}));
+      await writeFile(temporary, JSON.stringify([...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))], null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporary, this.indexPath);
     } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   }

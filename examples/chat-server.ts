@@ -30,7 +30,8 @@ import { mkdir, readdir, realpath, stat, readFile, writeFile, rename, rm } from 
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { addTree, listTrees, removeTree } from './worktrees.ts';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Agent } from '@long/agent-core';
 import type { AgentEvent, ToolDefinition } from '@long/agent-core';
@@ -164,6 +165,15 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     defaultModel: initialModel,
   } : undefined);
   const settingsToken = randomUUID();
+  let removingTree = false;
+  async function describeWorkspace(w: WorkspaceInfo, knownRoot?: string) {
+    if (!await registry.available(w.id)) return {...w, unavailable:true};
+    if (!allowShell) return w;
+    const root = knownRoot ?? (await listTrees(w.path).catch(() => []))[0]?.path;
+    if (!root) return w;
+    await registry.rememberProject(w.path, root);
+    return {...w, projectRoot:root, projectName:basename(root)};
+  }
   const skillManager = new SkillManager();
   let settingsSaving = false;
   const releaseDirectory = lockDataDirectory(dataDir);
@@ -229,6 +239,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let models = parseModelList(options.models ?? process.env['HARNESS_MODELS'], model);
   const isKnownModel = (candidate: string): boolean => candidate !== '' && (models.includes(candidate) || (options.provider === undefined && settings.resolve(candidate) !== undefined));
   function startConflict(session: SessionRecord) {
+    if (removingTree) return { error: '工作区移除中，请稍后再试。' };
     if (session.archivedAt) return { error: '请先恢复已归档的会话。' };
     if (!registry.get(session.workspaceId)) return { error: 'workspace not found.' };
     if (settingsSaving) return { error: '配置正在保存或会话正在运行。' };
@@ -407,6 +418,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
         const project = url.searchParams.get('scope') === 'project';
         if (project && !workspace) { sendJson(response, 400, { error: '请选择有效项目。' }); return; }
+        if (project && !await registry.available(workspace!.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
         const root = project ? join(workspace!.path, '.long', 'skills') : process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills');
         if (request.method === 'GET') {
           if (url.searchParams.has('name')) { sendJson(response, 200, await skillManager.content(root, url.searchParams.get('name')!)); return; }
@@ -418,7 +430,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (restrictedMode) { sendJson(response, 403, { error: '受限模式不支持技能管理。' }); return; }
         const body = await readJsonBody(request);
         await skillManager.mutate(root, String(body?.['action'] ?? ''), String(body?.['source'] ?? ''), typeof body?.['name'] === 'string' ? body['name'] : undefined,
-          (project ? [workspace!] : registry.list()).map(item => ({ user: process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills'), workspace: item.path })));
+          (project ? [workspace!] : (await Promise.all(registry.list().map(async w => await registry.available(w.id) ? w : undefined))).filter(w => w !== undefined)).map(item => ({ user: process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills'), workspace: item.path })));
         sendJson(response, 200, { ok: true });
       } catch (error) { sendJson(response, 400, { error: errorText(error) }); }
       return;
@@ -548,6 +560,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       await ready;
       const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
       if (!workspace) { sendJson(response, 404, { error: '工作区不存在。' }); return; }
+      if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
       try {
         const root = await realpath(workspace.path);
         const target = await realpath(resolve(root, url.searchParams.get('path') || '.'));
@@ -567,10 +580,51 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       return;
     }
 
+    if (path === '/api/worktrees') {
+      const host = request.headers.host ?? '';
+      if (!allowShell || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) || request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== `http://${host}`)) {
+        sendJson(response, 403, {error:'仅允许已开启命令执行的本地同源请求。'}); return;
+      }
+      const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
+      if (!workspace) { sendJson(response,404,{error:'工作区不可用。'}); return; }
+      if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+      try {
+        const trees = await listTrees(workspace.path);
+        if (request.method === 'GET') { response.setHeader('cache-control','no-store'); sendJson(response,200,{trees:trees.filter(t=>!t.missing),token:settingsToken}); return; }
+        if (request.method !== 'POST' || request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0] !== 'application/json') { sendJson(response,403,{error:'请求无效。'}); return; }
+        const body = await readJsonBody(request);
+        if (body?.['action'] === 'create' && typeof body['branch'] === 'string') {
+          const target = await addTree(workspace.path,body['branch']);
+          sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target), trees[0]!.path)}); return;
+        }
+        const target = trees.find(t=>!t.missing && t.path === body?.['path']);
+        if (!target) throw new Error('工作区不属于当前仓库。');
+        if (body?.['action'] === 'select') { sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target.path), trees[0]!.path)}); return; }
+        if (body?.['action'] !== 'remove' || removingTree) throw new Error('无法执行工作区操作。');
+        removingTree = true;
+        try {
+          const inside = (p:string) => { const r=relative(target.path,p); return r === '' || (!r.startsWith('..'+sep) && r !== '..' && !isAbsolute(r)); };
+          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw new Error('有运行或待恢复任务，不能移除。');
+          await registry.rememberProject(target.path, trees[0]!.path);
+          const affected = registry.list().filter(w => inside(w.path));
+          await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true));
+          for (const w of affected) toolsByWorkspace.delete(w.id);
+          sendJson(response,200,{ok:true}); return;
+        } finally { removingTree=false; }
+      } catch(error) { sendJson(response,400,{error:errorText(error)}); return; }
+    }
+
     if (path === '/api/workspaces') {
       if (request.method === 'GET') {
         await ready;
-        sendJson(response, 200, { workspaces: registry.list() });
+        const workspaces = await Promise.all(registry.list().map(w => describeWorkspace(w)));
+        const history = registry.historyRoots().map(w => {
+          const pool = dirname(w.path);
+          const inferred = pool.endsWith('-worktrees') ? pool.slice(0,-'-worktrees'.length) : undefined;
+          const projectRoot = w.projectRoot ?? workspaces.find(root => root.path === inferred)?.path;
+          return {...w, unavailable:true, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
+        });
+        sendJson(response, 200, { workspaces: [...workspaces,...history] });
         return;
       }
       if (request.method === 'POST') {
@@ -581,7 +635,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           return;
         }
         try {
-          const workspace = await registry.add(target.trim());
+          const workspace = await describeWorkspace(await registry.add(target.trim()));
           sendJson(response, 200, { workspace });
         } catch (error) {
           sendJson(response, 400, { error: errorText(error) });
@@ -631,7 +685,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           if ((all || preview.workspaceId === workspaceId) && !sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
         }
         const archived = url.searchParams.get('includeArchived') === 'true';
-        const visible = sessions.filter(s => (!all || registry.get(s.workspaceId)) && (archived || !s.archivedAt));
+        const visible = sessions.filter(s => (!all || registry.get(s.workspaceId) || registry.historyRoots().some(w=>w.id===s.workspaceId)) && (archived || !s.archivedAt));
         sendJson(response, 200, { unreadable, sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }
@@ -641,6 +695,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (registry.get(workspaceId) === undefined) {
           sendJson(response, 404, { error: 'workspace not found.' });
           return;
+        }
+        if (!await registry.available(workspaceId)) {
+          sendJson(response, 409, {error:'工作目录已不存在或已更换，请重新选择工作区。'}); return;
         }
         const title = typeof body?.['title'] === 'string' && body['title'] !== '' ? body['title'] : '新对话';
         const requestedModel = typeof body?.['model'] === 'string' ? body['model'].trim() : '';
@@ -731,6 +788,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const workspace = registry.get(typeof body?.['workspaceId'] === 'string' ? body['workspaceId'] : '');
       if (!workspace) { sendJson(response, 400, { error: '无效工作区。' }); return; }
       try {
+        if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
         const file = await saveUpload(workspace.path, body?.['name'], body?.['data']);
         sendJson(response, 201, { path: file });
       } catch (error) { sendJson(response, 400, { error: errorText(error) }); }
@@ -784,7 +842,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         };
         const historyRevision = createHash('sha256')
           .update(JSON.stringify([snapshot.messages, snapshot.runs, record.model])).digest('hex');
-        sendJson(response, 200, { ...snapshot, historyRevision, contextBudget: await contextBudgetFor(record) });
+        const workspaceUnavailable = !await registry.available(record.workspaceId);
+        sendJson(response, 200, { ...snapshot, workspaceUnavailable, historyRevision, contextBudget: workspaceUnavailable ? null : await contextBudgetFor(record) });
         return;
       }
       if (request.method === 'PATCH') {
@@ -906,6 +965,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       return;
     }
 
+    if (!await registry.available(workspace.id)) {
+      sendJson(response, 409, {error:'工作目录不可用，不能继续执行。'}); return;
+    }
     let projectContext = '';
     try {
       projectContext = await projectContextFor(workspace);
@@ -919,6 +981,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!session) {
         sendJson(response, 404, { error: 'session not found.' }); return;
       }
+      if (!await registry.available(session.workspaceId)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
       const conflict = startConflict(session);
       if (conflict) { sendJson(response, 409, conflict); return; }
       if (body['cancelOnDisconnect'] === true && response.destroyed) return;

@@ -70,6 +70,32 @@ describe('WorkspaceRegistry', () => {
     }
   });
 
+  test('retiring a restored but unregistered checkout preserves read-only history across restart', async () => {
+    const dir = mkdtempSync(join(dataDir, 'retire-'));
+    const path = join(realpathSync.native(dir), 'checkout');
+    const index = join(dir, 'workspaces.json');
+    await writeFile(index, JSON.stringify([{ path, projectRoot: sandbox }]));
+    const registry = new WorkspaceRegistry(dir);
+    await registry.load([]);
+    const old = registry.historyRoots()[0];
+    assert.ok(old);
+    const saved = await readFile(index, 'utf8');
+    mkdirSync(path);
+    const matches = (candidate: string) => candidate === path;
+    await assert.rejects(registry.retireCheckouts(matches, async () => { throw Error('dirty'); }), /dirty/);
+    assert.deepEqual(registry.historyRoots(), [old]);
+    assert.equal(registry.get(old.id), undefined);
+    assert.equal(await readFile(index, 'utf8'), saved);
+    await registry.retireCheckouts(matches, async () => { rmSync(path, { recursive: true }); });
+    mkdirSync(path);
+    const restarted = new WorkspaceRegistry(dir);
+    await restarted.load([]);
+    assert.equal(restarted.get(old.id), undefined, 'recreated path must not reactivate retired history');
+    const fresh = await restarted.add(path);
+    assert.notEqual(fresh.id, old.id);
+    assert.deepEqual(restarted.historyRoots(), [old]);
+  });
+
   test('reports the malformed index entry without rewriting valid siblings', async () => {
     const dir = mkdtempSync(join(dataDir, 'mixed-'));
     const file = join(dir, 'workspaces.json');

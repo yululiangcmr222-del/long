@@ -31,9 +31,9 @@ interface RunningServer {
 
 const temporaryDirs: string[] = [];
 
-async function startServer(overrides: { models?: string[]; restrictedMode?: boolean; system?: string } = {}): Promise<RunningServer> {
-  const dataDir = mkdtempSync(join(tmpdir(), 'harness-chat-'));
-  temporaryDirs.push(dataDir);
+async function startServer(overrides: { models?: string[]; restrictedMode?: boolean; system?: string } = {}, existingDir?: string): Promise<RunningServer> {
+  const dataDir = existingDir ?? mkdtempSync(join(tmpdir(), 'harness-chat-'));
+  if (!existingDir) temporaryDirs.push(dataDir);
   const provider = echoProvider();
   const server = createChatServer({
     provider,
@@ -67,6 +67,82 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
+
+test('worktree API selects a real checkout, preserves session ownership and retains removed history', async () => {
+  const server = await startServer();
+  try {
+    const {workspaces} = await (await fetch(server.baseUrl+'/api/workspaces')).json();
+    const root = workspaces[0];
+    const git = (...args:string[]) => promisify(execFile)('git',['-C',root.path,...args]);
+    await git('init','-q'); await git('-c','user.name=test','-c','user.email=test@example.org','commit','--allow-empty','-qm','base');
+    const endpoint = server.baseUrl+'/api/worktrees?workspaceId='+root.id;
+    const outside = join(server.dataDir,'legacy-checkout');
+    await git('worktree','add','-b','legacy',outside);
+    const registration = await (await api(server.baseUrl,'POST','/api/workspaces',{path:outside})).json();
+    assert.equal(registration.workspace.projectRoot,root.path);
+    const {token} = await (await fetch(endpoint)).json();
+    const post = (body:unknown) => fetch(endpoint,{method:'POST',headers:{'content-type':'application/json','x-long-settings-token':token},body:JSON.stringify(body)});
+    const {workspace} = await (await post({action:'create',branch:'topic'})).json();
+    const {session} = await (await api(server.baseUrl,'POST','/api/sessions',{workspaceId:workspace.id})).json();
+    assert.equal(session.workspaceId,workspace.id);
+    assert.equal((await post({action:'remove',path:root.path})).status,400);
+    assert.equal((await api(server.baseUrl,'DELETE','/api/workspaces/'+workspace.id)).status,200);
+    assert.equal((await post({action:'remove',path:workspace.path})).status,200);
+    assert.equal((await fetch(server.baseUrl+'/api/sessions/'+session.id)).status,200);
+    assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'test'})).status,409);
+    const history = await (await fetch(server.baseUrl+'/api/sessions?scope=registered')).json();
+    assert.ok(history.sessions.some((s:{id:string})=>s.id===session.id));
+    const replacement = await (await post({action:'create',branch:'topic'})).json();
+    assert.equal(replacement.workspace.path, workspace.path);
+    assert.notEqual(replacement.workspace.id, workspace.id);
+    assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'must not run'})).status,409);
+    assert.equal((await post({action:'remove',path:outside})).status,200);
+    const moved = replacement.workspace.path + '-moved';
+    const created = await (await api(server.baseUrl,'POST','/api/sessions',{workspaceId:replacement.workspace.id})).json();
+    await rename(replacement.workspace.path, moved);
+    try {
+      assert.equal((await api(server.baseUrl,'POST','/api/sessions',{workspaceId:replacement.workspace.id})).status,409);
+      const detail = await (await fetch(server.baseUrl+'/api/sessions/'+created.session.id)).json();
+      assert.equal(detail.workspaceUnavailable, true);
+      assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:created.session.id,message:'no directory'})).status,409);
+    } finally { await rename(moved, replacement.workspace.path); }
+    const {WorkspaceRegistry} = await import('../examples/chat-store.ts');
+    const reloaded = new WorkspaceRegistry(server.dataDir);
+    await reloaded.load([]);
+    assert.equal(reloaded.get(workspace.id), undefined);
+    assert.equal(reloaded.get(replacement.workspace.id)?.path, workspace.path);
+    assert.equal(reloaded.historyRoots().find(w=>w.path===outside)?.projectRoot,root.path);
+    await server.close();
+    const restarted = await startServer({},server.dataDir);
+    try {
+      assert.equal((await fetch(restarted.baseUrl+'/api/sessions/'+session.id)).status,200);
+      assert.equal((await api(restarted.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'old'})).status,409);
+      const fresh = await (await api(restarted.baseUrl,'POST','/api/sessions',{workspaceId:replacement.workspace.id})).json();
+      const response = await api(restarted.baseUrl,'POST','/api/chat',{sessionId:fresh.session.id,message:'fresh'});
+      assert.equal(response.status,200); assert.match(await response.text(),/echo: fresh/);
+      await git('-C', replacement.workspace.path, 'switch', '-c', 'normal-switch');
+      const detail = () => fetch(restarted.baseUrl+'/api/sessions/'+fresh.session.id).then(r=>r.json());
+      assert.equal((await detail()).workspaceUnavailable, false);
+      await git('worktree','remove',replacement.workspace.path);
+      await git('worktree','add',replacement.workspace.path,'topic');
+      assert.equal((await detail()).workspaceUnavailable,true);
+      assert.equal((await api(restarted.baseUrl,'POST','/api/chat',{sessionId:fresh.session.id,message:'wrong checkout'})).status,409);
+      const stale = replacement.workspace.id;
+      const listing = await (await fetch(restarted.baseUrl+'/api/workspaces')).json();
+      assert.equal(listing.workspaces.find((w:{id:string})=>w.id===stale)?.unavailable,true);
+      for (const route of ['/api/worktrees','/api/workspace-files','/api/skills?scope=project']) {
+        const query = route.includes('?') ? '&' : '?';
+        assert.equal((await fetch(`${restarted.baseUrl}${route}${query}workspaceId=${stale}`)).status,409,route);
+      }
+      assert.equal((await api(restarted.baseUrl,'POST','/api/uploads',{workspaceId:stale,name:'test.txt',data:'eA=='})).status,409);
+      assert.equal((await api(restarted.baseUrl,'DELETE','/api/workspaces/'+root.id)).status,400);
+      const added = await (await api(restarted.baseUrl,'POST','/api/workspaces',{path:replacement.workspace.path})).json();
+      assert.notEqual(added.workspace.id,replacement.workspace.id);
+      assert.equal((await detail()).workspaceUnavailable,true);
+      assert.equal((await api(restarted.baseUrl,'POST','/api/sessions',{workspaceId:added.workspace.id})).status,200);
+    } finally { await restarted.close(); }
+  } finally { await server.close(); }
+});
 
 test('model requests include goal-completeness guidance unless the system prompt is overridden', async () => {
   for (const system of [undefined, 'Custom system instructions.']) {

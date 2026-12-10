@@ -16,7 +16,7 @@ function setup() {
       if (!elements.has(id)) elements.set(id, element());
       return elements.get(id);
     } },
-    state: { busy: false }, dom: { input: { value: '' }, send: { disabled: true } },
+    state: { busy: false, workspaces: [] }, dom: { input: { value: '' }, send: { disabled: true } },
     showStatus() {},
     FileReader: class { result = 'data:image/png;base64,AAAA'; onload?: () => void;
       readAsDataURL() { readers.push(this); }
@@ -37,6 +37,19 @@ test('attachments render separate remove controls and permit image-only send', (
   tile.children[1].onclick();
   assert.equal(run('pendingImages.length'), 0);
   assert.equal(run('dom.send.disabled'), true);
+});
+
+test('missing working directory shows history notice and blocks uploads only for its session', async () => {
+  const { run, elements, readers } = setup();
+  run("state.sessionId = 'old'; state.unavailableSessionId = 'old'; state.workspaceId = 'w'; dom.input.value = 'draft'; renderImagePreviews()");
+  assert.equal(run('dom.input.readOnly'), true);
+  assert.equal(elements.get('workspace-history-notice').hidden, false);
+  assert.equal(run('dom.send.disabled'), true);
+  await run("addImages([{size:10,type:'image/png'}])");
+  assert.equal(readers.length, 0);
+  run("state.sessionId = 'next'; renderImagePreviews()");
+  assert.equal(run('dom.input.readOnly'), false);
+  assert.equal(elements.get('workspace-history-notice').hidden, true);
 });
 
 test('switching context discards in-flight image reads', async () => {

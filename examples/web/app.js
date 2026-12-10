@@ -58,6 +58,7 @@ const state = {
   creatingSession: false,
   sessionsRequest: 0,
   sessionId: null,
+  unavailableSessionId: null,
   sessionRequest: 0,
   loadingSession: false,
   sessionSyncFailed: false,
@@ -304,9 +305,9 @@ async function addWorkspace(path) {
       method: 'POST',
       body: JSON.stringify({ path: trimmed }),
     });
-    if (!state.workspaces.some((entry) => entry.id === workspace.id)) {
-      state.workspaces.push(workspace);
-    }
+    const index = state.workspaces.findIndex(entry => entry.id === workspace.id);
+    if (index === -1) state.workspaces.push(workspace);
+    else state.workspaces[index] = workspace;
     document.getElementById('folder-dialog').close();
     setSidebarOpen(false);
     await switchWorkspace(workspace.id);
@@ -315,10 +316,14 @@ async function addWorkspace(path) {
   }
 }
 
+function isLastAvailableWorkspace() {
+  return state.workspaces.filter(w => !w.unavailable).length <= 1;
+}
+
 async function removeWorkspace(workspaceId) {
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
   if (workspace === undefined) return;
-  if (state.workspaces.length <= 1) {
+  if (isLastAvailableWorkspace()) {
     showStatus('至少保留一个工作区。', true);
     return;
   }
@@ -394,12 +399,17 @@ async function loadSessions() {
   }
 }
 
-function newSession(workspaceId) {
+function newSession(workspaceId, carryDraft = false) {
   if (state.creatingSession) return;
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
-  if (!workspace) { showStatus('请先添加项目目录。', true); return; }
+  if (!workspace || workspace.unavailable) { showStatus('请选择可用的工作区。', true); return; }
+  const carry = carryDraft && !state.sessionId && (dom.input.value || pendingImages.length);
+  if (carry && workspaceId !== state.workspaceId && composerDrafts.has(`new:${workspaceId}`) &&
+      !confirm('目标工作区已有未发送草稿。用当前草稿替换它？取消将保留两份草稿并留在当前工作区。')) return;
+  if (carryDraft && readingImages) { showStatus('请等待附件读取完成再切换。',true); return; }
   leaveCurrentView();
-  clearAttachments();
+  if (carry) { composerDrafts.delete(composerKey); composerKey = `new:${workspaceId}`; }
+  else clearAttachments();
   state.workspaceId = workspaceId;
   state.sessions = state.sessionGroups.get(workspaceId) ?? [];
   state.sessionId = null;
@@ -536,6 +546,7 @@ async function openSession(sessionId, options = {}) {
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
     if (!isCurrent()) return;
+    state.unavailableSessionId = data.workspaceUnavailable ? sessionId : null;
     setArchivedView(Boolean(data.session.archivedAt));
     restoreComposerDraft();
     state.loadingSession = false;
@@ -716,9 +727,10 @@ function renderHomeWorkspace() {
   const menu = document.getElementById('home-workspace-menu');
   const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
   document.getElementById('home-workspace-name').textContent = current?.name ?? '选择目录';
+  menu.hidden = !!state.sessionId;
   menu.querySelector('summary').title = current?.path ?? '选择任务工作目录';
   const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
-  const items = state.workspaces.filter((workspace) => `${workspace.name} ${workspace.path}`.toLocaleLowerCase().includes(query));
+  const items = state.workspaces.filter((workspace) => !workspace.unavailable && `${workspace.name} ${workspace.path}`.toLocaleLowerCase().includes(query));
   const list = document.getElementById('home-workspace-list');
   list.replaceChildren(...items.map((workspace) => {
     const button = document.createElement('button');
@@ -730,11 +742,111 @@ function renderHomeWorkspace() {
     button.addEventListener('click', () => {
       if (state.busy || state.creatingSession) return;
       menu.open = false;
-      newSession(workspace.id);
+      if (state.sessionId) return;
+      newSession(workspace.id,true);
     });
     return button;
   }));
   if (!items.length) list.textContent = '没有匹配的目录';
+  if (current?.projectRoot && !current.unavailable) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = '选择 Git 分支 / 工作区…';
+    button.onclick = () => { menu.open = false; void manageWorktrees(current,true); };
+    list.prepend(button);
+  }
+}
+
+async function manageWorktrees(workspace, selecting = false) {
+  if (selecting && state.sessionId) return;
+  if (state.creatingSession || readingImages) { showStatus('请等待当前操作完成。',true); return; }
+  const dialog = document.getElementById('worktree-dialog');
+  const endpoint = `/api/worktrees?workspaceId=${encodeURIComponent(workspace.id)}`;
+  const errorBox = document.getElementById('worktree-feedback');
+  const search = document.getElementById('worktree-search');
+  const form = document.getElementById('worktree-form');
+  let pending = false;
+  const cancel = event => { if (pending) event.preventDefault(); };
+  const isCurrent = () => dialog.open && dialog.oncancel === cancel;
+  form.onsubmit = null;
+  search.oninput = null;
+  errorBox.textContent = '正在加载…'; search.value = ''; form.reset();
+  document.getElementById('worktree-title').textContent = selecting ? '选择 Git 工作区' : '管理 Git 工作区';
+  document.getElementById('worktree-options').replaceChildren();
+  for (const control of form.elements) control.disabled = true;
+  if (!dialog.open) dialog.showModal();
+  dialog.oncancel = cancel;
+  try {
+    let { trees, token } = await api(endpoint);
+    if (!isCurrent()) return;
+    const post = body => api(endpoint, {method:'POST', headers:{'x-long-settings-token':token}, body:JSON.stringify(body)});
+    const perform = async body => {
+      if (!isCurrent() || pending || (selecting && state.sessionId)) return;
+      pending = true;
+      errorBox.textContent = '正在处理，请稍候…';
+      for (const control of dialog.querySelectorAll('button,input')) control.disabled = true;
+      try {
+        let result;
+        try { result = await post(body); } catch (error) {
+          if (!isCurrent() || body.action !== 'remove' || !/contains modified or untracked files|is dirty|containing submodules|包含被 Git 忽略的本地文件/i.test(error.message) || !confirm(`强制移除 ${body.path}？未提交、未跟踪和被 Git 忽略的文件（如 .env）可能永久丢失。`)) throw error;
+          result = await post({...body,force:true});
+        }
+        if (!isCurrent()) return;
+        const { workspaces } = await api('/api/workspaces');
+        if (!isCurrent()) return;
+        state.workspaces = workspaces;
+        if (selecting && result.workspace) {
+          newSession(result.workspace.id,true);
+          if (state.workspaceId === result.workspace.id) dialog.close();
+        }
+        renderSessionList(); renderImagePreviews();
+        if (!isCurrent()) return;
+        if (!workspaces.some(w => w.id === workspace.id && !w.unavailable)) {
+          dialog.close();
+          showStatus('工作区已移除，分支和历史保留。');
+          return;
+        }
+        ({trees} = await api(endpoint));
+        if (!isCurrent()) return;
+        form.reset(); render();
+        errorBox.textContent = body.action === 'remove' ? '工作区已移除，分支和历史保留。' : '操作完成。';
+      } catch (error) { if (isCurrent()) errorBox.textContent = error.message; }
+      finally {
+        pending = false;
+        if (dialog.oncancel === cancel) {
+          for (const control of dialog.querySelectorAll('button,input')) control.disabled = false;
+        }
+      }
+    };
+    const list = document.getElementById('worktree-options');
+    const render = () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    const matches = trees.filter(tree => `${tree.branch ?? ''} ${tree.path}`.toLocaleLowerCase().includes(query));
+    list.replaceChildren(...matches.map(tree => {
+      const row=document.createElement('div'); row.className='worktree-row';
+      const info=document.createElement('div'); info.className='worktree-info';
+      const branch=document.createElement('strong'); branch.textContent=tree.branch ?? '分离 HEAD';
+      const status=document.createElement('span'); status.className='worktree-status';
+      const current=state.workspaces.find(w=>w.id===state.workspaceId)?.path===tree.path;
+      status.textContent=[current && '当前',tree.main && '主工作区',tree.locked && '已锁定'].filter(Boolean).join(' · ');
+      const path=document.createElement('span'); path.className='worktree-path'; path.textContent=tree.path; path.title=tree.path;
+      info.append(branch,status,path); row.append(info);
+      if (selecting) {
+        const select=document.createElement('button'); select.className='button'; select.textContent=current ? '使用当前' : '选择';
+        select.setAttribute('aria-label',`选择 ${tree.branch ?? tree.path}`);
+        select.onclick=()=>void perform({action:'select',path:tree.path}); row.append(select);
+      }
+      if (!selecting && !tree.main && !tree.locked) {
+        const remove=document.createElement('button'); remove.className='button worktree-remove'; remove.textContent='移除'; remove.setAttribute('aria-label',`移除 ${tree.branch ?? tree.path}`);
+        remove.onclick=()=>{ if(confirm(`移除工作目录 ${tree.path}？分支和对话保留。`)) void perform({action:'remove',path:tree.path}); }; row.append(remove);
+      }
+      return row;
+    }));
+    if (!matches.length) list.textContent='没有匹配的工作区';
+    };
+    search.oninput = render; render(); errorBox.textContent=''; search.focus();
+    for (const control of form.elements) control.disabled = false;
+    form.onsubmit=e=>{e.preventDefault(); const branch=new FormData(form).get('branch'); void perform({action:'create',branch});};
+  } catch (error) { if (isCurrent()) errorBox.textContent = error.message; }
 }
 
 function renderSessionList() {
@@ -800,8 +912,15 @@ function renderSessionList() {
       return item;
     }),
   );
-  for (const workspace of state.workspaces) {
-    const rows = [...dom.sessionList.children].filter((row) => row.dataset.workspaceId === workspace.id);
+  const projects = new Map();
+  for (const w of state.workspaces) {
+    const key=w.projectRoot ?? w.path;
+    if (!projects.has(key)) projects.set(key, []);
+    projects.get(key).push(w);
+  }
+  for (const members of projects.values()) {
+    const workspace = members.find(w=>w.id===state.workspaceId && !w.unavailable) ?? members.find(w=>w.path===w.projectRoot && !w.unavailable) ?? members[0];
+    const rows = [...dom.sessionList.children].filter(row => members.some(w=>w.id===row.dataset.workspaceId));
     if ((query || archived) && rows.length === 0) continue;
     const group = document.createElement('li');
     group.className = 'workspace-group';
@@ -816,7 +935,7 @@ function renderSessionList() {
     const summary = document.createElement('summary');
     const name = document.createElement('span');
     name.className = 'workspace-group-name';
-    name.textContent = workspace.name;
+    name.textContent = workspace.projectName ?? workspace.name;
     summary.append(name);
     summary.title = `${workspace.path}\n${rows.length} 个会话`;
     const list = document.createElement('ul');
@@ -830,8 +949,9 @@ function renderSessionList() {
     }
     const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
     const menu = rowMenu(`项目 ${workspace.name}`, [
-      { label: '新会话', disabled: state.creatingSession, action: () => newSession(workspace.id) },
-      { label: '移除', title: '仅从侧栏移除，不删除文件', disabled: running || state.creatingSession || state.workspaces.length <= 1, action: () => void removeWorkspace(workspace.id) },
+      { label: '新会话', disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) },
+      ...(workspace.projectRoot && !workspace.unavailable ? [{label:'Git 工作区…', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
+      { label: '移除', title: workspace.unavailable ? '历史工作区只读' : '仅从侧栏移除，不删除文件', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);
@@ -1043,7 +1163,7 @@ function bindEvents() {
   });
   dom.input.addEventListener('input', () => {
     resizeInput();
-    dom.send.disabled = state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+    dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   });
 
   dom.stop.addEventListener('click', () => {
@@ -1131,7 +1251,7 @@ function setBusy(busy) {
     renderSteeringQueue();
   }
   renderImagePreviews();
-  dom.send.disabled = state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   dom.send.textContent = busy ? '补充 ↑' : '发送 ↑';
   dom.send.title = busy ? '补充消息' : '发送消息';
   dom.send.setAttribute('aria-label', dom.send.title);
@@ -1169,7 +1289,9 @@ function clearAttachments() {
 function renderImagePreviews() {
   const container = document.getElementById('image-previews');
   container.replaceChildren();
-  document.getElementById('attach-image').disabled = state.busy || readingImages || pendingImages.length >= 4;
+  dom.input.readOnly = (!!state.sessionId && state.sessionId === state.unavailableSessionId) || !!state.workspaces.find(w => w.id === state.workspaceId)?.unavailable;
+  document.getElementById('workspace-history-notice').hidden = !dom.input.readOnly;
+  document.getElementById('attach-image').disabled = dom.input.readOnly || state.busy || readingImages || pendingImages.length >= 4;
   pendingImages.forEach((url, index) => {
     const tile = document.createElement('div');
     tile.className = 'attachment-tile';
@@ -1192,11 +1314,11 @@ function renderImagePreviews() {
     button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
     container.append(tile);
   });
-  dom.send.disabled = state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
 }
 
 async function addFiles(files) {
-  if (state.busy || readingImages || !state.workspaceId) return;
+  if (dom.input.readOnly || state.busy || readingImages || !state.workspaceId) return;
   if (files.length > 4) { showStatus('一次最多选择 4 个文件。', true); return; }
   const generation = attachmentGeneration;
   const workspaceId = state.workspaceId;
@@ -1226,7 +1348,7 @@ async function addFiles(files) {
 }
 
 async function addImages(files) {
-  if (state.busy || readingImages) return;
+  if (dom.input.readOnly || state.busy || readingImages) return;
   const generation = attachmentGeneration;
   readingImages = true;
   renderImagePreviews();
@@ -1300,7 +1422,7 @@ async function sendSteering(content) {
 
 async function send(text) {
   if (state.loadingSession) return;
-  if (state.archived) return;
+  if (state.archived || dom.input.readOnly) return;
   const message = text.trim();
   if (state.busy) { await sendSteering(message); return; }
   if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
@@ -1391,6 +1513,10 @@ async function send(text) {
     try {
       const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
       if (!isCurrent()) return;
+      if (data.workspaceUnavailable) {
+        state.unavailableSessionId = sessionId;
+        renderImagePreviews();
+      }
       // Keep the finished stream intact unless another run actually needs observing.
       if (data.activeRun) await observeRunningSession(sessionId, data);
       else {
@@ -1683,6 +1809,7 @@ function createAssistantView(model) {
 
 function renderHistory(messages, runs = [], model = '', preserveScroll = false) {
   const following = preserveScroll ? chatScroll?.following ?? true : true;
+  const reading = preserveScroll ? chatScroll?.captureReading() : null;
   chatScroll?.reset(following);
   dom.messages.replaceChildren();
   const runByIndex = new Map(runs.map((run) => [run.messageIndex, run]));
@@ -1809,7 +1936,6 @@ function stopElapsed(view) {
 
 function paintThroughput(view) {
   const tokens = view.outputTokens ?? Math.ceil(view.outputUnits);
-  const reading = preserveScroll ? chatScroll?.captureReading() : null;
   const duration = view.outputDuration ?? (view.startedAt ? performance.now() - view.startedAt : 0);
   view.throughput.hidden = tokens === 0 && view.outputTokens === null;
   const speed = duration > 0 ? ` · ${(tokens * 1000 / duration).toFixed(1)} t/s` : '';
