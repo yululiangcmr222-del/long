@@ -33,6 +33,7 @@ export async function runAcp() {
     if (method === 'session/new') {
       const cwd = params['cwd'];
       if (typeof cwd !== 'string' || !isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory()) throw rpcError(-32602, 'Expected an absolute workspace directory');
+      if (Array.isArray(params['mcpServers']) && params['mcpServers'].length) console.error('Client MCP servers are not forwarded. Configure tools on the Long chat service.');
       const { workspace } = await (await post('workspaces', { path: cwd })).json();
       const { session } = await (await post('sessions', { workspaceId: workspace.id, title: 'ACP' })).json();
       sessions.add(session.id);
@@ -50,7 +51,7 @@ export async function runAcp() {
     turns.set(sessionId, turn);
     const update = (value: object) => send({ method: 'session/update', params: { sessionId, update: value } });
     try {
-      const { body } = await post('chat', { sessionId, message: prompt.map(p => p.text).join('\n') });
+      const { body } = await post('chat', { sessionId, cancelOnDisconnect: true, message: prompt.map(p => p.text).join('\n') });
       if (!body) throw new Error('Missing run stream');
       const lines = createInterface({ input: Readable.fromWeb(body as ReadableStream<Uint8Array>), crlfDelay: Infinity });
       let stopReason: string | undefined, error: string | undefined;

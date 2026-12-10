@@ -921,11 +921,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       const conflict = startConflict(session);
       if (conflict) { sendJson(response, 409, conflict); return; }
+      if (body['cancelOnDisconnect'] === true && response.destroyed) return;
       return startRun(session, workspace, images);
     });
     if (!admission) return;
     const { handle, stopPreview, unsubscribe } = admission;
-    response.once('close', unsubscribe);
+    const onClose = () => {
+      unsubscribe();
+      if (body['cancelOnDisconnect'] === true) activeSessions.cancel(sessionId, handle.runId);
+    };
+    if (response.destroyed) onClose();
+    else response.once('close', onClose);
     try {
       await handle.completion;
     } catch {
@@ -937,7 +943,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       stopPreview();
       liveViews.delete(sessionId);
       unsubscribe();
-      response.off('close', unsubscribe);
+      response.off('close', onClose);
       if (!response.writableEnded && !response.destroyed) response.end();
     }
 

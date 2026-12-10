@@ -3,7 +3,12 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { MockProvider, textTurn } from '@long/ai';
+import { createChatServer } from '../examples/chat-server.ts';
 import test, { type TestContext } from 'node:test';
 
 async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, cancelStatus = 200) {
@@ -33,14 +38,19 @@ async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, c
   });
   server.listen(0,'127.0.0.1'); await once(server,'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const proc = spawn(process.execPath,['examples/cli.ts','acp'],{env:{...process.env,PORT:String(address.port)}});
-  t.after(()=>{proc.kill(); server.closeAllConnections(); server.close();});
+  t.after(()=>{server.closeAllConnections(); server.close();});
+  return { ...await client(t, address.port), roots, streams };
+}
+
+async function client(t: TestContext, port: number) {
+  const proc = spawn(process.execPath,['examples/cli.ts','acp'],{env:{...process.env,PORT:String(port)}});
+  t.after(()=>{proc.kill();});
   const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value!);
   const send = (id: number | undefined, method: string, params: object) => proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
   send(1,'initialize',{protocolVersion:1,clientCapabilities:{}}); assert.equal((await next()).result.protocolVersion,1);
   const prompt = (id:number, sessionId:string) => send(id,'session/prompt',{sessionId,prompt:[{type:'text',text:sessionId}]});
-  return { proc, next, send, prompt, roots, streams };
+  return { proc, next, send, prompt };
 }
 
 test('ACP stdio routes simultaneous turns and cancels only the selected session', { timeout: 15000 }, async t => {
@@ -67,6 +77,45 @@ for (const [reason, expected] of [['max-steps','max_turn_requests'], ['content-f
     prompt(3,session); assert.equal((await next()).result.stopReason,expected);
   });
 }
+
+test('client-provided MCP servers are diagnosed without breaking session creation', {timeout: 15000}, async t => {
+  const {proc, send, next} = await fixture(t);
+  let diagnostics = ''; proc.stderr.on('data', chunk => { diagnostics += chunk; });
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[{name:'client-tool',command:'example',args:[],env:[]}]});
+  assert.ok((await next()).result.sessionId);
+  proc.stdin.end(); await once(proc,'close');
+  assert.match(diagnostics,/MCP.*not.*forwarded/i);
+});
+
+test('killing an ACP process cancels only its run on the shared server', {timeout: 20000}, async t => {
+  const dir = await mkdtemp(join(tmpdir(),'long-acp-kill-'));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const provider = new MockProvider([async () => { await gate; return textTurn('survived'); }],{whenExhausted:'repeat-last'});
+  const server = createChatServer({dataDir:dir, provider, mode:'demo'});
+  t.after(async () => { release(); await server.shutdown(); await rm(dir,{recursive:true,force:true}); });
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const sessions = await Promise.all([resolve('.'),resolve('test')].map(async cwd => {
+    const c = await client(t,address.port); c.send(2,'session/new',{cwd,mcpServers:[]});
+    const id = (await c.next()).result.sessionId;
+    c.prompt(3,id);
+    const status = async () => (await fetch(`http://127.0.0.1:${address.port}/api/sessions/${id}`)).json();
+    for (let i=0;i<200 && !(await status()).activeRun;i++) await delay(20);
+    assert.ok((await status()).activeRun);
+    return {...c,status};
+  }));
+  const killed = sessions[0]!, survivor = sessions[1]!;
+  const closed = once(killed.proc,'close'); killed.proc.kill('SIGKILL'); await closed;
+  for (let i=0;i<150;i++) { const run=(await killed.status()).activeRun; if (!run || run.cancelling) break; await delay(20); }
+  assert.notEqual((await killed.status()).activeRun?.cancelling,false,'backend received cancellation');
+  assert.equal((await survivor.status()).activeRun.cancelling,false);
+  release();
+  let reply; do { reply = await survivor.next(); } while (reply.id !== 3);
+  assert.equal(reply.result.stopReason,'end_turn');
+  for (let i=0;i<150 && (await killed.status()).activeRun;i++) await delay(20);
+  assert.equal((await killed.status()).runs.at(-1).aborted,true);
+});
 
 test('late persistence error overrides done', {timeout: 15000}, async t => {
   const {send,next,prompt} = await fixture(t, res => res.end('data: {"type":"done","result":{}}\n\ndata: {"type":"error","detail":"save failed"}\n\n'));
