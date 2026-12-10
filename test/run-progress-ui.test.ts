@@ -39,7 +39,7 @@ test('individual tool results do not collapse the trace', () => {
   assert.ok(!source.slice(start, end).includes('trace.open'));
 });
 
-test('finished tool traces collapse while preserving result rows', () => {
+test('finished tool traces preserve expansion and result rows', () => {
   const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
   const start = source.indexOf('function settleToolCards(');
   const end = source.indexOf('\n}', start) + 2;
@@ -47,13 +47,14 @@ test('finished tool traces collapse while preserving result rows', () => {
   const done = { dataset: { state: 'ok' }, textContent: '完成' };
   const view = { trace: { open: true }, toolCards: new Map([['a', { status: pending }], ['b', { status: done }]]) };
   runInNewContext(`${source.slice(start, end)}\nsettleToolCards(view);`, { view, paintToolTrace() {} });
-  assert.equal(view.trace.open, false);
+  assert.equal(view.trace.open, true);
   assert.equal(pending.dataset.state, 'missing');
   assert.equal(done.textContent, '完成');
   assert.equal(view.toolCards.size, 2);
   done.dataset.state = 'error';
+  view.trace.open = false;
   runInNewContext(`${source.slice(start, end)}\nsettleToolCards(view);`, { view, paintToolTrace() {} });
-  assert.equal(view.trace.open, true, 'failed calls stay visible');
+  assert.equal(view.trace.open, false, 'finishing also respects a manually collapsed trace');
 });
 
 test('compaction progress distinguishes estimated and final batch totals', () => {

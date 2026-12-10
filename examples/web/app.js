@@ -1682,7 +1682,6 @@ function createAssistantView(model) {
 }
 
 function renderHistory(messages, runs = [], model = '', preserveScroll = false) {
-  const savedTop = dom.messages.scrollTop;
   const following = preserveScroll ? chatScroll?.following ?? true : true;
   chatScroll?.reset(following);
   dom.messages.replaceChildren();
@@ -1760,9 +1759,9 @@ function renderHistory(messages, runs = [], model = '', preserveScroll = false) 
 
   if (dom.messages.children.length === 0) showEmpty();
   else hideEmpty();
-  if (preserveScroll && !following) dom.messages.scrollTop = savedTop;
-  // Reset the position baseline after replacing the DOM, not while it is empty.
-  chatScroll?.reset(following);
+  // Restore after layout and expansion state are rebuilt, including any needed spacer.
+  if (reading) chatScroll.restoreReading(reading, following);
+  else chatScroll?.reset(following);
   scrollToBottom(true);
 }
 
@@ -1810,6 +1809,7 @@ function stopElapsed(view) {
 
 function paintThroughput(view) {
   const tokens = view.outputTokens ?? Math.ceil(view.outputUnits);
+  const reading = preserveScroll ? chatScroll?.captureReading() : null;
   const duration = view.outputDuration ?? (view.startedAt ? performance.now() - view.startedAt : 0);
   view.throughput.hidden = tokens === 0 && view.outputTokens === null;
   const speed = duration > 0 ? ` · ${(tokens * 1000 / duration).toFixed(1)} t/s` : '';
@@ -2091,7 +2091,7 @@ function recordFileChange(view, call) {
 }
 
 function settleToolCards(view) {
-  view.trace.open = [...view.toolCards.values()].some(({ status }) => status.dataset.state === 'error');
+  // Finishing must not collapse a trace the user is still reading.
   for (const { status } of view.toolCards.values()) {
     if (status.dataset.state === 'pending') {
       status.removeAttribute('title');

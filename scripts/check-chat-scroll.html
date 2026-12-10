@@ -1,0 +1,185 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Chat scroll browser regression</title>
+<link rel="stylesheet" href="../examples/web/styles.css">
+<link rel="stylesheet" href="../examples/web/conversation-outline.css">
+<style>
+  body { display: block; }
+  .main { height: 800px; width: min(100%, 1000px); }
+  .composer { height: 100px; flex: none; }
+</style>
+<main class="main is-busy">
+  <div class="messages">
+    <article class="msg user"><div class="bubble">Continue</div></article>
+    <article class="msg assistant">
+      <div class="assistant-head">Long <span class="meta"></span><span class="throughput"></span></div>
+      <details open><summary>5 tool calls</summary><p style="height:1200px">Tool output</p></details>
+      <div class="markdown">Waiting test</div>
+      <div class="run-activity"><span role="status"></span><span class="run-quiet" hidden>等待响应…</span></div>
+    </article>
+  </div>
+  <div class="composer"></div>
+</main>
+<button id="jump" hidden>Latest</button>
+<output id="result">Running…</output>
+<script type="module">
+  import { createChatScroll } from '../examples/web/chat-scroll.js';
+  import { createRunProgress, describeRunProgress, describeToolWait, describeToolTarget } from '../examples/web/run-progress.js';
+  import { createConversationOutline } from '../examples/web/conversation-outline.js';
+  import { renderMarkdown } from '../examples/web/markdown.js';
+  const container = document.querySelector('.messages');
+  const controller = createChatScroll(container, document.querySelector('#jump'));
+  let summary = container.querySelector('summary');
+  let content = container.querySelector('details p');
+  const result = document.querySelector('#result');
+  const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const check = (condition, message) => { if (!condition) throw new Error(message); };
+  const top = () => summary.getBoundingClientRect().top;
+  const same = (actual, expected, message) => check(Math.abs(actual - expected) <= 1, `${message}: ${actual} vs ${expected}`);
+  let view;
+  try {
+    createConversationOutline(container, controller);
+    controller.beginTurn(container.firstElementChild);
+    await settle();
+    // Expand, read elsewhere, then collapse: never restore the old expansion position.
+    summary.click();
+    await settle();
+    summary.click();
+    await settle();
+    container.scrollTop = 100;
+    await settle();
+    let before = top();
+    summary.click();
+    await settle();
+    same(top(), before, 'Collapse moved the title');
+    check(!controller.following, 'Collapse resumed following');
+    const source = await fetch('../examples/web/app.js').then(response => response.text());
+    const extract = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.hidden = true;
+    const historyCode = extract('function messageCopyButton(', 'function paintProgress(');
+    const traceCode = extract('function paintToolTrace(', 'function updateToolCard(');
+    const settleCode = extract('function settleToolCards(', 'function applyResult(');
+    const renderHistory = new Function('dom', 'chatScroll', 'renderMarkdown', 'describeToolWait', 'describeToolTarget', `
+      const scrollToBottom = () => chatScroll.request();
+      const hideEmpty = () => { dom.empty.hidden = true; };
+      const showEmpty = () => { throw new Error('Unexpected empty history'); };
+      const decorateCodeBlocks = () => {};
+      ${historyCode}\n${traceCode}\n${settleCode}\nreturn renderHistory;
+    `)({ messages: container, empty }, controller, renderMarkdown, describeToolWait, describeToolTarget);
+    const messages = [
+      { role: 'user', content: 'Continue' },
+      { role: 'assistant', reasoning: 'Reasoning to preserve', content: 'Reading paragraph.\n\n'.repeat(50) },
+    ];
+    renderHistory(messages);
+    container.prepend(empty);
+    summary = container.querySelector('.reasoning summary');
+    summary.click();
+    await settle();
+    container.scrollTop = 100;
+    controller.pause();
+    await settle();
+    before = top();
+    renderHistory(messages, [], '', true);
+    summary = container.querySelector('.reasoning summary');
+    content = container.querySelector('.reasoning-text');
+    await settle();
+    check(!container.contains(empty), 'History did not remove the placeholder');
+    check(summary.parentElement.open, 'History lost the reader’s expanded reasoning');
+    same(top(), before, 'Real history refresh moved the reading position');
+    summary.click();
+    await settle();
+    renderHistory(messages, [], '', true);
+    summary = container.querySelector('.reasoning summary');
+    content = container.querySelector('.reasoning-text');
+    check(!summary.parentElement.open, 'History lost the reader’s collapsed reasoning');
+    const callA = { id: 'A', name: 'read', arguments: { path: 'a.txt' } };
+    const callB = { id: 'B', name: 'read', arguments: { path: 'b.txt' } };
+    messages[1].toolCalls = [callA];
+    renderHistory(messages, [], '', true);
+    container.querySelector('[data-call-id="A"]').open = true;
+    container.querySelector('.file-changes').open = true;
+    messages[1].toolCalls = [callB, callA];
+    renderHistory(messages, [], '', true);
+    check(!container.querySelector('[data-call-id="B"]').open, 'New tool inherited an expansion');
+    check(container.querySelector('[data-call-id="A"]').open, 'Reordered tool lost its expansion');
+    check(container.querySelector('.file-changes').open, 'New tool displaced the file-changes state');
+    messages[1].toolCalls = [callB];
+    renderHistory(messages, [], '', true);
+    check(!container.querySelector('[data-call-id="B"]').open, 'Remaining tool inherited a removed tool’s expansion');
+    check(container.querySelector('.file-changes').open, 'Removed tool displaced the file-changes state');
+    summary = container.querySelector('.reasoning summary');
+    content = container.querySelector('.reasoning-text');
+    before = top();
+    summary.click();
+    await settle();
+    content.style.height = '1600px';
+    await settle();
+    same(top(), before, 'Output growth stole the reading position');
+    controller.latest();
+    await settle();
+    check(controller.following, 'Latest did not resume following');
+    check(document.querySelector('#jump').hidden, 'Latest button stayed visible');
+    same(container.scrollTop, container.scrollHeight - container.clientHeight, 'Latest missed the bottom');
+    container.querySelector('.tool-trace').open = true;
+    container.querySelector('[data-call-id="B"]').open = true;
+    container.querySelector('.file-changes').open = true;
+    controller.latest();
+    await settle();
+    renderHistory(messages, [], '', true);
+    summary = container.querySelector('.reasoning summary');
+    await settle();
+    check(container.querySelector('.tool-trace').open, 'Following refresh collapsed the trace');
+    check(container.querySelector('[data-call-id="B"]').open, 'Following refresh collapsed the tool');
+    check(container.querySelector('.file-changes').open, 'Following refresh lost file-changes expansion');
+    check(controller.following, 'History refresh disabled following');
+    same(container.scrollTop, container.scrollHeight - container.clientHeight, 'Following refresh missed the bottom');
+    // Execute the application's actual timer/render functions without booting its API client.
+    const progressCode = source.slice(source.indexOf('function paintProgress('), source.indexOf('/**\n * Token / timing line'));
+    const formattingCode = source.slice(source.indexOf('function formatDuration('));
+    const startElapsed = new Function('describeRunProgress', 'describeToolWait', `${progressCode}\n${formattingCode}\nreturn startElapsed;`)(describeRunProgress, () => { throw new Error('Unexpected pending tool'); });
+    view = {
+      progress: createRunProgress(false), phase: container.querySelector('.run-activity [role=status]'),
+      quiet: container.querySelector('.run-quiet'), activity: container.querySelector('.run-activity'),
+      meta: container.querySelector('.meta'), throughput: container.querySelector('.throughput'),
+      startedAt: 0, finalized: false, model: 'test-model', outputTokens: 100,
+      outputUnits: 100, toolCards: new Map(),
+    };
+    startElapsed(view);
+    await settle();
+    for (const following of [false, true]) {
+      view.lastActivity = performance.now();
+      view.quiet.hidden = true;
+      await settle();
+      if (following) controller.latest();
+      else controller.pause();
+      await settle();
+      const position = top();
+      let quietPosition;
+      const until = performance.now() + 13_000;
+      while (performance.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await settle();
+        check(controller.following === following, 'Waiting changed follow state');
+        if (!following) same(top(), position, 'Paused waiting moved the title');
+        else {
+          same(container.scrollTop, container.scrollHeight - container.clientHeight, 'Following lost the bottom');
+          if (!view.quiet.hidden) {
+            quietPosition ??= top();
+            same(top(), quietPosition, 'Waiting oscillated after the quiet transition');
+          }
+        }
+      }
+      check(!view.quiet.hidden, 'The 12-second waiting transition was not exercised');
+    }
+    result.textContent = 'PASS: collapse, history refresh, paused growth, latest, real waiting timer';
+    document.title = 'PASS';
+  } catch (error) {
+    result.textContent = error.stack;
+    document.title = 'FAIL';
+    console.error(error);
+  } finally {
+    if (view) clearInterval(view.ticker);
+  }
+</script>

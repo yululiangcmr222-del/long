@@ -55,6 +55,7 @@
     "predemo:ai": "npm run build:ai",
     "demo:ai": "node examples/ai.ts",
     "test": "node --test test/*.test.ts",
+    "test:scroll-browser": "node scripts/check-chat-scroll.mjs",
     "demo": "node examples/demo.ts",
     "precli": "npm run build:packages",
     "cli": "node examples/cli.ts",

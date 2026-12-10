@@ -84,12 +84,100 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   controller.latest(); assert.equal(container.scrollTop, 2400);
   listeners.get('pointerdown')!({ target: container, clientX: 100 });
   bottom = 3100; controller.update(); assert.equal(container.scrollTop, 2500, 'ordinary content clicks do not pause following');
-  listeners.get('click')!({ target: { closest: () => ({}) } });
+  const details = { open: false };
+  let summaryTop = 2600;
+  const summary = { parentElement: details, isConnected: true, getBoundingClientRect: () => ({ top: summaryTop - container.scrollTop }) };
+  const toggle = () => {
+    listeners.get('click')!({ target: { closest: () => summary } });
+    details.open = !details.open;
+  };
+  toggle();
   bottom = 3600; controller.update();
   assert.equal(container.scrollTop, 2500, 'expanding details must not follow their new bottom');
-  bottom = 3100; controller.update();
-  assert.equal(container.scrollTop, 2500, 'collapsing details keeps the reading position');
+  container.scrollTop = 2800; listeners.get('scroll')!({});
+  bottom = 3700; controller.update();
+  summaryTop = 2700; // Streaming content above the card grew by 100px.
+  toggle();
+  bottom = 3200; controller.update();
+  assert.equal(container.scrollTop, 2800, 'collapse preserves the current reading position, not the old expansion position');
+  assert.equal(summary.getBoundingClientRect().top, -100);
+  bottom = 3300; controller.update();
+  assert.equal(container.scrollTop, 2800, 'streaming stays paused after restoring');
   assert.equal(controller.following, false);
+  // Live traces start open without a user expansion click.
+  controller.reset(false);
+  let actualTop = 2500;
+  Object.defineProperty(container, 'scrollTop', {
+    configurable: true,
+    get: () => Math.min(actualTop, Math.max(0, bottom + (parseFloat(container.style.spacer) || 0) - 600)),
+    set: (value: number) => { actualTop = Math.min(value, Math.max(0, bottom + (parseFloat(container.style.spacer) || 0) - 600)); },
+  });
+  bottom = 3600;
+  summaryTop = 2600;
+  details.open = true;
+  toggle();
+  bottom = 2900;
+  controller.update();
+  assert.equal(summary.getBoundingClientRect().top, 100, 'first collapse of auto-open trace preserves its screen position even at scroll bounds');
+  controller.update();
+  assert.equal(container.scrollTop, 2500, 'restoration space survives subsequent paints');
+  assert.equal(jump.hidden, false, 'restoration space keeps the latest button available');
+  container.scrollTop = 2300;
+  listeners.get('scroll')!({});
+  assert.equal(jump.hidden, false, 'scroll events must also retain the release button');
+  controller.update();
+  assert.equal(jump.hidden, false);
+  container.scrollTop = 2500;
+  let childTop = 2400;
+  const historyDetail = { open: false, dataset: {}, classList: ['reasoning'] };
+  const changesDetail = { open: true, dataset: {}, classList: ['file-changes'] };
+  const toolA = { open: true, dataset: { callId: 'A' }, classList: ['tool'] };
+  let historyDetails = [historyDetail, toolA, changesDetail];
+  container.children = [{
+    matches: () => true,
+    getBoundingClientRect: () => ({ top: childTop - container.scrollTop, bottom: childTop + 500 - container.scrollTop }),
+    querySelectorAll: () => historyDetails,
+  }];
+  const message = container.children[0];
+  container.children.unshift({ matches: () => false, getBoundingClientRect: () => ({ top: 0, bottom: 0 }), querySelectorAll: () => [] });
+  const reading = controller.captureReading();
+  container.children = [message];
+  controller.reset(false);
+  assert.equal(container.scrollTop, 2300, 'removing the spacer clamps the browser scroll range');
+  controller.restoreReading(reading);
+  assert.equal(container.scrollTop, 2500, 'history restoration restores the spacer before the reading position');
+  controller.reset(false);
+  childTop += 100;
+  historyDetail.open = true;
+  controller.restoreReading(reading);
+  assert.equal(container.scrollTop, 2600, 'history keeps the visible message anchored when earlier content grows');
+  assert.equal(historyDetail.open, false, 'history restores the reader’s collapsed details');
+  const toolB = { open: false, dataset: { callId: 'B' }, classList: ['tool'] };
+  toolA.open = false;
+  changesDetail.open = false;
+  historyDetails = [historyDetail, toolB, toolA, changesDetail];
+  controller.restoreReading(reading);
+  assert.equal(toolB.open, false, 'a new tool must not inherit another tool’s expansion');
+  assert.equal(toolA.open, true, 'an existing tool keeps its state after reordering');
+  assert.equal(changesDetail.open, true, 'new tools must not shift the file-changes state');
+  historyDetails = [historyDetail, changesDetail];
+  changesDetail.open = false;
+  controller.restoreReading(reading);
+  assert.equal(changesDetail.open, true, 'removed tools must not shift the file-changes state');
+  changesDetail.open = false;
+  controller.reset(true);
+  controller.restoreReading(reading, true);
+  assert.equal(changesDetail.open, true, 'following history refresh also restores expansion');
+  assert.equal(controller.following, true, 'restoring expansion must retain automatic following');
+  assert.equal(container.scrollTop, 2300, 'following history refresh uses the bottom, not the saved reading position');
+  assert.equal(parseFloat(container.style.spacer) || 0, 0, 'following refresh releases old restoration space');
+  controller.latest();
+  assert.equal(parseFloat(container.style.spacer) || 0, 0, 'latest removes restoration space');
+  assert.equal(container.scrollTop, 2300);
+  assert.equal(controller.following, true, 'releasing restoration space must not look like manual upward scrolling');
+  assert.equal(jump.hidden, true, 'latest hides the button once restoration space is released');
+  Object.defineProperty(container, 'scrollTop', { configurable: true, writable: true, value: 2300 });
+  bottom = 3100;
   controller.latest();
   listeners.get('pointerdown')!({ target: container, clientX: 790 });
   bottom = 3200; controller.update(); assert.equal(container.scrollTop, 2500, 'scrollbar interaction pauses immediately');
