@@ -177,8 +177,10 @@ test('later batch failure never commits a partial summary', async () => {
 test('summary timeout aborts provider without committing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let entered!: () => void;
+  let signal!: AbortSignal;
   const ready = new Promise<void>(resolve => { entered = resolve; });
   const provider: LLMProvider = { name: 'test', async *stream(request) {
+    signal = request.signal!;
     entered();
     await new Promise((_, reject) => request.signal!.addEventListener('abort', () => reject(request.signal!.reason), { once: true }));
     yield { type: 'finish', reason: 'stop' };
@@ -188,7 +190,9 @@ test('summary timeout aborts provider without committing', async (t) => {
     for await (const event of wrapped.stream({ model: 'test', messages: history })) void event;
   }, /摘要请求超时/);
   await ready;
-  t.mock.timers.tick(90000);
+  t.mock.timers.tick(149999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
   await pending;
 });
 
