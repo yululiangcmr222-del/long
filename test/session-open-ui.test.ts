@@ -16,6 +16,7 @@ test('session selection responds before fetching and ignores stale responses', a
   let observed = 0;
   const context = vm.createContext({ state, dom,
     leaveCurrentView() { state.sessionRequest++; },
+    refreshWorkspaceContext() {},
     setBusy() {}, clearAttachments() {}, renderSessionOverview() {}, hideEmpty() {},
     restoreComposerDraft() {}, setSidebarOpen() {}, showStatus() {}, setArchivedView() {},
     showBlockedRun() {}, storage: { set() {} },

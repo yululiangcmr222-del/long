@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { checkoutIdentity, inGitDirectory } from './worktrees.ts';
+import { checkoutIdentity, checkoutProjectRoot, inGitDirectory, listTrees } from './worktrees.ts';
 import type { Message, Usage } from '@long/ai';
 
 export interface WorkspaceInfo {
@@ -243,6 +243,15 @@ export class WorkspaceRegistry {
     });
   }
 
+  async rootWorkspaceId(path: string): Promise<string | undefined> {
+    const canonical = await realpath(path).catch(() => resolve(path));
+    const matches = [...this.roots.values()].filter(w => workspaceId(w.path) === workspaceId(canonical));
+    if (matches.length === 1) return matches[0]!.id;
+    if (matches.length) return undefined;
+    const history = this.historyRoots().filter(w => workspaceId(w.path) === workspaceId(canonical));
+    return history.length === 1 ? history[0]!.id : undefined;
+  }
+
   get(id: string): WorkspaceInfo | undefined {
     return this.roots.get(id);
   }
@@ -288,6 +297,10 @@ export class WorkspaceRegistry {
       }
       const expected = this.identities.get(id);
       if (expected && await checkoutIdentity(path).catch(() => undefined) !== expected) throw new Error('工作树身份已变化，不能恢复原绑定。');
+      const actualProject = await checkoutProjectRoot(path);
+      // Without project metadata, require a checkout root (never adopt an ancestor).
+      const recordedProject = old.projectRoot ? await realpath(old.projectRoot) : await realpath((await listTrees(path))[0]!.path);
+      if (workspaceId(actualProject) !== workspaceId(recordedProject)) throw new Error('实际所属仓库与历史项目不一致，不能恢复。');
       const identity = await checkoutIdentity(path, true);
       if (!identity) throw new Error('无法识别原 Git 工作区，请选择有效的仓库目录。');
       const workspace = { ...old, path };
@@ -420,7 +433,10 @@ export class WorkspaceRegistry {
 export class SessionStore {
   private readonly directory: string;
 
-  constructor(dataDir: string) {
+  private readonly resolveRootOwner?: (path: string) => Promise<string | undefined>;
+
+  constructor(dataDir: string, resolveRootOwner?: (path: string) => Promise<string | undefined>) {
+    this.resolveRootOwner = resolveRootOwner;
     this.directory = join(dataDir, 'sessions');
   }
 
@@ -534,7 +550,7 @@ export class SessionStore {
         ? record.workspaceId
         : (record.workspaceId === undefined || record.workspaceId === '') &&
           typeof record.projectRoot === 'string' && isAbsolute(record.projectRoot)
-          ? workspaceId(record.projectRoot) : undefined;
+          ? this.resolveRootOwner ? await this.resolveRootOwner(record.projectRoot) : workspaceId(record.projectRoot) : undefined;
       if (record.id !== id || !owner) throw new Error('Invalid session identity.');
       if (record.messages !== undefined && !Array.isArray(record.messages)) throw new Error('Invalid session messages.');
       return {

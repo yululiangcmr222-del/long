@@ -76,8 +76,12 @@ test('legacy recovery endpoint requires explicit confirmation and preserves owne
   const { workspaceId } = await import('../examples/chat-store.ts');
   const path = realpathSync.native(repo), id = workspaceId(path);
   await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{ retiredId: id, path, projectRoot: path }]));
+  const {SessionStore} = await import('../examples/chat-store.ts');
+  const historyStore = new SessionStore(dir);
+  const historical = await historyStore.create(id);
   const server = await startServer({}, dir);
   try {
+    assert.equal((await (await fetch(`${server.baseUrl}/api/sessions/${historical.id}`)).json()).workspaceUnavailable,true);
     const response = await fetch(server.baseUrl + '/api/workspaces');
     const token = response.headers.get('x-long-settings-token')!;
     const post = (confirmExistingDirectory: boolean) => fetch(`${server.baseUrl}/api/workspaces/${id}/recover`, {
@@ -93,7 +97,19 @@ test('legacy recovery endpoint requires explicit confirmation and preserves owne
     assert.equal(typeof recoveredWorkspace.branch, 'string');
     const { workspaces } = await (await fetch(server.baseUrl + '/api/workspaces')).json();
     assert.equal(workspaces.find((w: {id:string}) => w.id === id).unavailable, undefined);
+    const sent = await api(server.baseUrl,'POST','/api/chat',{sessionId:historical.id,message:'recovered history'});
+    assert.equal(sent.status,200); await sent.text();
+    assert.equal((await historyStore.get(historical.id))?.workspaceId,id);
   } finally { await server.close(); }
+  const restarted = await startServer({},dir);
+  try {
+    const snapshot = await (await fetch(`${restarted.baseUrl}/api/sessions/${historical.id}`)).json();
+    assert.equal(snapshot.workspaceUnavailable,false);
+    assert.equal(snapshot.session.workspaceId,id);
+    assert.ok(snapshot.messages.length >= 2);
+    const sent = await api(restarted.baseUrl,'POST','/api/chat',{sessionId:historical.id,message:'after restart'});
+    assert.equal(sent.status,200); await sent.text();
+  } finally { await restarted.close(); }
 });
 
 test('workspace list explains when a registered directory is missing', async () => {

@@ -42,6 +42,12 @@ export async function verifyCheckout(path: string, expected: unknown) {
   if (!expected || await checkoutIdentity(path).catch(() => undefined) !== expected) throw new CheckoutChanged();
 }
 
+export async function checkoutProjectRoot(cwd: string): Promise<string> {
+  const root = normalize((await git(cwd, 'rev-parse', '--show-toplevel')).trimEnd());
+  const trees = await listTrees(root);
+  return await realpath(trees[0]!.path);
+}
+
 export async function listTrees(cwd: string) {
   const root = normalize((await git(cwd, 'rev-parse', '--show-toplevel')).trimEnd());
   if (relative(await realpath(cwd), root)) throw new Error('请选择仓库根目录。');

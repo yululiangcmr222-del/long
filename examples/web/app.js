@@ -289,6 +289,20 @@ function renderCheckoutSelector(workspace) {
   };
 }
 
+let workspaceContextRequest = 0;
+async function refreshWorkspaceContext() {
+  const request = ++workspaceContextRequest;
+  const workspaceId = state.workspaceId, sessionRequest = state.sessionRequest;
+  try {
+    const {workspaces} = await api('/api/workspaces');
+    if (request !== workspaceContextRequest || workspaceId !== state.workspaceId || sessionRequest !== state.sessionRequest) return;
+    state.workspaces = workspaces;
+    const workspace = workspaces.find(w => w.id === workspaceId);
+    renderWorkspaceContext(workspace);
+    renderCheckoutSelector(workspace);
+  } catch { /* Keep the last known context if the server is temporarily unreachable. */ }
+}
+
 function renderWorkspaceContext(workspace) {
   if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
   const project = workspace.projectName ?? workspace.name;
@@ -311,6 +325,7 @@ async function switchWorkspace(workspaceId, options = {}) {
   restoreComposerDraft();
   storage.set('harness-workspace', workspaceId);
   renderWorkspaceContext(workspace);
+  void refreshWorkspaceContext();
 
   if (options.restore !== true) clearConversation();
   await loadSessions();
@@ -543,6 +558,7 @@ async function openSession(sessionId, options = {}) {
   }
   leaveCurrentView();
   const request = state.sessionRequest;
+  void refreshWorkspaceContext();
   const workspaceId = state.workspaceId;
   const isCurrent = () => request === state.sessionRequest && workspaceId === state.workspaceId;
   if (state.sessionId !== sessionId) {
@@ -1594,6 +1610,7 @@ async function send(text) {
 }
 
 async function refreshSessions() {
+  void refreshWorkspaceContext();
   const request = ++state.sessionsRequest;
   try {
     const { sessions, unreadable = [] } = await api('/api/sessions?scope=registered&includeArchived=true');

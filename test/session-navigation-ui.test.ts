@@ -300,7 +300,7 @@ test('sidebar refresh loads every directory and preserves the selected directory
   const dom = { sessionTitle: { textContent: '' } };
   let renders = 0;
   await runInNewContext(`${functionSource('refreshSessions')}\nrefreshSessions();`, {
-    state, dom, renderSessionList: () => renders++,
+    state, dom, refreshWorkspaceContext() {}, renderSessionList: () => renders++,
     api: async (url: string) => {
       assert.equal(url, '/api/sessions?scope=registered&includeArchived=true');
       return { sessions: ['a', 'b'].map(id => ({ id: `${id}1`, workspaceId: id, title: id })) };

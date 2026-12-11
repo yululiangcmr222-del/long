@@ -162,6 +162,49 @@ describe('WorkspaceRegistry', () => {
     assert.equal(restarted.historyRoots().length, 0);
   });
 
+  test('legacy recovery rejects an ancestor repository replacing the recorded project', async () => {
+    const dir = mkdtempSync(join(dataDir, 'ancestor-'));
+    const parent = realpathSync.native(mkdtempSync(join(dir, 'outer-')));
+    execFileSync('git',['init',parent]);
+    const path = join(parent,'former-repo'); mkdirSync(path);
+    const id = workspaceId(path);
+    await writeFile(join(dir,'workspaces.json'),JSON.stringify([{retiredId:id,path,projectRoot:path}]));
+    const registry = new WorkspaceRegistry(dir); await registry.load([]);
+    await assert.rejects(registry.recoverLegacy(id),/所属仓库/);
+    assert.equal(await registry.available(id),false);
+    assert.equal(existsSync(join(parent,'.git','long-checkout-id')),false);
+  });
+
+  test('failed recovery persistence leaves the workspace retired and retryable', async () => {
+    const dir = mkdtempSync(join(dataDir,'rollback-'));
+    const path = realpathSync.native(mkdtempSync(join(dir,'repo-')));
+    execFileSync('git',['init',path]);
+    const id = workspaceId(path), index = join(dir,'workspaces.json');
+    await writeFile(index,JSON.stringify([{retiredId:id,path}]));
+    const registry = new WorkspaceRegistry(dir); await registry.load([]);
+    rmSync(index); mkdirSync(index);
+    await assert.rejects(registry.recoverLegacy(id));
+    assert.equal(registry.get(id),undefined);
+    assert.equal(await registry.available(id),false);
+    assert.equal(registry.historyRoots().find(w=>w.id===id)?.id,id);
+    rmSync(index,{recursive:true});
+    assert.equal((await registry.recoverLegacy(id)).id,id);
+    const restarted = new WorkspaceRegistry(dir); await restarted.load([]);
+    assert.equal(await restarted.available(id),true);
+  });
+
+  test('legacy recovery accepts a genuine project subdirectory', async () => {
+    const dir = mkdtempSync(join(dataDir,'subdir-recovery-'));
+    const root = realpathSync.native(mkdtempSync(join(dir,'repo-')));
+    execFileSync('git',['init',root]);
+    const path = join(root,'src'); mkdirSync(path);
+    const id = workspaceId(path);
+    await writeFile(join(dir,'workspaces.json'),JSON.stringify([{retiredId:id,path,projectRoot:root}]));
+    const registry = new WorkspaceRegistry(dir); await registry.load([]);
+    assert.equal((await registry.recoverLegacy(id)).id,id);
+    assert.equal(await registry.available(id),true);
+  });
+
   test('known checkout identity survives retirement and blocks a changed checkout after restart', async () => {
     const dir = mkdtempSync(join(dataDir, 'recover-identity-'));
     const path = realpathSync.native(mkdtempSync(join(dir, 'repo-')));
@@ -199,6 +242,22 @@ describe('WorkspaceRegistry', () => {
 });
 
 describe('SessionStore', () => {
+  test('missing workspaceId resolves the registered root owner rather than a retired path hash', async () => {
+    const dir = mkdtempSync(join(dataDir, 'root-owner-'));
+    const path = realpathSync.native(sandbox), retiredId = workspaceId(path);
+    await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{retiredId,path}]));
+    const registry = new WorkspaceRegistry(dir);
+    await registry.load([]);
+    const active = await registry.add(path);
+    const store = new SessionStore(dir, root => registry.rootWorkspaceId(root));
+    const record = await store.create(active.id);
+    const legacy = {...record, projectRoot:path} as Record<string,unknown>;
+    delete legacy.workspaceId;
+    await writeFile(join(dir,'sessions',`${record.id}.json`),JSON.stringify(legacy));
+    assert.equal((await store.get(record.id))?.workspaceId, active.id);
+    assert.notEqual(active.id,retiredId);
+  });
+
   test('missing workspaceId uses the owning project root, never replaces an existing binding', async () => {
     const store = new SessionStore(dataDir);
     const original = await store.create('linked-checkout');

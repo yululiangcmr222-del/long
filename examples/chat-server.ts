@@ -153,7 +153,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const toolSelection = resolveToolSelection(options, process.env);
 
   const registry = new WorkspaceRegistry(dataDir);
-  const store = new SessionStore(dataDir);
+  const store = new SessionStore(dataDir, path => registry.rootWorkspaceId(path));
   const hasInitialConfig = options.provider !== undefined || options.mode === 'demo' || process.env['HARNESS_MODE'] === 'demo' || options.model !== undefined || options.models !== undefined
     || ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'HARNESS_MODEL', 'HARNESS_MODELS'].some((name) => Boolean(process.env[name]));
   const useDeepSeek = process.env['OPENAI_API_KEY'] === undefined && Boolean(process.env['DEEPSEEK_API_KEY']);

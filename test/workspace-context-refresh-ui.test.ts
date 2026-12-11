@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
+const source=readFileSync(new URL('../examples/web/app.js',import.meta.url),'utf8');
+test('workspace refresh updates branch and ignores responses for an abandoned view',async()=>{
+  const start=source.indexOf('async function refreshWorkspaceContext(');
+  assert.ok(start>=0);
+  const end=source.indexOf('\n}',start)+2;
+  const state={workspaceId:'a',sessionId:'s',sessionRequest:1,workspaces:[{id:'a',branch:'old'}]};
+  let finish!: (v:unknown)=>void;
+  let displayed='';
+  const context={state,api:()=>new Promise(resolve=>{finish=resolve;}),renderWorkspaceContext:(w:any)=>{displayed=w.branch;},renderCheckoutSelector:()=>{}};
+  const refresh=runInNewContext('let workspaceContextRequest=0;\n'+source.slice(start,end)+'\nrefreshWorkspaceContext;',context);
+  const first=refresh(); finish({workspaces:[{id:'a',branch:'new'}]}); await first;
+  assert.equal(displayed,'new');
+  const late=refresh();state.sessionRequest++;state.workspaceId='b';
+  finish({workspaces:[{id:'a',branch:'stale'}]}); await late;
+  assert.equal(displayed,'new');assert.equal(state.workspaces[0]!.branch,'new');
+  const older=refresh(), completeOlder=finish;
+  const newer=refresh();finish({workspaces:[{id:'b',branch:'latest'}]});await newer;
+  completeOlder({workspaces:[{id:'b',branch:'obsolete'}]});await older;
+  assert.equal(displayed,'latest');
+});
