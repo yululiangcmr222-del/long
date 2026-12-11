@@ -143,14 +143,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const maxMessageChars = options.maxMessageChars ?? 200_000;
   const maxSteps = Number(options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 48);
   if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 200) {
-    throw new Error(serverText('server.maxSteps'));
+    throw localizedError('server.maxSteps');
   }
   const dataDir = options.dataDir ?? process.env['HARNESS_DATA_DIR'] ?? join(homedir(), '.harness-chat');
   const configuredWorkspace = options.workspace ?? process.env['HARNESS_WORKSPACE'];
   const defaultWorkspace = resolve(configuredWorkspace ?? join(dataDir, 'workspace'));
   const sandboxSetting = process.env['LONG_SANDBOX'];
   if (sandboxSetting !== undefined && sandboxSetting !== 'on' && sandboxSetting !== 'off') {
-    throw new Error(serverText('server.sandbox'));
+    throw localizedError('server.sandbox');
   }
   const restrictedMode = options.restrictedMode ?? sandboxSetting === 'on';
   const restrictToWorkspace = restrictedMode || (options.restrictToWorkspace ?? true);
@@ -203,8 +203,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   async function readRecovery(id: string, runId: string): Promise<SessionRecord> {
     const saved = JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8'));
     const session = saved?.session;
-    if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw new Error(serverText('server.snapshot'));
-    if (!session.messages.every(validRecoveryMessage)) throw new Error(serverText('server.snapshotMessages'));
+    if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw localizedError('server.snapshot');
+    if (!session.messages.every(validRecoveryMessage)) throw localizedError('server.snapshotMessages');
     if (session.compaction !== undefined) projectContext(session.messages, session.compaction);
     // Older text-only assistant records did not always persist an empty call list.
     for (const message of session.messages) if (message.role === 'assistant') message.toolCalls ??= [];
@@ -571,7 +571,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       try {
         const root = await realpath(workspace.path);
         const target = await realpath(resolve(root, url.searchParams.get('path') || '.'));
-        if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error(serverText('server.outsideWorkspace'));
+        if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) throw localizedError('server.outsideWorkspace');
         const query = (url.searchParams.get('query') || '').toLowerCase();
         const children = await readdir(target, { withFileTypes: true });
         const ignored = query ? new Set<string>() : await ignoredFiles(target, children.map(entry => entry.name));
@@ -610,17 +610,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target), trees[0]!.path)}); return;
         }
         const target = trees.find(t=>!t.missing && t.path === body?.['path']);
-        if (!target) throw new Error(serverText('server.wrongRepository'));
-        if (body?.['action'] === 'remove' && (target.main || target.locked)) throw new Error(serverText('server.cannotRemove'));
+        if (!target) throw localizedError('server.wrongRepository');
+        if (body?.['action'] === 'remove' && (target.main || target.locked)) throw localizedError('server.cannotRemove');
         const checkoutId = body?.['checkoutId'];
         if (typeof checkoutId !== 'string') throw new CheckoutChanged();
         await verifyCheckout(target.path,checkoutId);
         if (body?.['action'] === 'select') { sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target.path), trees[0]!.path)}); return; }
-        if (body?.['action'] !== 'remove' || removingTree) throw new Error(serverText('server.treeOperation'));
+        if (body?.['action'] !== 'remove' || removingTree) throw localizedError('server.treeOperation');
         removingTree = true;
         try {
           const inside = (p:string) => { const r=relative(target.path,p); return r === '' || (!r.startsWith('..'+sep) && r !== '..' && !isAbsolute(r)); };
-          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw new Error(serverText('server.pendingRuns'));
+          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw localizedError('server.pendingRuns');
           await registry.rememberProject(target.path, trees[0]!.path);
           const affected = registry.list().filter(w => inside(w.path));
           await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true,checkoutId));
@@ -747,7 +747,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
             const snapshot = await readRecovery(id, runId);
             const main = await store.get(id).catch(() => undefined);
             if ([main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
-              throw new Error(serverText('server.snapshotWorkspace'));
+              throw localizedError('server.snapshotWorkspace');
             }
             await store.save(snapshot, false);
             runWorkspaces.set(id, snapshot.workspaceId);
@@ -835,8 +835,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         }
         const updated = await withSessionWrite(id, async () => {
           const current = await store.get(id);
-          if (activeSessions.getBlocked(id)) throw new Error(serverText('server.blocked'));
-          if (!current || current.title !== record.title) throw new Error(serverText('server.titleChanged'));
+          if (activeSessions.getBlocked(id)) throw localizedError('server.blocked');
+          if (!current || current.title !== record.title) throw localizedError('server.titleChanged');
           const saved = await store.rename(id, title);
           generatedTitles.set(id, title);
           return saved;
@@ -1126,7 +1126,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
 
     try {
       const entry = await stat(filePath);
-      if (!entry.isFile()) throw new Error(serverText('server.notFile'));
+      if (!entry.isFile()) throw localizedError('server.notFile');
       response.writeHead(200, {
         'content-type': contentType(filePath),
         'cache-control': 'no-store',

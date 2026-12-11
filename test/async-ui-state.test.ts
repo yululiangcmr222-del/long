@@ -43,7 +43,7 @@ test('title write rechecks protection after async reads and never renames a bloc
   const block = server.slice(start, end + '\n        });'.length);
   let blocked = false;
   await assert.rejects(runInNewContext(`(async () => { ${block} })()`, {
-    serverText: (key: string) => t(key),
+    serverText: (key: string) => t(key), localizedError: (key: string) => new Error(t(key)),
     id: 's', record: { title: 'old' }, title: 'new',
     withSessionWrite: async (_id: string, action: () => Promise<unknown>) => action(),
     store: {

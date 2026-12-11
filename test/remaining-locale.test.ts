@@ -28,9 +28,11 @@ test('application JavaScript has no unclassified Chinese outside resources', () 
  }
  const server = readFileSync(new URL('../examples/chat-server.ts', import.meta.url), 'utf8');
  assert.ok(!/error:\s*['"`]/u.test(server), 'API error literals must use semantic translation keys');
+ assert.ok(!/new Error\(serverText\(/u.test(server), 'Server errors must keep retranslation metadata');
  for (const name of ['model-settings', 'file-upload', 'worktrees', 'context-compaction', 'skills', 'skill-manager', 'project-instructions', 'data-directory-lock', 'mcp']) {
   const module = readFileSync(new URL(`../examples/${name}.ts`, import.meta.url), 'utf8');
   assert.ok(!/(?:throw new Error|super)\(['"`](?!server\.)/u.test(module), `${name}: application errors must use semantic translation keys`);
+  assert.ok(!/new Error\(serverText\(/u.test(module), `${name}: application errors must keep retranslation metadata`);
  }
  const desktop = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8');
  assert.ok(!/\p{Script=Han}/u.test(desktop), 'Desktop messages must come from locale resources');
