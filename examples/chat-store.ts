@@ -26,6 +26,8 @@ export interface WorkspaceInfo {
 }
 
 export interface SessionMeta {
+  /** Explicit execution directory for root-owned sessions; absent on legacy sessions. */
+  cwd?: string;
   id: string;
   workspaceId: string;
   title: string;
@@ -503,11 +505,12 @@ export class SessionStore {
     return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  async create(workspaceIdValue: string, title = '新对话', model?: string): Promise<SessionRecord> {
+  async create(workspaceIdValue: string, title = '新对话', model?: string, cwd?: string): Promise<SessionRecord> {
     const now = new Date().toISOString();
     const record: SessionRecord = {
       id: randomUUID(),
       workspaceId: workspaceIdValue,
+      ...(cwd !== undefined ? { cwd } : {}),
       title,
       ...(model !== undefined ? { model } : {}),
       createdAt: now,
@@ -597,10 +600,12 @@ export class SessionStore {
           typeof record.projectRoot === 'string' && isAbsolute(record.projectRoot)
           ? this.resolveRootOwner ? await this.resolveRootOwner(record.projectRoot) : workspaceId(record.projectRoot) : undefined;
       if (record.id !== id || !owner) throw new Error('Invalid session identity.');
+      if (record.cwd !== undefined && (typeof record.cwd !== 'string' || !isAbsolute(record.cwd))) throw new Error('Invalid session execution directory.');
       if (record.messages !== undefined && !Array.isArray(record.messages)) throw new Error('Invalid session messages.');
       return {
         id: record.id,
         workspaceId: owner,
+        ...(record.cwd !== undefined ? {cwd:record.cwd} : {}),
         title: typeof record.title === 'string' && record.title !== '' ? record.title : '新对话',
         ...(typeof record.model === 'string' && record.model !== '' ? { model: record.model } : {}),
         ...(typeof record.thinking === 'string' ? { thinking: record.thinking } : {}),
@@ -623,6 +628,7 @@ export function toMeta(record: SessionRecord): SessionMeta {
   return {
     id: record.id,
     workspaceId: record.workspaceId,
+    ...(record.cwd !== undefined ? {cwd:record.cwd} : {}),
     title: record.title,
     ...(record.model !== undefined ? { model: record.model } : {}),
     ...(record.thinking !== undefined ? { thinking: record.thinking } : {}),

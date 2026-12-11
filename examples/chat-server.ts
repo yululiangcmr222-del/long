@@ -39,7 +39,8 @@ import { MockProvider, OpenAICompatibleProvider, textTurn, toolCallTurn } from '
 import type { ChatRequest, LLMProvider, Message, ProviderEvent } from '@long/ai';
 import { createAtomicTools } from '@long/coding-agent';
 import { loadEnvFile } from './env.ts';
-import { SessionStore, WorkspaceRegistry, deriveTitle, toMeta } from './chat-store.ts';
+import { SessionStore, deriveTitle, toMeta } from './chat-store.ts';
+import { PathWorkspaceRegistry } from './path-workspace-registry.ts';
 import type { SessionRecord, WorkspaceInfo } from './chat-store.ts';
 
 import { buildSystemPrompt } from './system-prompt.ts';
@@ -152,7 +153,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const allowShell = !restrictedMode && (options.allowShell ?? process.env['HARNESS_SHELL'] !== 'off');
   const toolSelection = resolveToolSelection(options, process.env);
 
-  const registry = new WorkspaceRegistry(dataDir);
+  const registry = new PathWorkspaceRegistry(dataDir);
   const store = new SessionStore(dataDir, path => registry.rootWorkspaceId(path));
   const hasInitialConfig = options.provider !== undefined || options.mode === 'demo' || process.env['HARNESS_MODE'] === 'demo' || options.model !== undefined || options.models !== undefined
     || ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'HARNESS_MODEL', 'HARNESS_MODELS'].some((name) => Boolean(process.env[name]));
@@ -168,12 +169,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let removingTree = false;
   async function describeWorkspace(w: WorkspaceInfo, knownRoot?: string) {
     const status = await registry.status(w.id);
-    if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason, canRecoverLegacy:allowShell && status.canRecoverLegacy === true, recoveryError:status.recoveryError};
+    if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason};
     if (!allowShell) return w;
     const context = await checkoutContext(w.path).catch(() => undefined);
-    const root = context?.projectRoot ?? knownRoot;
+    const root = w.projectRoot ?? knownRoot ?? context?.projectRoot;
     if (!root) return w;
-    await registry.rememberProject(w.path, root);
     return {...w, projectRoot:root, projectName:basename(root), ...(context ? {checkoutRoot:context.checkoutRoot, branch:context.branch ?? '分离 HEAD'} : {})};
   }
   const skillManager = new SkillManager();
@@ -196,10 +196,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
   // Retain ownership until both execution and any side-effect review have settled.
   const runWorkspaces = new Map<string, string | undefined>();
+  const runExecutionPaths = new Map<string, string | undefined>();
+  async function executionKey(session:SessionRecord):Promise<string|undefined>{
+    const workspace=executionWorkspace(session);if(!workspace)return undefined;
+    const path=await realpath(workspace.path).catch(()=>resolve(workspace.path));
+    return process.platform==='win32'?path.toLowerCase():path;
+  }
   async function readRecovery(id: string, runId: string): Promise<SessionRecord> {
     const saved = JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8'));
     const session = saved?.session;
     if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw new Error('恢复快照无效或不属于此运行；原文件已保留。');
+    if (session.cwd !== undefined && (typeof session.cwd !== 'string' || !isAbsolute(session.cwd))) throw new Error('恢复快照的执行目录无效；原文件已保留。');
     if (!session.messages.every(validRecoveryMessage)) throw new Error('恢复快照的消息无效；原文件已保留。');
     if (session.compaction !== undefined) projectContext(session.messages, session.compaction);
     // Older text-only assistant records did not always persist an empty call list.
@@ -217,12 +224,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (configuredWorkspace === undefined) await mkdir(defaultWorkspace, { recursive: true });
       await registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace));
       for (const id of activeSessions.blockedSessionIds) {
-        let owner = (await store.get(id).catch(() => undefined))?.workspaceId;
-        if (!owner) {
-          const preview = await readRecovery(id, activeSessions.getBlocked(id)!.runId).catch(() => undefined);
-          if (preview) { recoveryPreviews.set(id, preview); owner = preview.workspaceId; }
-        }
-        runWorkspaces.set(id, owner);
+        const main = await store.get(id).catch(() => undefined);
+        const preview = await readRecovery(id, activeSessions.getBlocked(id)!.runId).catch(() => undefined);
+        if (!main && preview) recoveryPreviews.set(id, preview);
+        const session = main ?? preview;
+        const conflictingSnapshot = main && preview && (main.workspaceId !== preview.workspaceId || main.cwd !== preview.cwd);
+        runWorkspaces.set(id, session?.workspaceId);
+        runExecutionPaths.set(id, session && !conflictingSnapshot ? await executionKey(session) : undefined);
       }
     })(),
     settings.load(),
@@ -240,10 +248,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let model = options.model ?? process.env['HARNESS_MODEL'] ?? 'deepseek-chat';
   let models = parseModelList(options.models ?? process.env['HARNESS_MODELS'], model);
   const isKnownModel = (candidate: string): boolean => candidate !== '' && (models.includes(candidate) || (options.provider === undefined && settings.resolve(candidate) !== undefined));
-  function startConflict(session: SessionRecord) {
+  function executionWorkspace(session: SessionRecord): WorkspaceInfo | undefined {
+    return registry.execution(session.workspaceId, session.cwd);
+  }
+  function startConflict(session: SessionRecord, key: string | undefined) {
     if (removingTree) return { error: '工作区移除中，请稍后再试。' };
     if (session.archivedAt) return { error: '请先恢复已归档的会话。' };
-    if (!registry.get(session.workspaceId)) return { error: 'workspace not found.' };
+    if (!executionWorkspace(session)) return { error: 'workspace not found.' };
     if (settingsSaving) return { error: '配置正在保存或会话正在运行。' };
     const error = activeSessions.startConflict(session.id);
     if (error) {
@@ -252,10 +263,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
     if (!isKnownModel(session.model ?? model)) return { error: models.length ? '此会话的模型已被移除，请先选择其他模型。' : '尚未配置模型，请打开模型设置并添加连接。' };
     for (const [id, owner] of runWorkspaces) {
-      if (owner !== undefined && owner !== session.workspaceId) continue;
+      const other=runExecutionPaths.get(id);
+      if (other !== undefined && key !== undefined && other !== key) continue;
       if (activeSessions.has(id)) return { error: '此工作区已有会话正在运行，请等待运行结束后重试。' };
       const blocked = activeSessions.getBlocked(id);
-      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) return { error: `请先在会话 ${id} 中恢复或确认上次运行的副作用。`, blockedSessionId: id };
+      if (blocked && (owner === undefined || other === undefined || blocked.needsEffectReview !== false)) return { error: `请先在会话 ${id} 中恢复或确认上次运行的副作用。`, blockedSessionId: id };
     }
     return null;
   }
@@ -319,7 +331,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   }
 
   const contextBudgetFor = async (session: SessionRecord) => {
-    const workspace = registry.get(session.workspaceId);
+    const workspace = executionWorkspace(session);
     if (!workspace) return null;
     const selected = options.provider === undefined ? settings.resolve(session.model ?? model) : undefined;
     try {
@@ -615,52 +627,24 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         removingTree = true;
         try {
           const inside = (p:string) => { const r=relative(target.path,p); return r === '' || (!r.startsWith('..'+sep) && r !== '..' && !isAbsolute(r)); };
-          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw new Error('有运行或待恢复任务，不能移除。');
-          await registry.rememberProject(target.path, trees[0]!.path);
+          if ([...runExecutionPaths.values()].some(cwd=>!cwd || inside(cwd))) throw new Error('有运行或待恢复任务，不能移除。');
           const affected = registry.list().filter(w => inside(w.path));
-          await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true,checkoutId));
+          await removeTree(workspace.path,target.path,body['force'] === true,checkoutId);
           for (const w of affected) toolsByWorkspace.delete(w.id);
           sendJson(response,200,{ok:true}); return;
         } finally { removingTree=false; }
       } catch(error) { sendJson(response,error instanceof CheckoutChanged ? 409 : 400,{error:errorText(error)}); return; }
     }
 
-    if (/^\/api\/workspaces\/[^/]+\/recover$/.test(path) && request.method === 'POST') {
-      await ready;
-      const host = request.headers.host ?? '';
-      if (!allowShell || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) || request.headers['sec-fetch-site'] === 'cross-site' ||
-          (request.headers.origin && request.headers.origin !== `http://${host}`) ||
-          request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0] !== 'application/json') {
-        sendJson(response,403,{error:'仅允许已开启命令执行的本地同源确认请求。'}); return;
-      }
-      const body = await readJsonBody(request);
-      if (body?.['confirmExistingDirectory'] !== true) { sendJson(response,400,{error:'请确认目录未被删除或替换。'}); return; }
-      try {
-        const id = decodeURIComponent(path.split('/')[3]!);
-        const workspace = await registry.recoverLegacy(id);
-        toolsByWorkspace.delete(id);
-        sendJson(response,200,{workspace:await describeWorkspace(workspace)});
-      } catch (error) { sendJson(response,409,{error:errorText(error)}); }
-      return;
-    }
-
     if (path === '/api/workspaces') {
       if (request.method === 'GET') {
         await ready;
         const workspaces = await Promise.all(registry.list().map(w => describeWorkspace(w)));
-        const history = await Promise.all(registry.historyRoots().map(async w => {
-          const pool = dirname(w.path);
-          const inferred = pool.endsWith('-worktrees') ? pool.slice(0,-'-worktrees'.length) : undefined;
-          const projectRoot = w.projectRoot ?? workspaces.find(root => root.path === inferred)?.path;
-          const status = await registry.status(w.id);
-          return {...w, unavailable:true, unavailableReason:status.reason, canRecoverLegacy:allowShell && status.canRecoverLegacy === true, recoveryError:status.recoveryError, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
-        }));
         response.setHeader('cache-control', 'no-store');
-        response.setHeader('x-long-settings-token', settingsToken);
-        const known = new Set([...workspaces,...history].map(w=>w.id));
+        const known = new Set(workspaces.map(w=>w.id));
         const sessions = await store.list(undefined, () => {});
-        const orphans = [...new Set(sessions.map(s=>s.workspaceId))].filter(id=>!known.has(id) && !registry.isHidden(id)).map(id=>({id,name:`未关联历史 ${id}`,path:'',unavailable:true,unavailableReason:'unregistered',canRecoverLegacy:false}));
-        sendJson(response, 200, { workspaces: [...workspaces,...history,...orphans] });
+        const orphans = [...new Set(sessions.map(s=>s.workspaceId))].filter(id=>!known.has(id) && !registry.isHidden(id)).map(id=>({id,name:`未关联历史 ${id}`,path:'',unavailable:true,unavailableReason:'unregistered'}));
+        sendJson(response, 200, { workspaces: [...workspaces,...orphans] });
         return;
       }
       if (request.method === 'POST') {
@@ -693,7 +677,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       const sessions = await store.list(id);
       const pendingRecovery = [...runWorkspaces].some(([sessionId, owner]) =>
-        (owner === undefined || owner === id) && (activeSessions.has(sessionId) || activeSessions.getBlocked(sessionId)));
+        (owner === undefined || registry.projectId(owner) === registry.projectId(id) || runExecutionPaths.get(sessionId) === undefined) && (activeSessions.has(sessionId) || activeSessions.getBlocked(sessionId)));
       if (pendingRecovery || sessions.some((session) => activeSessions.has(session.id) || activeSessions.getBlocked(session.id))) {
         sendJson(response, 409, { error: '项目仍有任务运行，请结束后再移除。' });
         return;
@@ -716,12 +700,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           return;
         }
         const unreadable: string[] = [];
-        const sessions = await store.list(all ? undefined : workspaceId, id => unreadable.push(id));
+        const sessions = await store.list(undefined, id => unreadable.push(id));
         for (const preview of recoveryPreviews.values()) {
-          if ((all || preview.workspaceId === workspaceId) && !sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
+          if (!sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
         }
         const archived = url.searchParams.get('includeArchived') === 'true';
-        const visible = sessions.filter(s => (!all || !registry.isHidden(s.workspaceId)) && (archived || !s.archivedAt));
+        const visible = sessions.map(session => ({ ...session, executionWorkspaceId: registry.execution(session.workspaceId, session.cwd)?.id ?? session.workspaceId }))
+          .filter(s => (all ? !registry.isHidden(s.executionWorkspaceId) : s.executionWorkspaceId === workspaceId || s.workspaceId === workspaceId) && (archived || !s.archivedAt));
         sendJson(response, 200, { unreadable, sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }
@@ -741,7 +726,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (!['default', 'low', 'medium', 'high'].includes(String(thinking))) {
           sendJson(response, 400, { error: '无效的推理强度。' }); return;
         }
-        const record = await store.create(workspaceId, title, isKnownModel(requestedModel) ? requestedModel : model);
+        const cwd = registry.get(workspaceId)!.path;
+        const record = await store.create(registry.projectId(workspaceId)!, title, isKnownModel(requestedModel) ? requestedModel : model, cwd);
         if (thinking !== 'default') { record.thinking = String(thinking); await store.save(record); }
         sendJson(response, 200, { session: toMeta(record) });
         return;
@@ -766,11 +752,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           await withSessionWrite(id, async () => {
             const snapshot = await readRecovery(id, runId);
             const main = await store.get(id).catch(() => undefined);
-            if ([main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
+            if ((main && main.cwd !== snapshot.cwd) || [main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
               throw new Error('恢复快照工作区与已知归属不符；原文件已保留。');
             }
             await store.save(snapshot, false);
             runWorkspaces.set(id, snapshot.workspaceId);
+            runExecutionPaths.set(id,await executionKey(snapshot));
           });
         }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }))
         : activeSessions.acknowledgeUnknown(id, runId));
@@ -779,7 +766,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         return;
       }
       recoveryPreviews.delete(id);
-      if (!activeSessions.has(id) && !activeSessions.getBlocked(id)) runWorkspaces.delete(id);
+      if (!activeSessions.has(id) && !activeSessions.getBlocked(id)) { runWorkspaces.delete(id); runExecutionPaths.delete(id); }
       sendJson(response, 200, { ok: true });
       return;
     }
@@ -869,16 +856,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const active = activeSessions.get(id);
         const snapshot = {
           session: toMeta(record),
-          workspace: registry.get(record.workspaceId) ?? null,
+          workspace: executionWorkspace(record) ?? null,
           messages: active ? record.messages.slice(0, liveViews.get(id)?.baseCount) : record.messages,
           runs: record.runs ?? [],
           blockedRun: activeSessions.getBlocked(id) ?? null,
-          startConflict: startConflict(record),
+          startConflict: startConflict(record, await executionKey(record)),
           activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
         };
         const historyRevision = createHash('sha256')
           .update(JSON.stringify([snapshot.messages, snapshot.runs, record.model])).digest('hex');
-        const workspaceUnavailable = !await registry.available(record.workspaceId);
+        const execution = executionWorkspace(record);
+        const workspaceUnavailable = !execution || !await registry.available(execution.id);
         sendJson(response, 200, { ...snapshot, workspaceUnavailable, historyRevision, contextBudget: workspaceUnavailable ? null : await contextBudgetFor(record) });
         return;
       }
@@ -993,9 +981,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       sendJson(response, 404, { error: 'session not found.' });
       return;
     }
-    const conflict = startConflict(initial);
+    const conflict = startConflict(initial, await executionKey(initial));
     if (conflict) { sendJson(response, 409, conflict); return; }
-    const workspace = registry.get(initial.workspaceId);
+    const workspace = executionWorkspace(initial);
     if (workspace === undefined) {
       sendJson(response, 409, { error: 'workspace not found.' });
       return;
@@ -1017,11 +1005,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!session) {
         sendJson(response, 404, { error: 'session not found.' }); return;
       }
-      if (!await registry.available(session.workspaceId)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
-      const conflict = startConflict(session);
+      const execution = executionWorkspace(session);
+      if (!execution || execution.path !== workspace.path || !await registry.available(execution.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+      const key = await executionKey(session);
+      // No await between the shared-location check and startRun claiming it.
+      const conflict = startConflict(session, key);
       if (conflict) { sendJson(response, 409, conflict); return; }
       if (body['cancelOnDisconnect'] === true && response.destroyed) return;
-      return startRun(session, workspace, images);
+      return startRun(session, workspace, images, key);
     });
     if (!admission) return;
     const { handle, stopPreview, unsubscribe } = admission;
@@ -1046,7 +1037,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!response.writableEnded && !response.destroyed) response.end();
     }
 
-    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[]) {
+    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[], key: string | undefined) {
     const agent = agentFor(session, workspace, projectContext);
     const modelUsed = session.model ?? model;
     const startedAt = Date.now();
@@ -1089,8 +1080,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     });
 
     // All chat runs can invoke tools. Hold the canonical workspace through persistence, not just SSE.
-    runWorkspaces.set(session.id, workspace.id);
-    const releaseWorkspace = () => { if (!activeSessions.getBlocked(session.id)) runWorkspaces.delete(session.id); };
+    runWorkspaces.set(session.id, session.workspaceId);
+    runExecutionPaths.set(session.id, key);
+    const releaseWorkspace = () => { if (!activeSessions.getBlocked(session.id)) { runWorkspaces.delete(session.id); runExecutionPaths.delete(session.id); } };
     void handle.completion.then(releaseWorkspace, releaseWorkspace);
 
     const preview = { baseCount, startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };

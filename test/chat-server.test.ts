@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, test } from 'node:test';
-import { MockProvider, textTurn } from '@long/ai';
+import { MockProvider, textTurn, toolCallTurn } from '@long/ai';
 import type { ChatRequest } from '@long/ai';
 import { createChatServer, parseWorkspaceList, resolveToolSelection } from '../examples/chat-server.ts';
 
@@ -31,10 +31,10 @@ interface RunningServer {
 
 const temporaryDirs: string[] = [];
 
-async function startServer(overrides: { models?: string[]; restrictedMode?: boolean; system?: string } = {}, existingDir?: string): Promise<RunningServer> {
+async function startServer(overrides: { models?: string[]; restrictedMode?: boolean; system?: string; provider?: MockProvider } = {}, existingDir?: string): Promise<RunningServer> {
   const dataDir = existingDir ?? mkdtempSync(join(tmpdir(), 'harness-chat-'));
   if (!existingDir) temporaryDirs.push(dataDir);
-  const provider = echoProvider();
+  const provider = overrides.provider ?? echoProvider();
   const server = createChatServer({
     provider,
     model: 'test-model',
@@ -68,48 +68,55 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
   });
 }
 
-test('legacy recovery endpoint requires explicit confirmation and preserves owner', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'recover-api-'));
-  temporaryDirs.push(dir);
-  const repo = join(dir, 'repo');
-  await promisify(execFile)('git', ['init', repo]);
-  const { workspaceId } = await import('../examples/chat-store.ts');
-  const path = realpathSync.native(repo), id = workspaceId(path);
-  await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{ retiredId: id, path, projectRoot: path }]));
+test('ordinary retired historical owner can send without checkout recovery',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'path-chat-'));temporaryDirs.push(dir);
+ const cwd=mkdtempSync(join(tmpdir(),'path-chat-cwd-'));temporaryDirs.push(cwd);
+ await writeFile(join(dir,'workspaces.json'),JSON.stringify({schemaVersion:1,workspaces:[{path:cwd,retiredId:'historical-owner'}]}));
+ const {SessionStore}=await import('../examples/chat-store.ts');const historical=await new SessionStore(dir).create('historical-owner');
+ const server=await startServer({},dir);try{
+  const response=await api(server.baseUrl,'POST','/api/chat',{sessionId:historical.id,message:'continue'});assert.equal(response.status,200);await response.text();
+  assert.equal(JSON.parse(readFileSync(join(dir,'workspaces.json'),'utf8')).schemaVersion,2);
+ }finally{await server.close();}
+});
+
+test('simultaneous starts through different historical IDs share one execution lock', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'alias-lock-')); temporaryDirs.push(dir);
+  const cwd = realpathSync.native(dir);
+  await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{path:cwd,retiredId:'first'}, {path:cwd,ownerId:'second'}]));
   const {SessionStore} = await import('../examples/chat-store.ts');
-  const historyStore = new SessionStore(dir);
-  const historical = await historyStore.create(id);
+  const store = new SessionStore(dir);
+  const sessions = [await store.create('first'), await store.create('second')];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
   const server = await startServer({}, dir);
+  server.provider.stream = async function* () { await gate; yield* textTurn('done'); };
   try {
-    assert.equal((await (await fetch(`${server.baseUrl}/api/sessions/${historical.id}`)).json()).workspaceUnavailable,true);
-    const response = await fetch(server.baseUrl + '/api/workspaces');
-    const token = response.headers.get('x-long-settings-token')!;
-    const post = (confirmExistingDirectory: boolean) => fetch(`${server.baseUrl}/api/workspaces/${id}/recover`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-long-settings-token': token },
-      body: JSON.stringify({ confirmExistingDirectory }),
-    });
-    assert.equal((await fetch(`${server.baseUrl}/api/workspaces/${id}/recover`, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({confirmExistingDirectory:true}) })).status, 403);
-    assert.equal((await post(false)).status, 400);
-    const recovered = await post(true);
-    assert.equal(recovered.status, 200);
-    const recoveredWorkspace = (await recovered.json()).workspace;
-    assert.equal(recoveredWorkspace.id, id);
-    assert.equal(typeof recoveredWorkspace.branch, 'string');
-    const { workspaces } = await (await fetch(server.baseUrl + '/api/workspaces')).json();
-    assert.equal(workspaces.find((w: {id:string}) => w.id === id).unavailable, undefined);
-    const sent = await api(server.baseUrl,'POST','/api/chat',{sessionId:historical.id,message:'recovered history'});
-    assert.equal(sent.status,200); await sent.text();
-    assert.equal((await historyStore.get(historical.id))?.workspaceId,id);
-  } finally { await server.close(); }
-  const restarted = await startServer({},dir);
-  try {
-    const snapshot = await (await fetch(`${restarted.baseUrl}/api/sessions/${historical.id}`)).json();
-    assert.equal(snapshot.workspaceUnavailable,false);
-    assert.equal(snapshot.session.workspaceId,id);
-    assert.ok(snapshot.messages.length >= 2);
-    const sent = await api(restarted.baseUrl,'POST','/api/chat',{sessionId:historical.id,message:'after restart'});
-    assert.equal(sent.status,200); await sent.text();
-  } finally { await restarted.close(); }
+    const responses = await Promise.all(sessions.map(s => api(server.baseUrl, 'POST', '/api/chat', {sessionId:s.id,message:'hold'})));
+    assert.deepEqual(responses.map(r => r.status).sort(), [200,409]);
+    release(); await Promise.all(responses.map(r => r.text()));
+  } finally { release(); await server.close(); }
+});
+
+test('explicit session cwd controls prompt and execution context instead of owner root', async () => {
+ const dir=mkdtempSync(join(tmpdir(),'session-execution-'));temporaryDirs.push(dir);
+ const root=realpathSync.native(dir);
+ const cwd=mkdtempSync(join(root,'checkout-'));
+ await writeFile(join(cwd,'AGENTS.md'),'EXPLICIT_CWD_CONTEXT');
+ await writeFile(join(cwd,'only-in-checkout.txt'),'CHECKOUT_TOOL_CONTENT');
+ await writeFile(join(dir,'workspaces.json'),JSON.stringify([{path:root,ownerId:'root-owner'},{path:cwd,ownerId:'checkout-owner',projectRoot:root}]));
+ const provider=new MockProvider([toolCallTurn([{id:'read-fixture',name:'read',arguments:{path:'only-in-checkout.txt'}}]),textTurn('done')]);
+ const server=await startServer({provider},dir);
+ try{
+  const created=await api(server.baseUrl,'POST','/api/sessions',{workspaceId:'checkout-owner'});assert.equal(created.status,200);
+  const {session}=await created.json();assert.equal(session.workspaceId,'root-owner');assert.equal(session.cwd,cwd);
+  const response=await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'check directory'});
+  assert.equal(response.status,200);await response.text();
+  const detail=await (await fetch(server.baseUrl+`/api/sessions/${session.id}`)).json();
+  assert.equal(detail.workspace.path,session.cwd);
+  const system=server.provider.requests.at(-1)!.messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
+  assert.match(system,/EXPLICIT_CWD_CONTEXT/);
+  assert.match(JSON.stringify(server.provider.requests.at(-1)?.messages),/CHECKOUT_TOOL_CONTENT/);
+ }finally{await server.close();}
 });
 
 test('registering a retired directory permits new chat without rebinding history, including restart', async () => {
@@ -123,12 +130,12 @@ test('registering a retired directory permits new chat without rebinding history
   let server=await startServer({},dir);
   try {
     const registered=await api(server.baseUrl,'POST','/api/workspaces',{path});assert.equal(registered.status,200);
-    const {workspace}=await registered.json();assert.notEqual(workspace.id,oldId);
+    const {workspace}=await registered.json();assert.equal(workspace.id,oldId);
     const created=await api(server.baseUrl,'POST','/api/sessions',{workspaceId:workspace.id});assert.equal(created.status,200);
     const {session}=await created.json();
     const send=await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'new work'});assert.equal(send.status,200);await send.text();
     await server.close();server=await startServer({},dir);
-    const snapshot=await (await fetch(`${server.baseUrl}/api/sessions/${history.id}`)).json();assert.equal(snapshot.workspaceUnavailable,true);assert.equal(snapshot.session.workspaceId,oldId);
+    const snapshot=await (await fetch(`${server.baseUrl}/api/sessions/${history.id}`)).json();assert.equal(snapshot.workspaceUnavailable,false);assert.equal(snapshot.session.workspaceId,oldId);
     const fresh=await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json();assert.equal(fresh.workspaceUnavailable,false);
     assert.equal(readFileSync(join(dir,'sessions',`${history.id}.json`),'utf8'),original);
   } finally {await server.close();}
@@ -183,9 +190,9 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     const post = (body:unknown) => fetch(endpoint,{method:'POST',headers:{'content-type':'application/json','x-long-settings-token':token},body:JSON.stringify(body)});
     const {workspace} = await (await post({action:'create',branch:'topic'})).json();
     const {session} = await (await api(server.baseUrl,'POST','/api/sessions',{workspaceId:workspace.id})).json();
-    assert.equal(session.workspaceId,workspace.id);
+    assert.equal(session.workspaceId,root.id);
+    assert.equal(session.cwd,workspace.path);
     assert.equal((await post({action:'remove',path:root.path})).status,400);
-    assert.equal((await api(server.baseUrl,'DELETE','/api/workspaces/'+workspace.id)).status,200);
     const candidates = (await (await fetch(endpoint)).json()).trees as {path:string; checkoutId:string}[];
     const idFor = (path:string) => candidates.find(t=>t.path===path)!.checkoutId;
     assert.ok(idFor(workspace.path));
@@ -197,8 +204,8 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     assert.ok(history.sessions.some((s:{id:string})=>s.id===session.id));
     const replacement = await (await post({action:'create',branch:'topic'})).json();
     assert.equal(replacement.workspace.path, workspace.path);
-    assert.notEqual(replacement.workspace.id, workspace.id);
-    assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'must not run'})).status,409);
+    assert.equal(replacement.workspace.id, workspace.id);
+    const resumed=await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'same saved path'});assert.equal(resumed.status,200);await resumed.text();
     for (const force of [false,true]) {
       assert.equal((await post({action:'remove',path:replacement.workspace.path,checkoutId:idFor(workspace.path),force})).status,409);
     }
@@ -213,17 +220,17 @@ test('worktree API selects a real checkout, preserves session ownership and reta
       assert.equal(detail.workspaceUnavailable, true);
       assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:created.session.id,message:'no directory'})).status,409);
     } finally { await rename(moved, replacement.workspace.path); }
-    const {WorkspaceRegistry} = await import('../examples/chat-store.ts');
-    const reloaded = new WorkspaceRegistry(server.dataDir);
+    const {PathWorkspaceRegistry} = await import('../examples/path-workspace-registry.ts');
+    const reloaded = new PathWorkspaceRegistry(server.dataDir);
     await reloaded.load([]);
-    assert.equal(reloaded.get(workspace.id), undefined);
+    assert.equal(reloaded.get(workspace.id)?.path, workspace.path);
     assert.equal(reloaded.get(replacement.workspace.id)?.path, workspace.path);
-    assert.equal(reloaded.historyRoots().find(w=>w.path===outside)?.projectRoot,root.path);
+    assert.equal(reloaded.list().find(w=>w.path===outside)?.projectRoot,root.path);
     await server.close();
     const restarted = await startServer({},server.dataDir);
     try {
       assert.equal((await fetch(restarted.baseUrl+'/api/sessions/'+session.id)).status,200);
-      assert.equal((await api(restarted.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'old'})).status,409);
+      const old=await api(restarted.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'old'});assert.equal(old.status,200);await old.text();
       const fresh = await (await api(restarted.baseUrl,'POST','/api/sessions',{workspaceId:replacement.workspace.id})).json();
       const response = await api(restarted.baseUrl,'POST','/api/chat',{sessionId:fresh.session.id,message:'fresh'});
       assert.equal(response.status,200); assert.match(await response.text(),/echo: fresh/);
@@ -232,20 +239,20 @@ test('worktree API selects a real checkout, preserves session ownership and reta
       assert.equal((await detail()).workspaceUnavailable, false);
       await git('worktree','remove',replacement.workspace.path);
       await git('worktree','add',replacement.workspace.path,'topic');
-      assert.equal((await detail()).workspaceUnavailable,true);
-      assert.equal((await api(restarted.baseUrl,'POST','/api/chat',{sessionId:fresh.session.id,message:'wrong checkout'})).status,409);
+      assert.equal((await detail()).workspaceUnavailable,false);
+      const recreated=await api(restarted.baseUrl,'POST','/api/chat',{sessionId:fresh.session.id,message:'same saved path'});assert.equal(recreated.status,200);await recreated.text();
       const stale = replacement.workspace.id;
       const listing = await (await fetch(restarted.baseUrl+'/api/workspaces')).json();
-      assert.equal(listing.workspaces.find((w:{id:string})=>w.id===stale)?.unavailable,true);
+      assert.equal(listing.workspaces.find((w:{id:string})=>w.id===stale)?.unavailable,undefined);
       for (const route of ['/api/worktrees','/api/workspace-files','/api/skills?scope=project']) {
         const query = route.includes('?') ? '&' : '?';
-        assert.equal((await fetch(`${restarted.baseUrl}${route}${query}workspaceId=${stale}`)).status,409,route);
+        assert.equal((await fetch(`${restarted.baseUrl}${route}${query}workspaceId=${stale}`)).status,200,route);
       }
-      assert.equal((await api(restarted.baseUrl,'POST','/api/uploads',{workspaceId:stale,name:'test.txt',data:'eA=='})).status,409);
+      assert.notEqual((await api(restarted.baseUrl,'POST','/api/uploads',{workspaceId:stale,name:'test.txt',data:'eA=='})).status,409);
       assert.equal((await api(restarted.baseUrl,'DELETE','/api/workspaces/'+root.id)).status,400);
       const added = await (await api(restarted.baseUrl,'POST','/api/workspaces',{path:replacement.workspace.path})).json();
-      assert.notEqual(added.workspace.id,replacement.workspace.id);
-      assert.equal((await detail()).workspaceUnavailable,true);
+      assert.equal(added.workspace.id,replacement.workspace.id);
+      assert.equal((await detail()).workspaceUnavailable,false);
       assert.equal((await api(restarted.baseUrl,'POST','/api/sessions',{workspaceId:added.workspace.id})).status,200);
     } finally { await restarted.close(); }
   } finally { await server.close(); }

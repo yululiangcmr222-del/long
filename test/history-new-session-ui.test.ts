@@ -1,28 +1,22 @@
-import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../examples/web/app.js',import.meta.url),'utf8');
-function setup(api:any){
- const start=source.indexOf('async function startNewSession(');assert.ok(start>=0);
- const old={id:'old',path:'/repo',unavailable:true};
- const state={workspaces:[old],workspaceId:'old',sessionRequest:1,creatingSession:false};let opened='',error='';
- const startNewSession=runInNewContext('let newWorkspaceRequestPending=false,workspaceContextRequest=0;'+source.slice(start,source.indexOf('\n}',start)+2)+'\nstartNewSession;',{state,api,newSession:(id:string)=>opened=id,showStatus:(s:string)=>error=s,renderSessionList(){}});
- return {state,old,startNewSession,opened:()=>opened,error:()=>error};
+function setup(unavailable=false){
+ const state={creatingSession:false,workspaces:[{id:'root',path:'/project',unavailable},{id:'checkout',path:'/topic',projectRoot:'/project'},{id:'unknown',path:'',unavailable:true}]};
+ const start=source.indexOf('function startNewSession(');
+ let opened='',error='';
+ const startNewSession=runInNewContext(source.slice(start,source.indexOf('\n}',start)+2)+'\nstartNewSession;',{state,newSession:(id:string)=>opened=id,showStatus:(s:string)=>error=s});
+ return {state,startNewSession,opened:()=>opened,error:()=>error};
 }
-test('new session registers current directory without recovering historical owner',async()=>{
- const ctx=setup(async(path:string,options:any)=>{assert.equal(path,'/api/workspaces');assert.equal(JSON.parse(options.body).path,'/repo');return {workspace:{id:'fresh',path:'/repo'}};});
- await ctx.startNewSession('old');assert.equal(ctx.opened(),'fresh');assert.equal(ctx.old.unavailable,true);assert.equal(ctx.state.workspaces.length,2);
+test('ordinary new session uses project root even when a checkout is selected',()=>{
+ const ctx=setup();ctx.startNewSession('checkout');assert.equal(ctx.opened(),'root');
 });
-test('late registration does not navigate away; duplicate requests coalesce',async()=>{
- let finish!:(v:unknown)=>void,calls=0;const ctx=setup(()=>{calls++;return new Promise(r=>finish=r);});
- const pending=ctx.startNewSession('old');await ctx.startNewSession('old');assert.equal(calls,1);
- ctx.state.sessionRequest++;finish({workspace:{id:'fresh',path:'/repo'}});await pending;assert.equal(ctx.opened(),'');
+test('new session never uses another directory when root or ownership is unavailable',()=>{
+ for(const id of ['checkout','unknown']){const ctx=setup(true);ctx.startNewSession(id);assert.equal(ctx.opened(),'');assert.match(ctx.error(),/根目录不可用/);}
 });
-test('available workspace opens directly and unknown directory explains the next step',async()=>{
- const ctx=setup(async()=>{assert.fail('must not register');});ctx.old.unavailable=false;await ctx.startNewSession('old');assert.equal(ctx.opened(),'old');
- const unknown=setup(async()=>{assert.fail('must not register an unknown path');});unknown.old.path='';await unknown.startNewSession('old');assert.equal(unknown.opened(),'');assert.match(unknown.error(),/添加工作区/);
-});
-test('registration failure preserves history and reports a useful error',async()=>{
- const ctx=setup(async()=>{throw new Error('directory missing');});await ctx.startNewSession('old');assert.equal(ctx.opened(),'');assert.match(ctx.error(),/directory missing/);assert.equal(ctx.state.workspaces.length,1);
+test('explicit checkout actions still preserve the checkout draft',()=>{
+ assert.match(source,/newSession\(workspace.id,true\)/);
+ assert.match(source,/newSession\(result.workspace.id,true\)/);
 });

@@ -33,15 +33,13 @@ test('workspace context displays actual checkout path separately from project an
   assert.equal(currentProject.title, '/repo-worktrees/feature');
 });
 
-test('history notice distinguishes retired identity from a missing directory', () => {
+test('history notice distinguishes unknown ownership from a missing directory', () => {
   const start = source.indexOf('function workspaceHistoryMessage(');
   assert.ok(start >= 0);
   const end = source.indexOf('\n}', start) + 2;
-  const message = (reason: string) => runInNewContext(source.slice(start, end) + '\nworkspaceHistoryMessage({unavailableReason:reason,canRecoverLegacy:true});', { reason });
-  assert.match(message('retired'), /确认.*恢复/);
-  assert.doesNotMatch(message('retired'), /目录已不存在/);
+  const message = (reason: string) => runInNewContext(source.slice(start, end) + '\nworkspaceHistoryMessage({unavailableReason:reason});', { reason });
+  assert.match(message('unregistered'), /不会自动绑定/);
   assert.match(message('missing-directory'), /目录已不存在/);
-  assert.match(message('identity-mismatch'), /身份已变化/);
 });
 
 test('checkout selector is visible for empty Git chats but never rebinds an existing session', () => {
@@ -50,7 +48,7 @@ test('checkout selector is visible for empty Git chats but never rebinds an exis
   const end = source.indexOf('\n}', start) + 2;
   const button = { hidden: true, textContent: '', title: '', disabled: false, onclick: null as null | (() => void) };
   const state = { sessionId: null as string | null, busy: false, creatingSession: false };
-  const workspace = { projectRoot:'/repo',path:'/repo-worktrees/topic',branch:'topic' };
+  const workspace = { projectRoot:'/repo',checkoutRoot:'/repo-worktrees/topic',path:'/repo-worktrees/topic',branch:'topic' };
   let selections = 0;
   const context = { state, workspace, document:{getElementById:()=>button}, manageWorktrees:()=>{ selections++; } };
   const render = () => runInNewContext(source.slice(start,end)+'\nrenderCheckoutSelector(workspace);',context);

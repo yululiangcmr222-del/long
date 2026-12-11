@@ -59,6 +59,7 @@ const state = {
   sessionsRequest: 0,
   sessionId: null,
   unavailableSessionId: null,
+  unresolvedSessionId: null,
   sessionRequest: 0,
   loadingSession: false,
   sessionSyncFailed: false,
@@ -279,7 +280,7 @@ function leaveCurrentView() {
 function renderCheckoutSelector(workspace) {
   const button = document.getElementById('checkout-selector');
   if (!button) return;
-  button.hidden = !!state.sessionId || !workspace?.projectRoot || !!workspace.unavailable || (!!workspace.checkoutRoot && workspace.checkoutRoot !== workspace.path);
+  button.hidden = !!state.sessionId || !workspace?.checkoutRoot || !!workspace.unavailable || workspace.checkoutRoot !== workspace.path;
   button.textContent = `${workspace?.branch ?? workspace?.name ?? '工作树'} ▾`;
   button.title = workspace?.path ?? '';
   button.disabled = state.busy || state.creatingSession;
@@ -292,7 +293,6 @@ function renderCheckoutSelector(workspace) {
 let workspaceContextRequest = 0;
 let workspaceContextInFlight = null;
 async function refreshWorkspaceContext() {
-  if (workspaceRecoveryPending) return;
   const workspaceId = state.workspaceId, sessionRequest = state.sessionRequest;
   if (workspaceContextInFlight?.workspaceId === workspaceId && workspaceContextInFlight.sessionRequest === sessionRequest && workspaceContextInFlight.request === workspaceContextRequest) return;
   const request = ++workspaceContextRequest;
@@ -302,7 +302,9 @@ async function refreshWorkspaceContext() {
     if (request !== workspaceContextRequest || workspaceId !== state.workspaceId || sessionRequest !== state.sessionRequest) return;
     state.workspaces = workspaces;
     const workspace = workspaces.find(w => w.id === workspaceId);
-    if (workspace && !workspace.unavailable) state.unavailableSessionId = null;
+    if (state.sessionId && workspace && state.unresolvedSessionId !== state.sessionId) {
+      state.unavailableSessionId = workspace.unavailable ? state.sessionId : null;
+    }
     renderWorkspaceContext(workspace);
     renderCheckoutSelector(workspace);
     renderImagePreviews();
@@ -313,7 +315,7 @@ async function refreshWorkspaceContext() {
 function renderWorkspaceContext(workspace) {
   if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
   const project = workspace.projectName ?? workspace.name;
-  const checkout = workspace.branch ?? (workspace.projectRoot ? workspace.name : '');
+  const checkout = workspace.branch ?? (workspace.projectRoot && workspace.projectRoot !== workspace.path ? workspace.name : '');
   dom.currentProject.textContent = `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path || '执行目录未知（只读历史）'}`;
   dom.currentProject.title = workspace.path;
 }
@@ -441,30 +443,17 @@ async function loadSessions() {
   }
 }
 
-let newWorkspaceRequestPending = false;
-async function startNewSession(workspaceId) {
-  if (state.creatingSession || newWorkspaceRequestPending) return;
+function startNewSession(workspaceId) {
+  if (state.creatingSession) return;
   const workspace = state.workspaces.find(w => w.id === workspaceId);
-  if (!workspace) { showStatus('请先选择工作目录。', true); return; }
-  if (!workspace.unavailable) { newSession(workspaceId); return; }
-  if (!workspace.path) { showStatus('这份历史没有原目录信息，请通过添加工作区选择目录，新会话不会改绑历史。', true); return; }
-  const view = state.sessionRequest;
-  newWorkspaceRequestPending = true;
-  ++workspaceContextRequest;
-  try {
-    const {workspace: registered} = await api('/api/workspaces', {method:'POST', body:JSON.stringify({path:workspace.path})});
-    ++workspaceContextRequest;
-    const index = state.workspaces.findIndex(w => w.id === registered.id);
-    if (index < 0) state.workspaces.push(registered);
-    else state.workspaces[index] = registered;
-    if (view === state.sessionRequest) {
-      if (registered.unavailable) throw new Error('当前目录仍不可用，请通过添加工作区选择可用目录。');
-      newSession(registered.id);
-    }
-    renderSessionList();
-  } catch (error) {
-    if (view === state.sessionRequest) showStatus(`无法在当前目录新建：${error.message}。可通过添加工作区选择其他目录，历史会话保持不变。`, true);
-  } finally { newWorkspaceRequestPending = false; }
+  const root = workspace?.projectRoot && workspace.projectRoot !== workspace.path
+    ? state.workspaces.find(w => w.path === workspace.projectRoot && !w.unavailable)
+    : workspace;
+  if (!root || root.unavailable) {
+    showStatus('项目根目录不可用，请通过添加工作区选择目录。历史会话不会改绑。', true);
+    return;
+  }
+  newSession(root.id);
 }
 
 function newSession(workspaceId, carryDraft = false) {
@@ -614,6 +603,7 @@ async function openSession(sessionId, options = {}) {
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
     if (!isCurrent()) return;
+    state.unresolvedSessionId = data.workspace === null ? sessionId : null;
     state.unavailableSessionId = data.workspaceUnavailable ? sessionId : null;
     setArchivedView(Boolean(data.session.archivedAt));
     restoreComposerDraft();
@@ -758,7 +748,7 @@ async function setSessionArchived(sessionId, archived) {
       method: 'PATCH', body: JSON.stringify({ archived }),
     });
     state.sessionsRequest++;
-    const sessions = state.sessionGroups.get(session.workspaceId);
+    const sessions = state.sessionGroups.get(session.executionWorkspaceId ?? session.workspaceId);
     const index = sessions?.findIndex((entry) => entry.id === sessionId) ?? -1;
     if (index !== -1) sessions[index] = { ...sessions[index], ...session, archivedAt: session.archivedAt };
     if (state.sessionId === sessionId) setArchivedView(Boolean(session.archivedAt));
@@ -817,7 +807,7 @@ function renderHomeWorkspace() {
     return button;
   }));
   if (!items.length) list.textContent = '没有匹配的目录';
-  if (current?.projectRoot && !current.unavailable) {
+  if (current?.checkoutRoot && current.checkoutRoot === current.path && !current.unavailable) {
     const button = document.createElement('button');
     button.type = 'button'; button.textContent = '选择 Git 分支 / 工作区…';
     button.onclick = () => { menu.open = false; void manageWorktrees(current,true); };
@@ -936,7 +926,8 @@ function renderSessionList() {
       const item = document.createElement('li');
       item.className = `session${session.id === state.sessionId ? ' active' : ''}`;
       item.dataset.sessionId = session.id;
-      item.dataset.workspaceId = session.workspaceId;
+      const executionId = session.executionWorkspaceId ?? session.workspaceId;
+      item.dataset.workspaceId = executionId;
 
       const button = document.createElement('button');
       button.type = 'button';
@@ -956,14 +947,14 @@ function renderSessionList() {
       }
       button.append(title);
       button.addEventListener('click', () => {
-        if (session.workspaceId !== state.workspaceId) {
+        if (executionId !== state.workspaceId) {
           leaveCurrentView();
           clearAttachments();
-          state.workspaceId = session.workspaceId;
-          state.sessions = state.sessionGroups.get(session.workspaceId) ?? [];
-          const workspace = state.workspaces.find((w) => w.id === session.workspaceId);
+          state.workspaceId = executionId;
+          state.sessions = state.sessionGroups.get(executionId) ?? [];
+          const workspace = state.workspaces.find((w) => w.id === executionId);
           renderWorkspaceContext(workspace);
-          storage.set('harness-workspace', session.workspaceId);
+          storage.set('harness-workspace', executionId);
         }
         void openSession(session.id);
       });
@@ -982,12 +973,12 @@ function renderSessionList() {
   );
   const projects = new Map();
   for (const w of state.workspaces) {
-    const key=w.projectRoot ?? w.path;
+    const key = w.projectRoot || w.path || w.id;
     if (!projects.has(key)) projects.set(key, []);
     projects.get(key).push(w);
   }
   for (const members of projects.values()) {
-    const workspace = members.find(w=>w.id===state.workspaceId && !w.unavailable) ?? members.find(w=>w.path===w.projectRoot && !w.unavailable) ?? members[0];
+    const workspace = members.find(w => w.path === w.projectRoot && !w.unavailable) ?? members.find(w => w.id === state.workspaceId && !w.unavailable) ?? members[0];
     const rows = [...dom.sessionList.children].filter(row => members.some(w=>w.id===row.dataset.workspaceId));
     if ((query || archived) && rows.length === 0) continue;
     const group = document.createElement('li');
@@ -1015,10 +1006,10 @@ function renderSessionList() {
       empty.textContent = '暂无会话';
       list.append(empty);
     }
-    const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
+    const running = members.some(w => state.sessionGroups.get(w.id)?.some(session => session.running));
     const menu = rowMenu(`项目 ${workspace.name}`, [
       { label: '新会话', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
-      ...(workspace.projectRoot && !workspace.unavailable ? [{label:'Git 工作区…', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
+      ...(workspace.checkoutRoot === workspace.path && workspace.checkoutRoot && !workspace.unavailable ? [{label:'Git 工作区…', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
       { label: '移除', title: workspace.unavailable ? '历史工作区只读' : '仅从侧栏移除，不删除文件', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
@@ -1357,43 +1348,9 @@ function clearAttachments() {
 function workspaceHistoryMessage(workspace) {
   switch (workspace?.unavailableReason) {
     case 'missing-directory': return '原工作目录已不存在。历史消息已保留，请选择可用工作目录。';
-    case 'retired': return workspace.canRecoverLegacy ? '历史工作区尚未确认。若原目录未被删除或替换，可确认并恢复原会话。' : `历史工作区暂不能恢复：${workspace.recoveryError ?? '无法确认原身份'}。历史消息已保留。`;
-    case 'identity-mismatch': return '工作树身份已变化。为避免在错误的代码目录执行，当前会话只读。';
-    case 'identity-unreadable': return '无法读取工作树身份，请检查 Git 元数据及目录权限。历史消息已保留。';
     case 'unregistered': return '此会话的工作区注册记录缺失，无法确认执行目录。历史消息可查看，但不能发送；不会自动绑定到当前项目。';
     default: return '无法确认此会话的工作目录。历史消息已保留。';
   }
-}
-
-let workspaceRecoveryPending = false;
-async function recoverHistoryWorkspace(workspace) {
-  if (state.busy || state.creatingSession || workspaceRecoveryPending || !workspace.canRecoverLegacy) return;
-  if (!confirm(`确认 ${workspace.path} 是此会话原来的目录，且未被删除后重建或替换？恢复后会继续在该目录执行。`)) return;
-  workspaceRecoveryPending = true;
-  ++workspaceContextRequest;
-  const view = state.sessionRequest;
-  renderImagePreviews();
-  try {
-    const response = await fetch('/api/workspaces');
-    if (!response.ok) throw new Error('无法获取恢复凭证。');
-    const token = response.headers.get('x-long-settings-token');
-    if (!token) throw new Error('服务版本不支持恢复，请重启服务。');
-    await api(`/api/workspaces/${encodeURIComponent(workspace.id)}/recover`, {
-      method:'POST', headers:{'x-long-settings-token':token}, body:JSON.stringify({confirmExistingDirectory:true}),
-    });
-    ++workspaceContextRequest;
-    const {workspaces} = await api('/api/workspaces');
-    ++workspaceContextRequest;
-    state.workspaces = workspaces;
-    if (state.workspaceId === workspace.id && view === state.sessionRequest) {
-      const recovered = workspaces.find(w => w.id === workspace.id);
-      if (recovered && !recovered.unavailable) state.unavailableSessionId = null;
-      renderWorkspaceContext(recovered);
-    }
-    renderSessionList(); renderImagePreviews();
-    if (view === state.sessionRequest) showStatus('原工作区已恢复，历史会话可以继续。');
-  } catch (error) { if (view === state.sessionRequest) showStatus(error.message,true); }
-  finally { workspaceRecoveryPending = false; renderImagePreviews(); }
 }
 
 function renderImagePreviews() {
@@ -1403,14 +1360,7 @@ function renderImagePreviews() {
   const notice = document.getElementById('workspace-history-notice');
   const workspace = state.workspaces.find(w => w.id === state.workspaceId);
   notice.hidden = !dom.input.readOnly;
-  notice.textContent = workspaceHistoryMessage(workspace);
-  if (dom.input.readOnly && workspace?.canRecoverLegacy) {
-    const recover = document.createElement('button');
-    recover.type = 'button'; recover.className = 'button'; recover.textContent = '确认原目录并恢复';
-    recover.disabled = state.busy || state.creatingSession || workspaceRecoveryPending;
-    recover.onclick = () => void recoverHistoryWorkspace(workspace);
-    notice.append(' ', recover);
-  }
+  notice.textContent = workspaceHistoryMessage(state.sessionId && state.unresolvedSessionId === state.sessionId ? {unavailableReason:'unregistered'} : workspace);
   dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   document.getElementById('attach-image').disabled = dom.input.readOnly || state.busy || readingImages || pendingImages.length >= 4;
   pendingImages.forEach((url, index) => {
@@ -1660,7 +1610,7 @@ async function refreshSessions() {
     const { sessions, unreadable = [] } = await api('/api/sessions?scope=registered&includeArchived=true');
     if (request !== state.sessionsRequest) return;
     state.sessionGroups = new Map(state.workspaces.map(workspace => [workspace.id, []]));
-    for (const session of sessions) state.sessionGroups.get(session.workspaceId)?.push(session);
+    for (const session of sessions) state.sessionGroups.get(session.executionWorkspaceId ?? session.workspaceId)?.push(session);
     state.sessions = state.sessionGroups.get(state.workspaceId) ?? [];
     const current = state.sessions.find((session) => session.id === state.sessionId);
     if (current !== undefined && !state.busy) {

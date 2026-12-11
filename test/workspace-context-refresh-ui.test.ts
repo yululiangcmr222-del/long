@@ -4,24 +4,15 @@ import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../examples/web/app.js',import.meta.url),'utf8');
 const fn=(name:string)=>{const start=source.indexOf('async function '+name+'(');return source.slice(start,source.indexOf('\n}',start)+2);};
-test('recovery invalidates earlier polling and synchronizes readonly controls without resetting runs',async()=>{
- const old={id:'w',path:'/repo',unavailable:true,canRecoverLegacy:true};
- const fresh={id:'w',path:'/repo',unavailable:false,canRecoverLegacy:false};
- const state={workspaceId:'w',sessionId:'s',sessionRequest:1,workspaces:[old],unavailableSessionId:'s',busy:false,creatingSession:false};
- let late!:(v:unknown)=>void,calls=0,renders=0;
- const context={state,confirm:()=>true,fetch:async()=>({ok:true,headers:{get:()=> 'token'}}),api:async(path:string)=>path.endsWith('/recover')?{}:++calls===1?await new Promise(r=>{late=r;}):{workspaces:[fresh]},renderWorkspaceContext(){},renderCheckoutSelector(){},renderSessionList(){},renderImagePreviews(){renders++;},showStatus(){}};
- const methods=runInNewContext('let workspaceContextRequest=0, workspaceRecoveryPending=false, workspaceContextInFlight=null;'+fn('refreshWorkspaceContext')+'\n'+fn('recoverHistoryWorkspace')+'\n({refreshWorkspaceContext,recoverHistoryWorkspace})',context);
- const poll=methods.refreshWorkspaceContext();await methods.recoverHistoryWorkspace(old);
- late({workspaces:[old]});await poll;
- assert.equal(state.workspaces[0]!.unavailable,false);assert.equal(state.unavailableSessionId,null);assert.ok(renders>0);
-});
-test('available workspace refresh unlocks a historical session opened during recovery',async()=>{
+test('available workspace refresh unlocks a historical session whose original directory returned',async()=>{
  const state={workspaceId:'w',sessionId:'other-history',sessionRequest:2,unavailableSessionId:'other-history',workspaces:[]};
  let readonly=true;
  const refresh=runInNewContext('let workspaceContextRequest=0,workspaceRecoveryPending=false,workspaceContextInFlight=null;'+fn('refreshWorkspaceContext')+'\nrefreshWorkspaceContext;',{
   state,api:async()=>({workspaces:[{id:'w',path:'/repo',unavailable:false}]}),renderWorkspaceContext(){},renderCheckoutSelector(){},renderImagePreviews(){readonly=state.unavailableSessionId===state.sessionId;}
  });
  await refresh();assert.equal(readonly,false);assert.equal(state.unavailableSessionId,null);
+ Object.assign(state,{unresolvedSessionId:state.sessionId,unavailableSessionId:state.sessionId});
+ await refresh();assert.equal(readonly,true,'an available project root cannot unlock an unresolved execution path');
 });
 
 test('workspace refresh updates branch and ignores responses for an abandoned view',async()=>{
