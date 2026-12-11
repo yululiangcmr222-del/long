@@ -167,7 +167,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const settingsToken = randomUUID();
   let removingTree = false;
   async function describeWorkspace(w: WorkspaceInfo, knownRoot?: string) {
-    if (!await registry.available(w.id)) return {...w, unavailable:true};
+    const status = await registry.status(w.id);
+    if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason};
     if (!allowShell) return w;
     const root = knownRoot ?? (await listTrees(w.path).catch(() => []))[0]?.path;
     if (!root) return w;
@@ -627,12 +628,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (request.method === 'GET') {
         await ready;
         const workspaces = await Promise.all(registry.list().map(w => describeWorkspace(w)));
-        const history = registry.historyRoots().map(w => {
+        const history = await Promise.all(registry.historyRoots().map(async w => {
           const pool = dirname(w.path);
           const inferred = pool.endsWith('-worktrees') ? pool.slice(0,-'-worktrees'.length) : undefined;
           const projectRoot = w.projectRoot ?? workspaces.find(root => root.path === inferred)?.path;
-          return {...w, unavailable:true, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
-        });
+          return {...w, unavailable:true, unavailableReason:(await registry.status(w.id)).reason, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
+        }));
         sendJson(response, 200, { workspaces: [...workspaces,...history] });
         return;
       }

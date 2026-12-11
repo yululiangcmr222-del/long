@@ -68,6 +68,21 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
   });
 }
 
+test('workspace list explains when a registered directory is missing', async () => {
+  const server = await startServer();
+  const directory = mkdtempSync(join(tmpdir(), 'missing-checkout-'));
+  try {
+    const result = await api(server.baseUrl, 'POST', '/api/workspaces', { path: directory });
+    const { workspace } = await result.json();
+    rmSync(directory, { recursive: true });
+    const { workspaces } = await (await fetch(server.baseUrl + '/api/workspaces')).json();
+    assert.equal(workspaces.find((w: {id: string}) => w.id === workspace.id).unavailableReason, 'missing-directory');
+  } finally {
+    await server.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('worktree API selects a real checkout, preserves session ownership and retains removed history', async () => {
   const server = await startServer();
   try {

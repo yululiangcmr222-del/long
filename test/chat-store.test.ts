@@ -132,6 +132,18 @@ describe('WorkspaceRegistry', () => {
     await assert.rejects(registry.add(b), /ID 冲突/);
   });
 
+  test('availability status distinguishes missing directories from retired history', async () => {
+    const dir = mkdtempSync(join(dataDir, 'status-'));
+    const root = join(dir, 'root');
+    mkdirSync(root);
+    const registry = new WorkspaceRegistry(dir);
+    const workspace = await registry.add(root);
+    assert.deepEqual(await registry.status(workspace.id), { available: true });
+    rmSync(root, { recursive: true });
+    assert.deepEqual(await registry.status(workspace.id), { available: false, reason: 'missing-directory' });
+    assert.deepEqual(await registry.status('unknown'), { available: false, reason: 'unregistered' });
+  });
+
   test('rejects missing directories', async () => {
     const registry = new WorkspaceRegistry(dataDir);
     await assert.rejects(registry.add(join(sandbox, 'does-not-exist')), /ENOENT|不是目录/);
@@ -139,6 +151,30 @@ describe('WorkspaceRegistry', () => {
 });
 
 describe('SessionStore', () => {
+  test('missing workspaceId uses the owning project root, never replaces an existing binding', async () => {
+    const store = new SessionStore(dataDir);
+    const original = await store.create('linked-checkout');
+    const file = join(dataDir, 'sessions', `${original.id}.json`);
+    const legacy = { ...original, projectRoot: sandbox } as Record<string, unknown>;
+    delete legacy.workspaceId;
+    await writeFile(file, JSON.stringify(legacy));
+    assert.equal((await store.get(original.id))?.workspaceId, workspaceId(sandbox));
+    assert.equal((await store.list(workspaceId(sandbox))).some(s => s.id === original.id), true);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).workspaceId, undefined, 'reading does not rewrite history');
+    await writeFile(file, JSON.stringify({ ...legacy, workspaceId: 'linked-checkout' }));
+    assert.equal((await store.get(original.id))?.workspaceId, 'linked-checkout');
+  });
+
+  test('missing workspaceId without a root project does not guess a directory', async () => {
+    const store = new SessionStore(dataDir);
+    const original = await store.create('original');
+    const legacy = { ...original } as Record<string, unknown>;
+    delete legacy.workspaceId;
+    const file = join(dataDir, 'sessions', `${original.id}.json`);
+    await writeFile(file, JSON.stringify(legacy));
+    await assert.rejects(store.get(original.id), /无法读取会话/);
+    await writeFile(file, JSON.stringify(original));
+  });
   test('persists compaction separately from original history', async () => {
     const store = new SessionStore(dataDir);
     const record = await store.create('test');

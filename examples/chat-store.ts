@@ -12,7 +12,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { checkoutIdentity, inGitDirectory } from './worktrees.ts';
 import type { Message, Usage } from '@long/ai';
 
@@ -247,11 +247,29 @@ export class WorkspaceRegistry {
     return this.roots.get(id);
   }
 
-  async available(id: string): Promise<boolean> {
-    const w = this.get(id);
-    if (!w || !(await stat(w.path).catch(() => undefined))?.isDirectory()) return false;
+  async status(id: string): Promise<{ available: boolean; reason?: 'missing-directory' | 'identity-mismatch' | 'identity-unreadable' | 'retired' | 'unregistered' }> {
+    const w = this.get(id) ?? this.historyRoots().find(root => root.id === id);
+    if (!w) return { available: false, reason: 'unregistered' };
+    try {
+      if (!(await stat(w.path)).isDirectory()) return { available: false, reason: 'missing-directory' };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return { available: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing-directory' : 'identity-unreadable' };
+    }
+    if (!this.get(id)) return { available: false, reason: 'retired' };
     const expected = this.identities.get(id);
-    return !expected || await checkoutIdentity(w.path).catch(() => undefined) === expected;
+    if (!expected) return { available: true };
+    try {
+      return await checkoutIdentity(w.path) === expected
+        ? { available: true }
+        : { available: false, reason: 'identity-mismatch' };
+    } catch {
+      return { available: false, reason: 'identity-unreadable' };
+    }
+  }
+
+  async available(id: string): Promise<boolean> {
+    return (await this.status(id)).available;
   }
 
   /** Register a directory (must exist). Returns the existing entry when known. */
@@ -471,12 +489,20 @@ export class SessionStore {
     try {
       const parsed: unknown = JSON.parse(await readFile(join(this.directory, `${id}.json`), 'utf8'));
       if (parsed === null || typeof parsed !== 'object') throw new Error('Invalid session record.');
-      const record = parsed as Partial<SessionRecord>;
-      if (record.id !== id || typeof record.workspaceId !== 'string') throw new Error('Invalid session identity.');
+      const record = parsed as Partial<SessionRecord> & { projectRoot?: unknown };
+      // Legacy sessions may identify their project without an explicit checkout.
+      // Only an explicit absolute project root is evidence of ownership; never
+      // infer it from whichever directory the UI happens to have selected.
+      const owner = typeof record.workspaceId === 'string' && record.workspaceId.trim()
+        ? record.workspaceId
+        : (record.workspaceId === undefined || record.workspaceId === '') &&
+          typeof record.projectRoot === 'string' && isAbsolute(record.projectRoot)
+          ? workspaceId(record.projectRoot) : undefined;
+      if (record.id !== id || !owner) throw new Error('Invalid session identity.');
       if (record.messages !== undefined && !Array.isArray(record.messages)) throw new Error('Invalid session messages.');
       return {
         id: record.id,
-        workspaceId: record.workspaceId,
+        workspaceId: owner,
         title: typeof record.title === 'string' && record.title !== '' ? record.title : '新对话',
         ...(typeof record.model === 'string' && record.model !== '' ? { model: record.model } : {}),
         ...(typeof record.thinking === 'string' ? { thinking: record.thinking } : {}),
