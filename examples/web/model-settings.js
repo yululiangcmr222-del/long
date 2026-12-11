@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { bindTranslatedText, bindTranslatedAttribute } from './tool-locale.js';
 import { mergeDiscoveredModels } from './model-discovery.js';
 
 export function bindModelSettings({ api, onSaved, isBusy }) {
@@ -50,7 +51,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       const invalid = draft.providers[i].models.findIndex((m) => !m.id.trim());
       if (invalid < 0) continue;
       pi = i; mi = invalid; view = 'model'; render();
-      error.textContent = t('settings.incomplete');
+      bindTranslatedText(error, 'settings.incomplete');
       $('settings-model-id').focus();
       return false;
     }
@@ -108,7 +109,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $('settings-base-url').value = p.baseUrl;
     $('settings-key-env').value = p.apiKeyEnv || '';
     key.value = p.apiKey || '';
-    key.placeholder = t(p.hasApiKey ? 'settings.storedKey' : 'settings.optionalKey');
+    bindTranslatedAttribute(key, 'placeholder', p.hasApiKey ? 'settings.storedKey' : 'settings.optionalKey');
     $('settings-clear-key').checked = p.apiKey === '';
     if (!m) { renderDefaults(); return; }
     $('settings-model-id').value = m.id;
@@ -165,7 +166,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     const p = provider();
     for (const control of $('model-settings-form').elements) control.disabled = true;
     error.dataset.state = 'pending';
-    error.textContent = t('settings.fetching');
+    bindTranslatedText(error, 'settings.fetching');
     try {
       await api('/api/model-settings', { method: 'PUT', headers: { 'x-long-settings-token': token }, body: JSON.stringify(draft) });
       // Saved credentials must not be accidentally resubmitted after an endpoint change.
@@ -207,7 +208,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       pi = 0; mi = 0; view = 'provider';
       for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable && control.id !== 'skills-settings-open';
       render();
-      if (!editable) error.textContent = t('settings.readOnly');
+      if (!editable) bindTranslatedText(error, 'settings.readOnly');
     } catch (err) { if (dialog.open && request === loadRequest) error.textContent = err.message; }
     finally { if (request === loadRequest) setHeaderBusy(false); }
   });

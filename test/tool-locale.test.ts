@@ -1,8 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLocale } from '../examples/web/i18n.js';
-import { traceLabel, bindTranslatedText, refreshTranslatedText } from '../examples/web/tool-locale.js';
+import { traceLabel, bindTranslatedText, bindTranslatedAttribute, refreshTranslatedText } from '../examples/web/tool-locale.js';
 
+test('bound attributes switch without touching drafts or external updates', () => {
+  const locale = createLocale();
+  const attrs = new Map<string, string>();
+  const element = { dataset: {}, value: 'unsaved secret', getAttribute: (key: string) => attrs.get(key), setAttribute: (key: string, value: string) => attrs.set(key, value) };
+  bindTranslatedAttribute(element, 'placeholder', 'settings.storedKey', {}, locale.t);
+  locale.setLocale('en');
+  refreshTranslatedText({ querySelectorAll: (selector: string) => selector.includes('attribute') ? [element] : [] }, locale.t);
+  assert.equal(attrs.get('placeholder'), locale.t('settings.storedKey'));
+  assert.equal(element.value, 'unsaved secret');
+  attrs.set('placeholder', 'external');
+  locale.setLocale('zh-CN');
+  refreshTranslatedText({ querySelectorAll: (selector: string) => selector.includes('attribute') ? [element] : [] }, locale.t);
+  assert.equal(attrs.get('placeholder'), 'external');
+});
 test('tool trace uses English plural rules and Chinese counts', () => {
   const locale = createLocale(); locale.setLocale('en');
   assert.equal(traceLabel(locale.t, 2, 1, 0, '4.7s'), '2 model calls · 1 tool call · Duration 4.7s');

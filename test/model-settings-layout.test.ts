@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { bindTranslatedAttribute } from '../examples/web/tool-locale.js';
 import { t } from '../examples/web/i18n.js';
 import { runInNewContext } from 'node:vm';
 
@@ -17,10 +18,10 @@ test('settings show only the selected editor, including an empty catalog', () =>
         return nodes.get(id);
       };
       runInNewContext(`${render}\nrender();`, {
-        $, t, view, editable: true, saving: false,
+        $, t, bindTranslatedAttribute, view, editable: true, saving: false,
         provider: () => empty ? undefined : { id: 'one', name: 'One', models: [{}] },
         model: () => noModel ? undefined : { id: 'model' },
-        key: {}, renderNavigation() {}, renderDefaults() {},
+        key: { dataset: {}, setAttribute() {} }, renderNavigation() {}, renderDefaults() {},
       });
       assert.equal($('settings-default-panel').hidden, view !== 'default');
       assert.equal($('settings-provider-panel').hidden, empty || view !== 'provider');

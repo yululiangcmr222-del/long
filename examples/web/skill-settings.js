@@ -1,4 +1,5 @@
-import { t, getLocale } from './i18n.js';
+import { t } from './i18n.js';
+import { bindTranslatedText, bindTranslatedAttribute } from './tool-locale.js';
 
 export function bindSkillSettings({ api, workspaceId }) {
   const $ = id => document.getElementById(id);
@@ -17,23 +18,32 @@ export function bindSkillSettings({ api, workspaceId }) {
     dialog.querySelectorAll('[data-install-source]').forEach(el => {
       const installed = data?.packages.some(pkg => pkg.source === el.dataset.installSource && pkg.names.includes(el.dataset.installName));
       el.disabled = unavailable || installed;
-      el.textContent = t(installed ? 'settings.installed' : 'settings.install');
+      bindTranslatedText(el, installed ? 'settings.installed' : 'settings.install');
     });
   }
   function report(message, error = false) {
     $('skills-message').textContent = message;
     $('skills-message').dataset.state = error ? 'error' : '';
   }
+  function reportKey(key, error = false) {
+    bindTranslatedText($('skills-message'), key);
+    $('skills-message').dataset.state = error ? 'error' : '';
+  }
   const route = () => '/api/skills?' + new URLSearchParams({ scope: $('skills-scope').value, workspaceId: workspaceId() || '' });
   const button = (text, action) => {
     const element = document.createElement('button'); element.type = 'button'; element.className = 'button ghost'; element.textContent = text; element.onclick = action; return element;
   };
+  const translatedButton = (key, action, options = {}) => {
+    const element = button('', action);
+    bindTranslatedText(element, key, options);
+    return element;
+  };
   async function run(action, message = '') {
     if (busy) return;
-    busy = true; report(message || t('settings.loading'));
+    busy = true; reportKey(message || 'settings.loading');
     dialog.setAttribute('aria-busy', 'true');
     syncControls();
-    try { await action(); $('skills-message').textContent = t(data?.restrictedMode ? 'settings.restricted' : 'settings.trusted'); }
+    try { await action(); reportKey(data?.restrictedMode ? 'settings.restricted' : 'settings.trusted'); }
     catch (error) { report(error.message || t('settings.failed'), true); }
     finally {
       busy = false; dialog.removeAttribute('aria-busy');
@@ -74,11 +84,11 @@ export function bindSkillSettings({ api, workspaceId }) {
       toggle.className = 'skills-group-switch';
       toggle.setAttribute('role', 'switch');
       toggle.setAttribute('aria-checked', String(!pkg.disabled));
-      toggle.title = t(pkg.disabled ? 'settings.enablePkg' : 'settings.disablePkg');
+      bindTranslatedAttribute(toggle, 'title', pkg.disabled ? 'settings.enablePkg' : 'settings.disablePkg');
       toggle.dataset.mutation = 'true';
-      toggle.setAttribute('aria-label', `${toggle.title} ${pkg.source}`);
+      bindTranslatedAttribute(toggle, 'aria-label', pkg.disabled ? 'settings.enableNamedPkg' : 'settings.disableNamedPkg', { name: pkg.source });
       const status = document.createElement('p'); status.className = 'skills-group-status';
-      status.textContent = pkg.disabled ? t('settings.disabledPkg') : t('settings.enabledCount', { enabled: pkg.names.filter(name => !data.disabled.includes(name)).length, total: pkg.names.length });
+      bindTranslatedText(status, pkg.disabled ? 'settings.disabledPkg' : 'settings.enabledCount', { enabled: pkg.names.filter(name => !data.disabled.includes(name)).length, total: pkg.names.length });
       header.append(heading, toggle);
       group.append(header, status, children); list.append(group);
       groups.set(pkg.source, children);
@@ -91,15 +101,15 @@ export function bindSkillSettings({ api, workspaceId }) {
       const pkg = data.packages.find(pkg => pkg.names.includes(skill.name));
       const disabled = pkg?.disabled || data.disabled.includes(skill.name);
       item.dataset.enabled = String(!disabled);
-      item.title = skill.name + t(pkg?.disabled ? 'settings.pkgOff' : disabled ? 'settings.off' : 'settings.on');
+      bindTranslatedAttribute(item, 'title', pkg?.disabled ? 'settings.namedPkgOff' : disabled ? 'settings.namedOff' : 'settings.namedOn', { name: skill.name });
       if (!pkg && !local) {
         local = document.createElement('section'); local.className = 'skills-group';
-        const label = document.createElement('p'); label.className = 'skills-group-status'; label.textContent = t('settings.local');
+        const label = document.createElement('p'); label.className = 'skills-group-status'; bindTranslatedText(label, 'settings.local');
         local.append(label); list.append(local);
       }
       (groups.get(pkg?.source) ?? local).append(item);
     }
-    if (!data?.skills.length) { const empty = document.createElement('p'); empty.className = 'skills-empty'; empty.textContent = t('settings.noSkills'); $('skills-list').append(empty); }
+    if (!data?.skills.length) { const empty = document.createElement('p'); empty.className = 'skills-empty'; bindTranslatedText(empty, 'settings.noSkills'); $('skills-list').append(empty); }
     for (const issue of data?.issues ?? []) {
       const error = document.createElement('p'); error.className = 'skills-empty'; error.textContent = `${issue.path}: ${issue.message}`;
       $('skills-list').append(error);
@@ -121,14 +131,14 @@ export function bindSkillSettings({ api, workspaceId }) {
     $('skills-detail-source').textContent = detail.path;
     $('skills-detail-description').textContent = detail.description;
     $('skills-content').textContent = detail.content;
-    $('skills-toggle').textContent = t(data.disabled.includes(name) ? 'settings.enableSkill' : 'settings.disableSkill');
+    bindTranslatedText($('skills-toggle'), data.disabled.includes(name) ? 'settings.enableSkill' : 'settings.disableSkill');
     const pkg = data.packages.find(pkg => pkg.names.includes(name));
     $('skills-packages').replaceChildren();
     if (pkg) {
-      const text = document.createElement('span'); text.textContent = `${pkg.source} · ${pkg.revision.slice(0, 8)}${pkg.disabled ? t('settings.inactive') : ''}`;
-      const update = button(t('settings.update'), () => run(() => mutate('update', pkg.source), t('settings.updating')));
+      const text = document.createElement('span'); bindTranslatedText(text, pkg.disabled ? 'settings.packageInactive' : 'settings.packageRevision', { name: pkg.source, revision: pkg.revision.slice(0, 8) });
+      const update = translatedButton('settings.update', () => run(() => mutate('update', pkg.source), 'settings.updating'));
       update.dataset.mutation = 'true';
-      const remove = button(t('settings.removePkg'), () => {
+      const remove = translatedButton('settings.removePkg', () => {
         if (confirm(t('settings.confirmRemove', { name: pkg.source }))) void run(() => mutate('remove', pkg.source));
       });
       remove.dataset.mutation = 'true';
@@ -144,7 +154,7 @@ export function bindSkillSettings({ api, workspaceId }) {
     } catch (error) {
       data = undefined; loadedRoute = ''; selected = null; showAdd();
       $('skills-root').textContent = '';
-      $('skills-list').textContent = t('settings.loadFailed');
+      bindTranslatedText($('skills-list'), 'settings.loadFailed');
       throw error;
     }
     if (selected && data.skills.some(skill => skill.name === selected)) await showDetail(selected);
@@ -166,7 +176,7 @@ export function bindSkillSettings({ api, workspaceId }) {
   $('skills-settings-open').onclick = () => {
     selectTab(true);
     if (!data || loadedRoute !== route()) void run(refresh);
-    else { renderList(); syncControls(); report(t(data.restrictedMode ? 'settings.restricted' : 'settings.trusted')); }
+    else { renderList(); syncControls(); reportKey(data.restrictedMode ? 'settings.restricted' : 'settings.trusted'); }
   };
   $('skills-model-tab').onclick = () => selectTab(false);
   $('model-settings-open').addEventListener('click', () => selectTab(false));
@@ -184,13 +194,13 @@ export function bindSkillSettings({ api, workspaceId }) {
   $('skills-install-form').onsubmit = event => {
     event.preventDefault();
     const source = $('skills-source').value.trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(source)) { report(t('settings.repoFormat'), true); $('skills-source').focus(); return; }
-    void run(() => mutate('install', source), t('settings.installingPkg'));
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(source)) { reportKey('settings.repoFormat', true); $('skills-source').focus(); return; }
+    void run(() => mutate('install', source), 'settings.installingPkg');
   };
   $('skills-search-form').onsubmit = event => {
     event.preventDefault();
     const query = $('skills-query').value.trim();
-    if (!query || query.length > 100) { report(t('settings.querySize'), true); $('skills-query').focus(); return; }
+    if (!query || query.length > 100) { reportKey('settings.querySize', true); $('skills-query').focus(); return; }
     $('skills-results').replaceChildren();
     void run(async () => {
       const result = await api('/api/skills?q=' + encodeURIComponent(query));
@@ -198,13 +208,13 @@ export function bindSkillSettings({ api, workspaceId }) {
       $('skills-results').replaceChildren(...result.skills.map(skill => {
         const row = document.createElement('div'); row.className = 'skills-result';
         const info = document.createElement('div'); const title = document.createElement('strong'); title.textContent = skill.name;
-        const meta = document.createElement('p'); meta.textContent = `${skill.source} · ${skill.installs.toLocaleString(getLocale())} installs`;
+        const meta = document.createElement('p'); bindTranslatedText(meta, 'settings.installCount', { name: skill.source, count: skill.installs });
         info.append(title, meta);
-        const install = button(t('settings.install'), () => run(async () => { await mutate('install', skill.source, skill.name); install.textContent = t('settings.installed'); }, t('settings.installing')));
+        const install = translatedButton('settings.install', () => run(async () => { await mutate('install', skill.source, skill.name); bindTranslatedText(install, 'settings.installed'); }, 'settings.installing'));
         install.dataset.installSource = skill.source; install.dataset.installName = skill.name;
         row.append(info, install); return row;
       }));
-      if (!result.skills.length) { const empty = document.createElement('p'); empty.className = 'skills-empty'; empty.textContent = t('settings.noResults'); $('skills-results').append(empty); }
-    }, t('settings.searching'));
+      if (!result.skills.length) { const empty = document.createElement('p'); empty.className = 'skills-empty'; bindTranslatedText(empty, 'settings.noResults'); $('skills-results').append(empty); }
+    }, 'settings.searching');
   };
 }

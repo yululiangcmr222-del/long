@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { bindTranslatedText } from './tool-locale.js';
+import { bindTranslatedText, bindTranslatedAttribute } from './tool-locale.js';
 export function renderEditDiff(content) {
   let diff;
   try { diff = JSON.parse(content).diff; } catch { return null; }
@@ -24,7 +24,7 @@ export function renderEditDiff(content) {
   const view = element('div', 'edit-diff');
   view.setAttribute('tabindex', '0');
   view.setAttribute('role', 'region');
-  view.setAttribute('aria-label', t('activity.diff'));
+  bindTranslatedAttribute(view, 'aria-label', 'activity.diff');
   const grid = element('div', 'edit-diff-grid');
   grid.append(translated('edit-diff-heading', 'activity.before'), translated('edit-diff-heading', 'activity.after'));
   for (const row of diff.rows) {

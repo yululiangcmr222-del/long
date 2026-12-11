@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { bindTranslatedText } from '../examples/web/tool-locale.js';
 import { t } from '../examples/web/i18n.js';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
@@ -20,9 +21,9 @@ test('leaving an untouched model removes only the empty draft, not real IDs or e
 });
 
 test('save locates unfinished models in other providers before sending the catalog', () => {
-  const context = { t,
+  const context = { t, bindTranslatedText,
     draft: { providers: [{ models: [{ id: '' }] }, { models: [{ id: 'valid' }] }] },
-    pi: 1, mi: 0, view: 'provider', error: { textContent: '' },
+    pi: 1, mi: 0, view: 'provider', error: { textContent: '', dataset: {} },
     capture() {}, render() {}, $: () => ({ focus() {} }),
   };
   assert.equal(runInNewContext(`${helpers}\nvalidateDraft();`, context), false);
