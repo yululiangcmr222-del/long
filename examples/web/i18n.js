@@ -1,4 +1,9 @@
 const messages = {
+  'nav.noMatches': { 'zh-CN': '没有找到匹配的会话', en: 'No matching chats' },
+  'nav.noArchived': { 'zh-CN': '暂无已归档会话', en: 'No archived chats' },
+  'nav.firstChat': { 'zh-CN': '还没有会话，开始一个新任务吧', en: 'Start a new chat to get going' },
+  'nav.noChats': { 'zh-CN': '暂无会话', en: 'No chats yet' },
+  'chat.replyTime': { 'zh-CN': '回复时间', en: 'Reply time' },
   'chat.send': { 'zh-CN': '发送 ↑', en: 'Send ↑' },
   'chat.sendHint': { 'zh-CN': '发送消息', en: 'Send message' },
   'chat.steer': { 'zh-CN': '补充 ↑', en: 'Add ↑' },

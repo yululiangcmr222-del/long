@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext as evaluate } from 'node:vm';
+import { t } from '../examples/web/i18n.js';
+const runInNewContext = (code: string, context: object) => evaluate(code, Object.assign(context, { t }));
 
 const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
 function functionSource(name: string): string {

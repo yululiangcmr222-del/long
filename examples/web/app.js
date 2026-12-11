@@ -19,6 +19,8 @@ import { getSessionView, saveSessionView, deleteSessionView } from './session-vi
 let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindSkillSettings } from './skill-settings.js';
+import { getLocale, setLocale, onLocaleChange, t } from './i18n.js';
+import { applyChatLocale, updateSendLabel } from './chat-locale.js';
 import { bindModelSettings } from './model-settings.js';
 import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from './run-progress.js';
 
@@ -150,6 +152,16 @@ let pendingImages = [];
 let readingImages = false;
 let attachmentGeneration = 0;
 
+const languageSelect = document.getElementById('ui-locale');
+function refreshLocale() {
+  languageSelect.value = getLocale();
+  applyChatLocale(document, { getLocale, t }, state.busy);
+  if (!state.sessionId && !state.loadingSession) dom.sessionTitle.textContent = t('nav.new');
+  if (['就绪', 'Ready', '生成中…', 'Generating…'].includes(dom.status.textContent)) dom.status.textContent = t(state.busy ? 'chat.busy' : 'chat.ready');
+}
+refreshLocale();
+onLocaleChange(() => { refreshLocale(); renderSessionList(); });
+languageSelect.addEventListener('change', () => setLocale(languageSelect.value));
 void init();
 
 async function init() {
@@ -464,8 +476,8 @@ function renderSessionOverview(data) {
 
   const budget = data.contextBudget;
   const estimate = describeContextBudget(budget);
-  const format = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
-  const percent = (value) => value == null ? '—' : `${value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`;
+  const format = (value) => value == null ? '—' : value.toLocaleString(getLocale());
+  const percent = (value) => value == null ? '—' : `${value.toLocaleString(getLocale(), { maximumFractionDigits: 1 })}%`;
   const { counts, usage } = summarizeSession(data.messages ?? [], data.runs ?? []);
   button.setAttribute('aria-label', !budget || estimate.inputPercent === null
     ? '会话信息'
@@ -732,7 +744,7 @@ async function deleteSession(sessionId) {
 function renderHomeWorkspace() {
   const menu = document.getElementById('home-workspace-menu');
   const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
-  document.getElementById('home-workspace-name').textContent = current?.name ?? '选择目录';
+  document.getElementById('home-workspace-name').textContent = current?.name ?? t('nav.folder');
   menu.hidden = !!state.sessionId;
   menu.querySelector('summary').title = current?.path ?? '选择任务工作目录';
   const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
@@ -863,7 +875,7 @@ function renderSessionList() {
   const archiveToggle = document.getElementById('archived-sessions');
   const archived = archiveToggle.getAttribute('aria-pressed') === 'true';
   document.getElementById('archive-count').textContent = String(allSessions.filter((session) => session.archivedAt).length);
-  document.getElementById('archive-label').textContent = archived ? '返回会话' : '已归档';
+  document.getElementById('archive-label').textContent = t(archived ? 'nav.back' : 'nav.archived');
   const visible = allSessions.filter((session) => Boolean(session.archivedAt) === archived);
   if (archived) visible.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   const sessions = visible.filter((session) => session.title.toLocaleLowerCase().includes(query));
@@ -949,7 +961,7 @@ function renderSessionList() {
     if (rows.length === 0 && !query) {
       const empty = document.createElement('li');
       empty.className = 'project-empty';
-      empty.textContent = '暂无会话';
+      empty.textContent = t('nav.noChats');
       list.append(empty);
     }
     const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
@@ -966,7 +978,7 @@ function renderSessionList() {
   if (sessions.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'session-empty';
-    empty.textContent = query ? '没有找到匹配的会话' : archived ? '暂无已归档会话' : '还没有会话，开始一个新任务吧';
+    empty.textContent = t(query ? 'nav.noMatches' : archived ? 'nav.noArchived' : 'nav.firstChat');
     dom.sessionList.append(empty);
   }
 }
@@ -1078,7 +1090,7 @@ function formatTime(value) {
   if (diff < 60_000) return '刚刚';
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+  return date.toLocaleDateString(getLocale(), { month: '2-digit', day: '2-digit' });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1257,9 +1269,7 @@ function setBusy(busy) {
   }
   renderImagePreviews();
   dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
-  dom.send.textContent = busy ? '补充 ↑' : '发送 ↑';
-  dom.send.title = busy ? '补充消息' : '发送消息';
-  dom.send.setAttribute('aria-label', dom.send.title);
+  updateSendLabel(dom.send, t, busy);
   document.querySelector('.main').classList.toggle('is-busy', busy);
   for (const control of [dom.workspaceToggle, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open')]) control.disabled = busy;
   for (const control of dom.workspaceForm.elements) control.disabled = busy;
@@ -1273,7 +1283,7 @@ function setBusy(busy) {
   }
   dom.stop.hidden = !busy || state.loadingSession;
   dom.send.hidden = false;
-  dom.status.textContent = busy ? '生成中…' : '就绪';
+  dom.status.textContent = t(busy ? 'chat.busy' : 'chat.ready');
 }
 
 function showStatus(text, isError) {
@@ -1512,7 +1522,7 @@ async function send(text) {
     state.controller = null;
     setBusy(false);
     dom.status.classList.remove('error');
-    dom.status.textContent = view.aborted ? '已停止' : '就绪';
+    dom.status.textContent = t(view.aborted ? 'chat.stopped' : 'chat.ready');
     void refreshSessions();
     dom.input.focus();
     try {
@@ -1627,9 +1637,9 @@ function clearConversation() {
   chatScroll?.reset();
   dom.messages.replaceChildren(dom.empty);
   dom.empty.hidden = false;
-  dom.sessionTitle.textContent = '新会话';
+  dom.sessionTitle.textContent = t('nav.new');
   dom.jumpBottom.hidden = true;
-  dom.status.textContent = '就绪';
+  dom.status.textContent = t('chat.ready');
   dom.status.classList.remove('error');
 }
 
@@ -1973,9 +1983,9 @@ function renderMessageTime(view, at) {
     view.head.querySelector('.who').after(time);
   }
   time.dateTime = date.toISOString();
-  time.title = `回复时间：${date.toLocaleString('zh-CN', { hour12: false })}`;
+  time.title = `${t('chat.replyTime')}: ${date.toLocaleString(getLocale(), { hour12: false })}`;
   const today = date.toDateString() === new Date().toDateString();
-  time.textContent = date.toLocaleString('zh-CN', {
+  time.textContent = date.toLocaleString(getLocale(), {
     ...(today ? {} : { month: '2-digit', day: '2-digit', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }),
     hour: '2-digit', minute: '2-digit', hour12: false,
   });
@@ -2004,7 +2014,7 @@ function renderStats(view, stats) {
 
 function compactTokens(count) {
   if (!Number.isFinite(count) || count < 0) return '—';
-  return Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(count);
+  return Intl.NumberFormat(getLocale(),  { notation: 'compact', maximumFractionDigits: 1 }).format(count);
 }
 
 function describeRun(stats) {

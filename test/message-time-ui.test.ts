@@ -8,7 +8,7 @@ test('message time preserves saved timestamp and ignores missing or invalid date
   const code = source.slice(source.indexOf('function renderMessageTime('), source.indexOf('function renderStats('));
   let time: any;
   const view = { head: { querySelector: (selector: string) => selector === '.who' ? { after(value: any) { time = value; } } : time } };
-  const context = { view, document: { createElement: () => ({}) } };
+  const context = { getLocale: () => 'zh-CN', t: () => '回复时间', view, document: { createElement: () => ({}) } };
   runInNewContext(code + '\nrenderMessageTime(view, null); renderMessageTime(view, "bad");', context);
   assert.equal(time, undefined);
   runInNewContext('renderMessageTime(view, "2025-06-01T12:34:00.000Z");', context);
