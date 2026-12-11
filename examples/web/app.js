@@ -276,6 +276,19 @@ function leaveCurrentView() {
   setBusy(false);
 }
 
+function renderCheckoutSelector(workspace) {
+  const button = document.getElementById('checkout-selector');
+  if (!button) return;
+  button.hidden = !!state.sessionId || !workspace?.projectRoot || !!workspace.unavailable;
+  button.textContent = `${workspace?.branch ?? workspace?.name ?? '工作树'} ▾`;
+  button.title = workspace?.path ?? '';
+  button.disabled = state.busy || state.creatingSession;
+  button.onclick = () => {
+    if (state.sessionId || state.busy || state.creatingSession || workspace?.unavailable) return;
+    void manageWorktrees(workspace,true);
+  };
+}
+
 function renderWorkspaceContext(workspace) {
   if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
   const project = workspace.projectName ?? workspace.name;
@@ -732,7 +745,8 @@ async function deleteSession(sessionId) {
 function renderHomeWorkspace() {
   const menu = document.getElementById('home-workspace-menu');
   const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
-  document.getElementById('home-workspace-name').textContent = current?.name ?? '选择目录';
+  renderCheckoutSelector(current);
+  document.getElementById('home-workspace-name').textContent = current?.path ?? '选择目录';
   menu.hidden = !!state.sessionId;
   menu.querySelector('summary').title = current?.path ?? '选择任务工作目录';
   const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
@@ -1291,11 +1305,53 @@ function clearAttachments() {
   renderImagePreviews();
 }
 
+function workspaceHistoryMessage(workspace) {
+  switch (workspace?.unavailableReason) {
+    case 'missing-directory': return '原工作目录已不存在。历史消息已保留，请选择可用工作目录。';
+    case 'retired': return '历史工作区尚未确认。若原目录未被删除或替换，可确认并恢复原会话。';
+    case 'identity-mismatch': return '工作树身份已变化。为避免在错误的代码目录执行，当前会话只读。';
+    case 'identity-unreadable': return '无法读取工作树身份，请检查 Git 元数据及目录权限。历史消息已保留。';
+    default: return '无法确认此会话的工作目录。历史消息已保留。';
+  }
+}
+
+async function recoverHistoryWorkspace(workspace) {
+  if (state.busy || state.creatingSession) return;
+  if (!confirm(`确认 ${workspace.path} 是此会话原来的目录，且未被删除后重建或替换？恢复后会继续在该目录执行。`)) return;
+  try {
+    const response = await fetch('/api/workspaces');
+    if (!response.ok) throw new Error('无法获取恢复凭证。');
+    const token = response.headers.get('x-long-settings-token');
+    if (!token) throw new Error('服务版本不支持恢复，请重启服务。');
+    await api(`/api/workspaces/${encodeURIComponent(workspace.id)}/recover`, {
+      method:'POST', headers:{'x-long-settings-token':token}, body:JSON.stringify({confirmExistingDirectory:true}),
+    });
+    const {workspaces} = await api('/api/workspaces');
+    state.workspaces = workspaces;
+    if (state.workspaceId === workspace.id) {
+      state.unavailableSessionId = null;
+      renderWorkspaceContext(workspaces.find(w => w.id === workspace.id));
+    }
+    renderSessionList(); renderImagePreviews();
+    showStatus('原工作区已恢复，历史会话可以继续。');
+  } catch (error) { showStatus(error.message,true); }
+}
+
 function renderImagePreviews() {
   const container = document.getElementById('image-previews');
   container.replaceChildren();
   dom.input.readOnly = (!!state.sessionId && state.sessionId === state.unavailableSessionId) || !!state.workspaces.find(w => w.id === state.workspaceId)?.unavailable;
-  document.getElementById('workspace-history-notice').hidden = !dom.input.readOnly;
+  const notice = document.getElementById('workspace-history-notice');
+  const workspace = state.workspaces.find(w => w.id === state.workspaceId);
+  notice.hidden = !dom.input.readOnly;
+  notice.textContent = workspaceHistoryMessage(workspace);
+  if (dom.input.readOnly && workspace?.unavailableReason === 'retired') {
+    const recover = document.createElement('button');
+    recover.type = 'button'; recover.className = 'button'; recover.textContent = '确认原目录并恢复';
+    recover.disabled = state.busy || state.creatingSession;
+    recover.onclick = () => void recoverHistoryWorkspace(workspace);
+    notice.append(' ', recover);
+  }
   document.getElementById('attach-image').disabled = dom.input.readOnly || state.busy || readingImages || pendingImages.length >= 4;
   pendingImages.forEach((url, index) => {
     const tile = document.createElement('div');

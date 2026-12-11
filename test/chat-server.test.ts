@@ -68,6 +68,34 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
   });
 }
 
+test('legacy recovery endpoint requires explicit confirmation and preserves owner', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recover-api-'));
+  temporaryDirs.push(dir);
+  const repo = join(dir, 'repo');
+  await promisify(execFile)('git', ['init', repo]);
+  const { workspaceId } = await import('../examples/chat-store.ts');
+  const path = realpathSync.native(repo), id = workspaceId(path);
+  await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{ retiredId: id, path, projectRoot: path }]));
+  const server = await startServer({}, dir);
+  try {
+    const response = await fetch(server.baseUrl + '/api/workspaces');
+    const token = response.headers.get('x-long-settings-token')!;
+    const post = (confirmExistingDirectory: boolean) => fetch(`${server.baseUrl}/api/workspaces/${id}/recover`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-long-settings-token': token },
+      body: JSON.stringify({ confirmExistingDirectory }),
+    });
+    assert.equal((await fetch(`${server.baseUrl}/api/workspaces/${id}/recover`, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({confirmExistingDirectory:true}) })).status, 403);
+    assert.equal((await post(false)).status, 400);
+    const recovered = await post(true);
+    assert.equal(recovered.status, 200);
+    const recoveredWorkspace = (await recovered.json()).workspace;
+    assert.equal(recoveredWorkspace.id, id);
+    assert.equal(typeof recoveredWorkspace.branch, 'string');
+    const { workspaces } = await (await fetch(server.baseUrl + '/api/workspaces')).json();
+    assert.equal(workspaces.find((w: {id:string}) => w.id === id).unavailable, undefined);
+  } finally { await server.close(); }
+});
+
 test('workspace list explains when a registered directory is missing', async () => {
   const server = await startServer();
   const directory = mkdtempSync(join(tmpdir(), 'missing-checkout-'));

@@ -170,10 +170,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const status = await registry.status(w.id);
     if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason};
     if (!allowShell) return w;
-    const root = knownRoot ?? (await listTrees(w.path).catch(() => []))[0]?.path;
+    const trees = await listTrees(w.path).catch(() => []);
+    const root = knownRoot ?? trees[0]?.path;
     if (!root) return w;
     await registry.rememberProject(w.path, root);
-    return {...w, projectRoot:root, projectName:basename(root)};
+    const checkout = trees.find(tree => relative(tree.path,w.path) === '');
+    return {...w, projectRoot:root, projectName:basename(root), ...(checkout ? {branch:checkout.branch ?? '分离 HEAD'} : {})};
   }
   const skillManager = new SkillManager();
   let settingsSaving = false;
@@ -624,6 +626,25 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       } catch(error) { sendJson(response,error instanceof CheckoutChanged ? 409 : 400,{error:errorText(error)}); return; }
     }
 
+    if (/^\/api\/workspaces\/[^/]+\/recover$/.test(path) && request.method === 'POST') {
+      await ready;
+      const host = request.headers.host ?? '';
+      if (!allowShell || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) || request.headers['sec-fetch-site'] === 'cross-site' ||
+          (request.headers.origin && request.headers.origin !== `http://${host}`) ||
+          request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0] !== 'application/json') {
+        sendJson(response,403,{error:'仅允许已开启命令执行的本地同源确认请求。'}); return;
+      }
+      const body = await readJsonBody(request);
+      if (body?.['confirmExistingDirectory'] !== true) { sendJson(response,400,{error:'请确认目录未被删除或替换。'}); return; }
+      try {
+        const id = decodeURIComponent(path.split('/')[3]!);
+        const workspace = await registry.recoverLegacy(id);
+        toolsByWorkspace.delete(id);
+        sendJson(response,200,{workspace:await describeWorkspace(workspace)});
+      } catch (error) { sendJson(response,409,{error:errorText(error)}); }
+      return;
+    }
+
     if (path === '/api/workspaces') {
       if (request.method === 'GET') {
         await ready;
@@ -634,6 +655,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           const projectRoot = w.projectRoot ?? workspaces.find(root => root.path === inferred)?.path;
           return {...w, unavailable:true, unavailableReason:(await registry.status(w.id)).reason, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
         }));
+        response.setHeader('cache-control', 'no-store');
+        response.setHeader('x-long-settings-token', settingsToken);
         sendJson(response, 200, { workspaces: [...workspaces,...history] });
         return;
       }

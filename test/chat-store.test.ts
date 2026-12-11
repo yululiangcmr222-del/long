@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -142,6 +143,53 @@ describe('WorkspaceRegistry', () => {
     rmSync(root, { recursive: true });
     assert.deepEqual(await registry.status(workspace.id), { available: false, reason: 'missing-directory' });
     assert.deepEqual(await registry.status('unknown'), { available: false, reason: 'unregistered' });
+  });
+
+  test('confirmed legacy recovery preserves original owner through restart', async () => {
+    const dir = mkdtempSync(join(dataDir, 'recover-'));
+    const path = realpathSync.native(mkdtempSync(join(dir, 'repo-')));
+    execFileSync('git', ['init', path]);
+    const id = workspaceId(path);
+    await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{ retiredId: id, path, projectRoot: path }]));
+    const registry = new WorkspaceRegistry(dir);
+    await registry.load([]);
+    assert.equal(await registry.available(id), false);
+    assert.equal((await registry.recoverLegacy(id)).id, id);
+    assert.equal(await registry.available(id), true);
+    const restarted = new WorkspaceRegistry(dir);
+    await restarted.load([]);
+    assert.equal(await restarted.available(id), true);
+    assert.equal(restarted.historyRoots().length, 0);
+  });
+
+  test('known checkout identity survives retirement and blocks a changed checkout after restart', async () => {
+    const dir = mkdtempSync(join(dataDir, 'recover-identity-'));
+    const path = realpathSync.native(mkdtempSync(join(dir, 'repo-')));
+    execFileSync('git', ['init', path]);
+    const registry = new WorkspaceRegistry(dir);
+    const workspace = await registry.add(path);
+    await registry.retireCheckouts(p => p === path, async () => {});
+    await writeFile(join(path, '.git', 'long-checkout-id'), '00000000-0000-0000-0000-000000000000');
+    const restarted = new WorkspaceRegistry(dir);
+    await restarted.load([]);
+    await assert.rejects(restarted.recoverLegacy(workspace.id), /身份已变化/);
+    assert.equal(await restarted.available(workspace.id), false);
+  });
+
+  test('recovery rejects missing directories and conflicting active owners', async () => {
+    const dir = mkdtempSync(join(dataDir, 'recover-conflict-'));
+    const path = realpathSync.native(sandbox), id = workspaceId(path);
+    await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{ retiredId: id, path }]));
+    const registry = new WorkspaceRegistry(dir);
+    await registry.load([]);
+    await registry.add(path);
+    await assert.rejects(registry.recoverLegacy(id), /已关联/);
+    const missing = mkdtempSync(join(dataDir, 'recover-missing-'));
+    await writeFile(join(missing, 'workspaces.json'), JSON.stringify([{ retiredId: id, path: join(missing, 'gone') }]));
+    const offline = new WorkspaceRegistry(missing);
+    await offline.load([]);
+    await assert.rejects(offline.recoverLegacy(id), /ENOENT/);
+    assert.equal(await offline.available(id), false);
   });
 
   test('rejects missing directories', async () => {

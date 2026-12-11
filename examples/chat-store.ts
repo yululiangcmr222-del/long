@@ -272,6 +272,41 @@ export class WorkspaceRegistry {
     return (await this.status(id)).available;
   }
 
+  /** Explicit user confirmation is required: a path alone cannot prove ownership. */
+  async recoverLegacy(id: string): Promise<WorkspaceInfo> {
+    return this.change(async () => {
+      const old = this.retired.get(id);
+      if (!old) throw new Error('此工作区不是待恢复的历史工作区。');
+      const path = await realpath(old.path);
+      if (!(await stat(path)).isDirectory()) throw new Error('原工作目录不存在。');
+      if (workspaceId(path) !== workspaceId(old.path)) throw new Error('目录实际位置已变化，不能恢复原绑定。');
+      if (id !== workspaceId(path) || [...this.retired.values()].some(w => w.id !== id && workspaceId(w.path) === workspaceId(path))) {
+        throw new Error('此目录存在多代历史身份，不能自动恢复原绑定。');
+      }
+      if ([...this.roots.values(), ...this.hidden.values()].some(w => workspaceId(w.path) === workspaceId(path))) {
+        throw new Error('此目录已关联其他工作区，不能覆盖现有绑定。');
+      }
+      const expected = this.identities.get(id);
+      if (expected && await checkoutIdentity(path).catch(() => undefined) !== expected) throw new Error('工作树身份已变化，不能恢复原绑定。');
+      const identity = await checkoutIdentity(path, true);
+      if (!identity) throw new Error('无法识别原 Git 工作区，请选择有效的仓库目录。');
+      const workspace = { ...old, path };
+      const previousProject = this.projects.get(path);
+      this.retired.delete(id);
+      this.roots.set(id, workspace);
+      if (identity) this.identities.set(id, identity);
+      if (old.projectRoot) this.projects.set(path, old.projectRoot);
+      try { await this.persist(); }
+      catch (error) {
+        this.retired.set(id, old);
+        if (!expected) this.identities.delete(id);
+        if (previousProject === undefined) this.projects.delete(path); else this.projects.set(path, previousProject);
+        throw error;
+      }
+      return workspace;
+    });
+  }
+
   /** Register a directory (must exist). Returns the existing entry when known. */
   async add(input: string, options: { persist?: boolean } = {}): Promise<WorkspaceInfo> {
     return this.change(async () => {
@@ -349,6 +384,8 @@ export class WorkspaceRegistry {
       const project = asRecord(entry)?.['projectRoot'];
       const retiredId = asRecord(entry)?.['retiredId'];
       if (typeof retiredId === 'string') {
+        const identity = asRecord(entry)?.['checkoutIdentity'];
+        if (typeof identity === 'string') this.identities.set(retiredId, identity);
         this.retired.set(retiredId,{path,id:retiredId,name:basename(path),...(typeof project === 'string' ? {projectRoot:project} : {})});
         return [];
       }
@@ -372,7 +409,7 @@ export class WorkspaceRegistry {
     try {
       const ownership = (id: string) => this.identities.has(id) ? {ownerId:id, checkoutIdentity:this.identities.get(id)} : {};
       const active = [...new Set([...this.list().map(w => w.path), ...this.unavailable])].map(path => this.projects.has(path) || this.identities.has(this.currentId(path)) ? {path, projectRoot:this.projects.get(path), ...ownership(this.currentId(path))} : path);
-      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot}));
+      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot,...ownership(id)}));
       await writeFile(temporary, JSON.stringify([...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))], null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporary, this.indexPath);
     } finally { await rm(temporary, { force: true }).catch(() => undefined); }

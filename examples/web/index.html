@@ -44,6 +44,7 @@
         </main>
         <div class="jump-wrap"><button id="jump-bottom" class="button ghost" type="button" hidden>↓ 回到最新消息</button></div>
         <form id="composer" class="composer" autocomplete="off">
+          <button id="checkout-selector" type="button" class="button" hidden aria-label="选择分支对应的工作树">工作树 ▾</button>
           <details id="home-workspace-menu" class="home-workspace row-menu">
             <summary aria-label="选择任务工作目录"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7h7l2 2h9v11H3Z"/><path d="M3 7V4h7l2 3"/></svg><span id="home-workspace-name">选择目录</span><span aria-hidden="true">⌄</span></summary>
             <div class="home-workspace-panel">
@@ -52,7 +53,7 @@
             </div>
           </details>
           <section id="steering-queue" class="steering-queue" aria-label="Queued steering" aria-live="polite" hidden></section>
-          <p id="workspace-history-notice" role="status" hidden>原工作目录已不存在。对话记录已保留，请在可用工作区新建会话。</p>
+          <p id="workspace-history-notice" role="status" hidden>工作区暂不可用。历史消息已保留。</p>
           <div id="image-previews" class="image-previews" role="group" aria-label="待发送图片"></div>
           <div id="composer-inner" class="composer-inner">
             <div id="file-mentions" class="file-mentions" aria-label="选择工作区文件" hidden></div>

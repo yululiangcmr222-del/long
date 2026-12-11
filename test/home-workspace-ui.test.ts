@@ -33,6 +33,37 @@ test('workspace context displays actual checkout path separately from project an
   assert.equal(currentProject.title, '/repo-worktrees/feature');
 });
 
+test('history notice distinguishes retired identity from a missing directory', () => {
+  const start = source.indexOf('function workspaceHistoryMessage(');
+  assert.ok(start >= 0);
+  const end = source.indexOf('\n}', start) + 2;
+  const message = (reason: string) => runInNewContext(source.slice(start, end) + '\nworkspaceHistoryMessage({unavailableReason:reason});', { reason });
+  assert.match(message('retired'), /确认.*恢复/);
+  assert.doesNotMatch(message('retired'), /目录已不存在/);
+  assert.match(message('missing-directory'), /目录已不存在/);
+  assert.match(message('identity-mismatch'), /身份已变化/);
+});
+
+test('checkout selector is visible for empty Git chats but never rebinds an existing session', () => {
+  const start = source.indexOf('function renderCheckoutSelector(');
+  assert.ok(start >= 0);
+  const end = source.indexOf('\n}', start) + 2;
+  const button = { hidden: true, textContent: '', title: '', disabled: false, onclick: null as null | (() => void) };
+  const state = { sessionId: null as string | null, busy: false, creatingSession: false };
+  const workspace = { projectRoot:'/repo',path:'/repo-worktrees/topic',branch:'topic' };
+  let selections = 0;
+  const context = { state, workspace, document:{getElementById:()=>button}, manageWorktrees:()=>{ selections++; } };
+  const render = () => runInNewContext(source.slice(start,end)+'\nrenderCheckoutSelector(workspace);',context);
+  render();
+  assert.equal(button.hidden,false);
+  assert.match(button.textContent,/topic/);
+  assert.equal(button.title,workspace.path);
+  button.onclick!(); assert.equal(selections,1);
+  state.sessionId='existing'; render();
+  assert.equal(button.hidden,true);
+  button.onclick!(); assert.equal(selections,1);
+});
+
 test('directory trigger overrides the shared 26px icon-menu width', () => {
   const css = readFileSync(new URL('../examples/web/styles.css', import.meta.url), 'utf8');
   const start = css.indexOf('.home-workspace > summary {');
@@ -57,13 +88,13 @@ test('homepage directory picker filters paths, marks selection and guards busy n
     { id: 'b', name: 'project', path: '/b/project' },
   ] };
   let selected = '';
-  const context = { state, newSession: (id: string) => { selected = id; }, document: {
+  const context = { state, renderCheckoutSelector: () => {}, newSession: (id: string) => { selected = id; }, document: {
     getElementById: (id: string) => nodes[id],
     createElement: () => ({ attributes: {} as Record<string, string>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(_name: string, fn: () => void) { Object.assign(this, { click: fn }); } }),
   } };
   const render = () => runInNewContext(source.slice(start, end) + '\nrenderHomeWorkspace();', context);
   render();
-  assert.equal(name.textContent, 'project');
+  assert.equal(name.textContent, '/b/project');
   assert.equal(summary.title, '/b/project');
   assert.equal(options[1].attributes['aria-pressed'], 'true');
   state.busy = true;
