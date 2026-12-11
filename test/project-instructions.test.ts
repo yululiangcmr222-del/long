@@ -3,7 +3,9 @@ import { mkdtemp, writeFile, rm, symlink, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { loadProjectInstructions } from '../examples/project-instructions.ts';
+import { loadProjectInstructions as load } from '../examples/project-instructions.ts';
+import { withRequestLocale } from '../examples/server-locale.ts';
+const loadProjectInstructions = (...args: Parameters<typeof load>) => withRequestLocale('en', () => load(...args));
 
 test('root instructions are optional, refreshed, and bounded without silent truncation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'long-instructions-'));

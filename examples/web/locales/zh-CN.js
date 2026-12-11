@@ -2,7 +2,11 @@ import { feedbackResource } from './feedback.js';
 import { overviewResource } from './overview.js';
 import { activityResource } from './activity.js';
 import { settingsResource } from './settings.js';
+import { serverResource } from './server.js';
 export default {
+  ...serverResource(0),
+  'feedback.continuePrompt': '继续完成上一个任务。先根据已有工具结果确认进度，从尚未完成的步骤继续，不要重复已完成的操作；完成修改后运行相关测试并报告结果。',
+  'desktop.saveTitle': 'Long 保存失败', 'desktop.saveMessage': '退出时保存失败，重启后仍将阻止相关会话继续执行。请保留数据目录并核查。', 'desktop.startTitle': 'Long 启动失败',
   'language.label': '界面语言', 'language.chinese': '中文', 'language.english': '英文',
   ...settingsResource(0),
   ...activityResource(0),

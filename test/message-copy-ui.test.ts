@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { t } from '../examples/web/i18n.js';
 import { runInNewContext as evaluate } from 'node:vm';
-const runInNewContext = (code: string, context: object) => evaluate(code, { ...context, t });
+const runInNewContext = (code: string, context: object) => evaluate(code, { ...context, t, bindTranslatedText(element: { textContent: string }, key: string) { element.textContent = t(key); } });
 
 const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
 const code = source.slice(source.indexOf('function messageCopyButton('), source.indexOf('function appendUserMessage('));

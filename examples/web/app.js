@@ -20,7 +20,8 @@ let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindSkillSettings } from './skill-settings.js';
 import { getLocale, setLocale, onLocaleChange, t } from './i18n.js';
-import { bindTranslatedText, refreshTranslatedText } from './tool-locale.js';
+import { bindTranslatedText, bindRenderedText, bindTranslatedAttribute, bindRenderedAttribute, refreshTranslatedText } from './tool-locale.js';
+import { apiError, errorMessage, resolveErrorOptions } from './error-locale.js';
 import { bindTemplateLocale } from './static-locale.js';
 import { applyChatLocale, updateSendLabel } from './chat-locale.js';
 import { bindModelSettings } from './model-settings.js';
@@ -107,7 +108,7 @@ async function browseFolder(path) {
   const select = document.getElementById('folder-select');
   select.disabled = true;
   error.textContent = '';
-  list.textContent = t('settings.readingFolder');
+  bindTranslatedText(list, 'settings.readingFolder');
   try {
     const data = await api(`/api/directories?path=${encodeURIComponent(path)}`);
     if (request !== folderState.request) return;
@@ -137,14 +138,13 @@ async function browseFolder(path) {
       button.addEventListener('click', () => void browseFolder(directory.path));
       list.append(button);
     }
-    if (!data.directories.length) list.textContent = t('settings.emptyFolder');
+    if (!data.directories.length) bindTranslatedText(list, 'settings.emptyFolder');
     select.disabled = false;
   } catch (err) {
     if (request !== folderState.request) return;
     list.replaceChildren();
-    error.textContent = err.message === 'Not found.'
-      ? t('feedback.browseUnavailable')
-      : err.message;
+    if (err?.localeKey === 'server.notFound' || err?.message === 'Not found.') bindTranslatedText(error, 'feedback.browseUnavailable');
+    else bindRenderedText(error, () => errorMessage(err));
   } finally {
     if (request === folderState.request) folderState.loading = false;
   }
@@ -175,7 +175,7 @@ function refreshLocale() {
   languageSelect.value = getLocale();
   applyChatLocale(document, { getLocale, t }, state.busy);
   if (!state.sessionId && !state.loadingSession) dom.sessionTitle.textContent = t('nav.new');
-  if (currentStatus) dom.status.textContent = t(currentStatus.key, currentStatus.options);
+  if (currentStatus) dom.status.textContent = typeof currentStatus === 'function' ? currentStatus() : t(currentStatus.key, currentStatus.options);
 }
 refreshLocale();
 onLocaleChange(() => { refreshLocale(); renderSessionList(); });
@@ -223,10 +223,10 @@ async function init() {
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: { 'content-type': 'application/json', ...(options.headers ?? {}) },
+    headers: { 'content-type': 'application/json', 'x-long-locale': getLocale(), ...(options.headers ?? {}) },
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`);
+  if (!response.ok) throw apiError(payload, `HTTP ${response.status}`);
   return payload;
 }
 
@@ -272,7 +272,7 @@ async function loadWorkspaces() {
     const chosen = workspaces.find((workspace) => workspace.id === saved) ?? workspaces[0];
     if (chosen !== undefined) await switchWorkspace(chosen.id, { restore: true });
   } catch (error) {
-    showStatus(t('feedback.failed', { action: t('feedback.loadWorkspace'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t('feedback.loadWorkspace'), error: errorMessage(error) }), true);
   }
 }
 
@@ -343,7 +343,7 @@ async function addWorkspace(path) {
     setSidebarOpen(false);
     await switchWorkspace(workspace.id);
   } catch (error) {
-    document.getElementById('folder-error').textContent = t('feedback.failed', { action: t('feedback.add'), error: error.message });
+    bindRenderedText(document.getElementById('folder-error'), () => t('feedback.failed', { action: t('feedback.add'), error: errorMessage(error) }));
   }
 }
 
@@ -355,7 +355,7 @@ async function removeWorkspace(workspaceId) {
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
   if (workspace === undefined) return;
   if (isLastAvailableWorkspace()) {
-    showStatus(t('feedback.keepWorkspace'), true);
+    showStatus(() => t('feedback.keepWorkspace'), true);
     return;
   }
   if (!window.confirm(t('feedback.removeWorkspace', { name: workspace.name }))) return;
@@ -363,7 +363,7 @@ async function removeWorkspace(workspaceId) {
   try {
     await api(`/api/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'DELETE' });
   } catch (error) {
-    showStatus(t('feedback.failed', { action: t('feedback.remove'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t('feedback.remove'), error: errorMessage(error) }), true);
     return;
   }
 
@@ -377,7 +377,7 @@ async function removeWorkspace(workspaceId) {
 let modelRequest = 0;
 async function changeModel(model) {
   if (state.sessionId === null) {
-    showStatus(t('feedback.nextModel', { model }));
+    showStatus(() => t('feedback.nextModel', { model }));
     return;
   }
   const sessionId = state.sessionId;
@@ -396,10 +396,10 @@ async function changeModel(model) {
     if (index !== -1) state.sessions[index] = session;
     renderSessionList();
     void refreshContextBudget();
-    showStatus(t('feedback.switchedModel', { model }));
+    showStatus(() => t('feedback.switchedModel', { model }));
   } catch (error) {
     if (!isCurrent()) return;
-    showStatus(t('feedback.failed', { action: t('feedback.switch'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t('feedback.switch'), error: errorMessage(error) }), true);
     dom.modelSelect.value = previous;
   } finally {
     if (isCurrent()) dom.modelSelect.disabled = state.busy;
@@ -426,18 +426,18 @@ async function loadSessions() {
       clearConversation();
     }
   } catch (error) {
-    showStatus(t('feedback.failed', { action: t('feedback.loadChat'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t('feedback.loadChat'), error: errorMessage(error) }), true);
   }
 }
 
 function newSession(workspaceId, carryDraft = false) {
   if (state.creatingSession) return;
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
-  if (!workspace || workspace.unavailable) { showStatus(t('feedback.available'), true); return; }
+  if (!workspace || workspace.unavailable) { showStatus(() => t('feedback.available'), true); return; }
   const carry = carryDraft && !state.sessionId && (dom.input.value || pendingImages.length);
   if (carry && workspaceId !== state.workspaceId && composerDrafts.has(`new:${workspaceId}`) &&
       !confirm(t('feedback.draft'))) return;
-  if (carryDraft && readingImages) { showStatus(t('feedback.waitAttachments'),true); return; }
+  if (carryDraft && readingImages) { showStatus(() => t('feedback.waitAttachments'),true); return; }
   leaveCurrentView();
   if (carry) { composerDrafts.delete(composerKey); composerKey = `new:${workspaceId}`; }
   else clearAttachments();
@@ -609,7 +609,7 @@ async function openSession(sessionId, options = {}) {
       state.sessionId = null;
       clearConversation();
       setBusy(false);
-      showStatus(t('feedback.failed', { action: t('feedback.openChat'), error: error.message }), true);
+      showStatus(() => t('feedback.failed', { action: t('feedback.openChat'), error: errorMessage(error) }), true);
     }
   }
 }
@@ -627,17 +627,17 @@ function showBlockedRun(sessionId, blockedRun) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'button ghost';
-  button.textContent = t(review ? 'feedback.reviewed' : 'feedback.retrySave');
+  bindTranslatedText(button, review ? 'feedback.reviewed' : 'feedback.retrySave');
   button.addEventListener('click', async () => {
     if (state.busy || state.sessionId !== sessionId || !confirm(t(review ? 'feedback.confirmReview' : 'feedback.confirmSave'))) return;
     button.disabled = true;
     try {
       await api(`/api/runs/${action}`,  { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
       await openSession(sessionId, { quiet: true });
-      showStatus(t(review ? 'feedback.unlocked' : 'feedback.retried'));
+      showStatus(() => t(review ? 'feedback.unlocked' : 'feedback.retried'));
     } catch (error) {
       button.disabled = false;
-      showStatus(t('feedback.failed', { action: t('feedback.unlock'), error: error.message }), true);
+      showStatus(() => t('feedback.failed', { action: t('feedback.unlock'), error: errorMessage(error) }), true);
     }
   });
   view.article.append(button);
@@ -701,7 +701,7 @@ async function observeRunningSession(sessionId, initialData = null) {
   } catch (error) {
     if (isCurrent()) {
       state.sessionSyncFailed = true;
-      showNotice(appendSystemNotice(), t('feedback.runState', { error: error.message }), true);
+      showNotice(appendSystemNotice(), () => t('feedback.runState', { error: errorMessage(error) }), true);
     }
   } finally {
     if (previewView) stopElapsed(previewView);
@@ -732,7 +732,7 @@ async function setSessionArchived(sessionId, archived) {
     setStatusKey(archived ? 'feedback.archived' : 'feedback.restored');
     void refreshSessions();
   } catch (error) {
-    showStatus(t('feedback.failed', { action: t(archived ? 'settings.archive' : 'settings.restore'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t(archived ? 'settings.archive' : 'settings.restore'), error: errorMessage(error) }), true);
   }
 }
 
@@ -742,7 +742,7 @@ async function deleteSession(sessionId) {
   try {
     await api(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   } catch (error) {
-    showStatus(t('feedback.failed', { action: t('feedback.delete'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t('feedback.delete'), error: errorMessage(error) }), true);
     return;
   }
   deleteSessionView(sessionId);
@@ -781,10 +781,10 @@ function renderHomeWorkspace() {
     });
     return button;
   }));
-  if (!items.length) list.textContent = t('nav.noDirectories');
+  if (!items.length) bindTranslatedText(list, 'nav.noDirectories');
   if (current?.projectRoot && !current.unavailable) {
     const button = document.createElement('button');
-    button.type = 'button'; button.textContent = t('settings.pickTree');
+    button.type = 'button'; bindTranslatedText(button, 'settings.pickTree');
     button.onclick = () => { menu.open = false; void manageWorktrees(current,true); };
     list.prepend(button);
   }
@@ -792,7 +792,7 @@ function renderHomeWorkspace() {
 
 async function manageWorktrees(workspace, selecting = false) {
   if (selecting && state.sessionId) return;
-  if (state.creatingSession || readingImages) { showStatus(t('feedback.wait'),true); return; }
+  if (state.creatingSession || readingImages) { showStatus(() => t('feedback.wait'),true); return; }
   const dialog = document.getElementById('worktree-dialog');
   const endpoint = `/api/worktrees?workspaceId=${encodeURIComponent(workspace.id)}`;
   const errorBox = document.getElementById('worktree-feedback');
@@ -803,8 +803,8 @@ async function manageWorktrees(workspace, selecting = false) {
   const isCurrent = () => dialog.open && dialog.oncancel === cancel;
   form.onsubmit = null;
   search.oninput = null;
-  errorBox.textContent = t('feedback.loadingTrees'); search.value = ''; form.reset();
-  document.getElementById('worktree-title').textContent = t(selecting ? 'feedback.selectTree' : 'feedback.manageTrees');
+  bindTranslatedText(errorBox, 'feedback.loadingTrees'); search.value = ''; form.reset();
+  bindTranslatedText(document.getElementById('worktree-title'), selecting ? 'feedback.selectTree' : 'feedback.manageTrees');
   document.getElementById('worktree-options').replaceChildren();
   for (const control of form.elements) control.disabled = true;
   if (!dialog.open) dialog.showModal();
@@ -816,12 +816,12 @@ async function manageWorktrees(workspace, selecting = false) {
     const perform = async body => {
       if (!isCurrent() || pending || (selecting && state.sessionId)) return;
       pending = true;
-      errorBox.textContent = t('feedback.processing');
+      bindTranslatedText(errorBox, 'feedback.processing');
       for (const control of dialog.querySelectorAll('button,input')) control.disabled = true;
       try {
         let result;
         try { result = await post(body); } catch (error) {
-          if (!isCurrent() || body.action !== 'remove' || !/contains modified or untracked files|is dirty|containing submodules|包含被 Git 忽略的本地文件/i.test(error.message) || !confirm(t('feedback.forceTree', { path: body.path }))) throw error;
+          if (!isCurrent() || body.action !== 'remove' || !(error?.localeKey === 'server.ignoredFiles' || /contains modified or untracked files|is dirty|containing submodules|contains Git-ignored local files|包含被 Git 忽略的本地文件/i.test(errorMessage(error))) || !confirm(t('feedback.forceTree', { path: body.path }))) throw error;
           result = await post({...body,force:true});
         }
         if (!isCurrent()) return;
@@ -842,8 +842,8 @@ async function manageWorktrees(workspace, selecting = false) {
         ({trees} = await api(endpoint));
         if (!isCurrent()) return;
         form.reset(); render();
-        errorBox.textContent = t(body.action === 'remove' ? 'feedback.treeRemoved' : 'feedback.done');
-      } catch (error) { if (isCurrent()) errorBox.textContent = error.message; }
+        bindTranslatedText(errorBox, body.action === 'remove' ? 'feedback.treeRemoved' : 'feedback.done');
+      } catch (error) { if (isCurrent()) bindRenderedText(errorBox, () => errorMessage(error)); }
       finally {
         pending = false;
         if (dialog.oncancel === cancel) {
@@ -858,29 +858,29 @@ async function manageWorktrees(workspace, selecting = false) {
     list.replaceChildren(...matches.map(tree => {
       const row=document.createElement('div'); row.className='worktree-row';
       const info=document.createElement('div'); info.className='worktree-info';
-      const branch=document.createElement('strong'); branch.textContent=tree.branch ?? t('feedback.detached');
+      const branch=document.createElement('strong'); if (tree.branch) branch.textContent=tree.branch; else bindTranslatedText(branch, 'feedback.detached');
       const status=document.createElement('span'); status.className='worktree-status';
       const current=state.workspaces.find(w=>w.id===state.workspaceId)?.path===tree.path;
-      status.textContent=[current && t('feedback.current'),tree.main && t('feedback.main'),tree.locked && t('feedback.locked'), !tree.checkoutId && t('feedback.unknownTree')].filter(Boolean).join(' · ');
+      bindRenderedText(status, () => [current && t('feedback.current'),tree.main && t('feedback.main'),tree.locked && t('feedback.locked'), !tree.checkoutId && t('feedback.unknownTree')].filter(Boolean).join(' · '));
       const path=document.createElement('span'); path.className='worktree-path'; path.textContent=tree.path; path.title=tree.path;
       info.append(branch,status,path); row.append(info);
       if (selecting && tree.checkoutId) {
-        const select=document.createElement('button'); select.className='button'; select.textContent=t(current ? 'feedback.useCurrent' : 'feedback.select');
-        select.setAttribute('aria-label',t('feedback.selectNamed', { name: tree.branch ?? tree.path }));
+        const select=document.createElement('button'); select.className='button'; bindTranslatedText(select, current ? 'feedback.useCurrent' : 'feedback.select');
+        bindRenderedAttribute(select, 'aria-label', () => t('feedback.selectNamed', { name: tree.branch ?? tree.path }));
         select.onclick=()=>void perform({action:'select',path:tree.path,checkoutId:tree.checkoutId}); row.append(select);
       }
       if (!selecting && !tree.main && !tree.locked && tree.checkoutId) {
-        const remove=document.createElement('button'); remove.className='button worktree-remove'; remove.textContent=t('settings.remove'); remove.setAttribute('aria-label',t('feedback.removeNamed', { name: tree.branch ?? tree.path }));
+        const remove=document.createElement('button'); remove.className='button worktree-remove'; bindTranslatedText(remove, 'settings.remove'); bindRenderedAttribute(remove, 'aria-label', () => t('feedback.removeNamed', { name: tree.branch ?? tree.path }));
         remove.onclick=()=>{ if(confirm(t('feedback.removeTree', { path: tree.path }))) void perform({action:'remove',path:tree.path,checkoutId:tree.checkoutId}); }; row.append(remove);
       }
       return row;
     }));
-    if (!matches.length) list.textContent=t('feedback.noTrees');
+    if (!matches.length) bindTranslatedText(list, 'feedback.noTrees');
     };
     search.oninput = render; render(); errorBox.textContent=''; search.focus();
     for (const control of form.elements) control.disabled = false;
     form.onsubmit=e=>{e.preventDefault(); const branch=new FormData(form).get('branch'); void perform({action:'create',branch});};
-  } catch (error) { if (isCurrent()) errorBox.textContent = error.message; }
+  } catch (error) { if (isCurrent()) bindRenderedText(errorBox, () => errorMessage(error)); }
 }
 
 function renderSessionList() {
@@ -1042,7 +1042,7 @@ async function generateTitle(session) {
       setStatusKey(unchanged ? 'feedback.sameTitle' : 'feedback.titleUpdated');
     }
   } catch (error) {
-    showStatus(t('feedback.failed', { action: t('feedback.generateTitle'), error: error.message }), true);
+    showStatus(() => t('feedback.failed', { action: t('feedback.generateTitle'), error: errorMessage(error) }), true);
   } finally {
     session.generatingTitle = false;
     await refreshSessions();
@@ -1076,7 +1076,7 @@ function beginRename(session, titleElement) {
           session.title = updated.title;
           if (session.id === state.sessionId) dom.sessionTitle.textContent = updated.title;
         } catch (error) {
-          showStatus(t('feedback.failed', { action: t('feedback.rename'), error: error.message }), true);
+          showStatus(() => t('feedback.failed', { action: t('feedback.rename'), error: errorMessage(error) }), true);
         }
       }
     }
@@ -1163,10 +1163,18 @@ function bindEvents() {
     dom.sessionOverview.hidden = true;
     dom.contextBudget.setAttribute('aria-expanded', 'false');
   };
+  const sizeOverview = () => {
+    if (dom.sessionOverview.hidden) return;
+    const top = dom.sessionOverview.getBoundingClientRect().top;
+    const composerTop = dom.composer.getBoundingClientRect().top;
+    dom.sessionOverview.style.maxHeight = `${Math.max(0, Math.min(480, window.innerHeight * 0.6, composerTop - top - 8))}px`;
+  };
   dom.contextBudget?.addEventListener('click', () => {
     dom.sessionOverview.hidden = !dom.sessionOverview.hidden;
     dom.contextBudget.setAttribute('aria-expanded', String(!dom.sessionOverview.hidden));
+    sizeOverview();
   });
+  window.addEventListener('resize', sizeOverview);
   document.addEventListener('pointerdown', event => {
     if (!dom.sessionOverview.hidden && !dom.sessionOverview.contains(event.target) && !dom.contextBudget.contains(event.target)) closeOverview();
   });
@@ -1227,7 +1235,7 @@ function bindEvents() {
         });
         if (request === state.sessionRequest) setStatusKey('feedback.stoppingCleanup');
       } catch (error) {
-        if (request === state.sessionRequest) showStatus(t('feedback.failed', { action: t('feedback.stop'), error: error.message }), true);
+        if (request === state.sessionRequest) showStatus(() => t('feedback.failed', { action: t('feedback.stop'), error: errorMessage(error) }), true);
       }
     })();
   });
@@ -1241,7 +1249,7 @@ function bindEvents() {
       setStatusKey('feedback.effortSaved');
     } catch (error) {
       dom.thinkingSelect.value = state.sessions.find((s) => s.id === state.sessionId)?.thinking ?? 'default';
-      showStatus(error.message, true);
+      showStatus(() => errorMessage(error), true);
     }
   });
   dom.modelSelect.addEventListener('change', () => {
@@ -1318,8 +1326,8 @@ function setBusy(busy) {
 }
 
 function showStatus(text, isError) {
-  currentStatus = null;
-  dom.status.textContent = text;
+  currentStatus = typeof text === 'function' ? text : null;
+  dom.status.textContent = typeof text === 'function' ? text() : text;
   dom.status.classList.toggle('error', isError === true);
 }
 
@@ -1366,7 +1374,7 @@ function renderImagePreviews() {
 
 async function addFiles(files) {
   if (dom.input.readOnly || state.busy || readingImages || !state.workspaceId) return;
-  if (files.length > 4) { showStatus(t('feedback.fileCount'), true); return; }
+  if (files.length > 4) { showStatus(() => t('feedback.fileCount'), true); return; }
   const generation = attachmentGeneration;
   const workspaceId = state.workspaceId;
   for (const file of files) {
@@ -1376,7 +1384,7 @@ async function addFiles(files) {
     renderImagePreviews();
     try {
       if (!file.size || file.size > 20 * 1024 * 1024) throw new Error(t('feedback.fileSize'));
-      showStatus(t('feedback.uploading', { name: file.name }));
+      showStatus(() => t('feedback.uploading', { name: file.name }));
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(',')[1]);
@@ -1387,9 +1395,9 @@ async function addFiles(files) {
       if (generation === attachmentGeneration && state.workspaceId === workspaceId) {
         dom.input.value += `${dom.input.value ? '\n' : ''}${t('feedback.attachment', { path: uploaded.path })}`;
         dom.input.dispatchEvent(new Event('input'));
-        showStatus(t('feedback.uploaded', { name: file.name }));
+        showStatus(() => t('feedback.uploaded', { name: file.name }));
       }
-    } catch (error) { showStatus(error.message, true); }
+    } catch (error) { showStatus(() => errorMessage(error), true); }
     finally { readingImages = false; renderImagePreviews(); }
   }
 }
@@ -1414,7 +1422,7 @@ async function addImages(files) {
       }));
     }
     if (generation === attachmentGeneration && !state.busy) pendingImages.push(...added);
-  } catch (error) { showStatus(error.message, true); }
+  } catch (error) { showStatus(() => errorMessage(error), true); }
   finally { readingImages = false; renderImagePreviews(); }
 }
 
@@ -1462,7 +1470,7 @@ async function sendSteering(content) {
     if (request === state.sessionRequest) {
       steeringQueue = steeringQueue.filter(entry => entry !== item);
       renderSteeringQueue();
-      showStatus(error.message, true);
+      showStatus(() => errorMessage(error), true);
     }
   } finally { steeringRequest = false; }
 }
@@ -1496,7 +1504,7 @@ async function send(text) {
     try {
       await createSession();
     } catch (error) {
-      showNotice(view, t('feedback.failed', { action: t('feedback.create'), error: error.message }), true);
+      showNotice(view, () => t('feedback.failed', { action: t('feedback.create'), error: errorMessage(error) }), true);
       finalizeView(view);
       dom.input.value = message;
       pendingImages = images;
@@ -1535,7 +1543,7 @@ async function send(text) {
     if (error?.name === 'AbortError') {
       view.aborted = true;
     } else {
-      showNotice(view, t('feedback.failed', { action: t('feedback.request'), error: error instanceof Error ? error.message : String(error) }), true);
+      showNotice(view, () => t('feedback.failed', { action: t('feedback.request'), error: errorMessage(error) }), true);
       rejected = !!error.rejected;
     }
   } finally {
@@ -1571,10 +1579,10 @@ async function send(text) {
         renderSessionOverview(data);
         dom.sessionTitle.textContent = data.session.title;
         showBlockedRun(sessionId, data.blockedRun);
-        if (!accepted && !receivedDone && !rejected && !view.aborted) showStatus(t('feedback.uncertain'), true);
+        if (!accepted && !receivedDone && !rejected && !view.aborted) showStatus(() => t('feedback.uncertain'), true);
       }
     } catch (error) {
-      if (isCurrent()) showStatus(t('feedback.failed', { action: t('feedback.sync'), error: error.message }), true);
+      if (isCurrent()) showStatus(() => t('feedback.failed', { action: t('feedback.sync'), error: errorMessage(error) }), true);
     }
   }
 }
@@ -1593,34 +1601,32 @@ async function refreshSessions() {
       if (Boolean(current.archivedAt) !== Boolean(state.archived)) setArchivedView(Boolean(current.archivedAt));
     }
     renderSessionList();
-    if (unreadable.length) showStatus(t('feedback.unreadable', { count: unreadable.length, id: unreadable[0] }), true);
+    if (unreadable.length) showStatus(() => t('feedback.unreadable', { count: unreadable.length, id: unreadable[0] }), true);
   } catch (error) {
-    if (request === state.sessionsRequest) showStatus(t('feedback.failed', { action: t('feedback.list'), error: error.message }), true);
+    if (request === state.sessionsRequest) showStatus(() => t('feedback.failed', { action: t('feedback.list'), error: errorMessage(error) }), true);
   }
 }
 
 async function* streamChat(message, signal, images, sessionId) {
   const response = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-long-locale': getLocale() },
     body: JSON.stringify({ sessionId, message, images }),
     signal,
   });
 
   if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
+    let payload;
     try {
-      const payload = await response.json();
-      if (payload?.error) detail = payload.error;
+      payload = await response.json();
     } catch {
       /* keep the status text */
     }
-    const error = new Error(detail);
+    const error = apiError(payload, `HTTP ${response.status}`);
     error.rejected = true;
     throw error;
   }
   if (!response.body) throw new Error(t('feedback.noStream'));
-
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -1702,9 +1708,9 @@ function messageCopyButton(getText) {
     button.disabled = true;
     try {
       await navigator.clipboard.writeText(text);
-      label.textContent = t('feedback.copied');
+      bindTranslatedText(label, 'feedback.copied');
     } catch {
-      label.textContent = t('feedback.copyFailed');
+      bindTranslatedText(label, 'feedback.copyFailed');
     } finally {
       button.disabled = false;
       timer = setTimeout(() => { label.textContent = ''; }, 1500);
@@ -2083,7 +2089,7 @@ function handleEvent(event, view) {
     renderSteeringQueue();
     const note = document.createElement('div');
     note.className = 'notice';
-    note.textContent = t(event.applied ? 'feedback.steeringApplied' : 'feedback.steeringSkipped', { content: event.content });
+    bindTranslatedText(note, event.applied ? 'feedback.steeringApplied' : 'feedback.steeringSkipped', { content: event.content });
     view.body.before(note);
     return;
   }
@@ -2161,7 +2167,7 @@ function handleEvent(event, view) {
       break;
     }
     case 'error': {
-      showNotice(view, t('feedback.runError', { error: event.detail ?? t('feedback.unknown') }), true);
+      showNotice(view, () => t('feedback.runError', { error: event.detailKey ? t(event.detailKey, resolveErrorOptions(event.detailOptions ?? {})) : (event.detail ?? t('feedback.unknown')) }), true);
       break;
     }
     case 'done': {
@@ -2286,7 +2292,7 @@ function applyResult(view, result) {
     resume.addEventListener('click', () => {
       if (state.busy || state.sessionId !== sessionId) return;
       resume.disabled = true;
-      void send('继续完成上一个任务。先根据已有工具结果确认进度，从尚未完成的步骤继续，不要重复已完成的操作；完成修改后运行相关测试并报告结果。');
+      void send(t('feedback.continuePrompt'));
     });
     view.article.append(resume);
   }
@@ -2339,11 +2345,13 @@ function finalizeView(view) {
 }
 
 function showNotice(view, text, isError) {
+  const renderText = typeof text === 'function' ? text : () => text;
+  const rendered = renderText();
   const className = isError ? 'notice error' : 'notice';
-  if ([...view.article.querySelectorAll('.notice')].some(notice => notice.className === className && notice.textContent === text)) return;
+  if ([...view.article.querySelectorAll('.notice')].some(notice => notice.className === className && notice.textContent === rendered)) return;
   const notice = document.createElement('div');
   notice.className = className;
-  notice.textContent = text;
+  bindRenderedText(notice, renderText);
   view.article.append(notice);
   scrollToBottom(true);
 }

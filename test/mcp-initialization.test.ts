@@ -29,7 +29,7 @@ test('initialization deadline aborts an unanswered initialized notification', as
     await writeFile(config, JSON.stringify({ mcpServers: { hanging: { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, timeoutMs: 1500 } } }));
     await Promise.race([
       (async () => {
-        await assert.rejects(connectMcp(config), /hanging initialization failed/);
+        await assert.rejects(connectMcp(config), /hanging 初始化失败/);
         assert.equal(notified, true);
         await disconnected;
       })(),

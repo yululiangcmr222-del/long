@@ -1,9 +1,10 @@
+import { localizedError } from './server-locale.ts';
 import { TurnAssembler } from '@long/ai';
 import type { LLMProvider, Message, ChatRequest } from '@long/ai';
 
 export async function generateSessionTitle(provider: LLMProvider, model: string, messages: readonly Message[], extra?: ChatRequest['extra']): Promise<string> {
   const conversation = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content.trim());
-  if (!conversation.length) throw new Error('会话没有可用于生成标题的内容。');
+  if (!conversation.length) throw localizedError('server.noTitleContent');
   const selected = conversation.length > 9 ? [conversation[0]!, ...conversation.slice(-8)] : conversation;
   const assembler = new TurnAssembler();
   let complete = false;
@@ -16,6 +17,6 @@ export async function generateSessionTitle(provider: LLMProvider, model: string,
   }
   const result = assembler.finish();
   const title = result.text.trim().split(/\r?\n/)[0]?.replace(/^["“「]+|["”」]+$/g, '').trim();
-  if (!complete || result.toolCalls.length || !title) throw new Error('未生成有效标题，请重试。');
+  if (!complete || result.toolCalls.length || !title) throw localizedError('server.noTitle');
   return [...title].slice(0, /[\u3400-\u9fff]/u.test(title) ? 12 : 32).join('');
 }

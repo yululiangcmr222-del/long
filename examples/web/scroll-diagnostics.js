@@ -1,3 +1,4 @@
+import { bindTranslatedText } from './tool-locale.js';
 // Opt-in, memory-only diagnostics: never record message text, paths or tool arguments.
 export function appendDiagnostic(events, event) {
   events.push(event);
@@ -52,7 +53,7 @@ export function startScrollDiagnostics(container, getState) {
   const marker = document.createElement('button');
   marker.type = 'button';
   marker.className = 'button';
-  marker.textContent = '标记异常';
+  bindTranslatedText(marker, 'settings.markDiagnostic');
   marker.onclick = () => {
     const viewport = container.getBoundingClientRect();
     const blocks = [];
@@ -71,12 +72,12 @@ export function startScrollDiagnostics(container, getState) {
       if (blocks.length >= 100) break;
     }
     record('user-mark', { ...geometry(), viewport: { top: viewport.top, bottom: viewport.bottom }, blocks });
-    marker.textContent = '已标记（可再次点击）';
+    bindTranslatedText(marker, 'settings.markedDiagnostic');
   };
   const download = document.createElement('button');
   download.type = 'button';
   download.className = 'button';
-  download.textContent = '导出滚动诊断';
+  bindTranslatedText(download, 'settings.exportDiagnostic');
   download.onclick = () => {
     sample('export');
     const data = { version: 1, started, userAgent: navigator.userAgent, devicePixelRatio,

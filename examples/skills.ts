@@ -1,21 +1,27 @@
+import { localizedError, LocalizedError, serverText } from './server-locale.ts';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
 import type { ToolDefinition } from '@long/agent-core';
 
 export interface Skill { name: string; description: string; path: string }
+/** Keep semantic metadata so displayed issues can be retranslated after a locale switch. */
+function issueFromError(path: string, error: unknown): SkillIssue {
+  if (error instanceof LocalizedError) return { path, message: error.message, messageKey: error.localeKey, messageOptions: error.localeOptions };
+  return { path, message: error instanceof Error ? error.message : String(error) };
+}
 const MAX_BYTES = 40 * 1024;
 
 async function readSkill(path: string): Promise<string> {
-  if ((await stat(path)).size > MAX_BYTES) throw new Error(`Skill exceeds ${MAX_BYTES} bytes: ${path}`);
+  if ((await stat(path)).size > MAX_BYTES) throw localizedError('server.skillBytes', { bytes: MAX_BYTES, path });
   const text = await readFile(path, 'utf8');
-  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error(`Skill exceeds ${MAX_BYTES} bytes: ${path}`);
+  if (Buffer.byteLength(text) > MAX_BYTES) throw localizedError('server.skillBytes', { bytes: MAX_BYTES, path });
   return text;
 }
 
 export interface SkillPackage { source: string; revision: string; directory: string; names: string[]; paths?: Record<string, string>; disabled?: boolean }
 export interface SkillSettings { packages: SkillPackage[]; disabled: string[] }
-export interface SkillIssue { path: string; message: string }
+export interface SkillIssue { path: string; message: string; messageKey?: string; messageOptions?: Record<string, unknown> }
 export interface SkillScanOptions { settings?: SkillSettings; settingsRoot?: string; issues?: SkillIssue[]; repository?: string }
 export async function skillSettings(root: string): Promise<SkillSettings> {
   try {
@@ -25,7 +31,7 @@ export async function skillSettings(root: string): Promise<SkillSettings> {
       || !value.packages.every(p => p && typeof p.source === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.source) && /^[a-f0-9]{40,64}$/.test(p.revision)
         && (p.disabled === undefined || typeof p.disabled === 'boolean')
         && /^[a-f0-9-]+$/.test(p.directory) && Array.isArray(p.names) && p.names.every(n => typeof n === 'string')
-        && (p.paths === undefined || (p.paths && typeof p.paths === 'object' && p.names.every(n => typeof p.paths![n] === 'string' && /^[^/\\\\.][^/\\\\]*$/.test(p.paths![n]!)))))) throw new Error('Invalid skill package registry');
+        && (p.paths === undefined || (p.paths && typeof p.paths === 'object' && p.names.every(n => typeof p.paths![n] === 'string' && /^[^/\\\\.][^/\\\\]*$/.test(p.paths![n]!)))))) throw localizedError('server.skillRegistry');
     return value;
   } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { packages: [], disabled: [] }; throw error; }
 }
@@ -44,7 +50,7 @@ export async function loadSkills(userDirectory: string, workspace: string, inclu
     catch (error) {
       if (!selected && (error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       if (!options.issues) throw error;
-      options.issues.push({ path: directory, message: error instanceof Error ? error.message : String(error) });
+      options.issues.push(issueFromError(directory, error));
       continue;
     }
     const found = new Set<string>();
@@ -57,32 +63,32 @@ export async function loadSkills(userDirectory: string, workspace: string, inclu
       try { path = await realpath(candidate); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
       const repository = selected ? resolve(directory, '..') : options.repository;
-      if (repository && !path.startsWith(await realpath(repository) + sep)) throw new Error(`Package skill escapes its repository: ${path}`);
+      if (repository && !path.startsWith(await realpath(repository) + sep)) throw localizedError('server.skillEscape', { path });
       const text = await readSkill(path);
       const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-      if (!match) throw new Error(`Missing YAML frontmatter: ${path}`);
+      if (!match) throw localizedError('server.skillYaml', { path });
       const metadata = parse(match[1]!, { maxAliasCount: 20 });
       if (!metadata || typeof metadata.name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(metadata.name)
         || typeof metadata.description !== 'string' || !metadata.description.trim() || metadata.description.length > 2000) {
-        throw new Error(`Invalid skill name or description: ${path}`);
+        throw localizedError('server.skillMetadata', { path });
       }
       if (selected && !selected.includes(metadata.name)) continue;
       found.add(metadata.name);
       if (!includeDisabled && settings.disabled.includes(metadata.name)) continue;
-      if (rootNames.has(metadata.name)) throw new Error(`Duplicate skill name ${metadata.name} in ${root}`);
+      if (rootNames.has(metadata.name)) throw localizedError('server.skillDuplicate', { name: metadata.name, root });
       rootNames.add(metadata.name);
       skills.set(metadata.name, { name: metadata.name, description: metadata.description.trim(), path });
-      if (skills.size > 100) throw new Error('Too many skills (maximum 100).');
+      if (skills.size > 100) throw localizedError('server.skillCount');
       } catch (error) {
         if (!options.issues) throw error;
-        options.issues.push({ path: candidate, message: error instanceof Error ? error.message : String(error) });
+        options.issues.push(issueFromError(candidate, error));
       }
     }
     for (const name of selected ?? []) {
       if (found.has(name) || (!includeDisabled && settings.disabled.includes(name))) continue;
-      const message = `Installed skill missing or invalid: ${name}`;
-      if (!options.issues) throw new Error(`${message} in ${directory}`);
-      options.issues.push({ path: directory, message });
+      const message = serverText('server.skillMissingInstalled', { name });
+      if (!options.issues) throw localizedError('server.errorDirectory', { message, directory });
+      options.issues.push({ path: directory, message, messageKey: 'server.skillMissingInstalled', messageOptions: { name } });
     }
   }
   }
@@ -101,7 +107,7 @@ export function skillTool(skills: readonly Skill[]): ToolDefinition<{ name: stri
     renderForModel: value => { const skill = value as { path: string; content: string }; return `Skill source: ${skill.path}\n\n${skill.content}`; },
     execute: async ({ name }) => {
       const skill = skills.find(item => item.name === name);
-      if (!skill) throw new Error(`Unknown skill: ${name}`);
+      if (!skill) throw localizedError('server.skillUnknown', { name });
       return { path: skill.path, content: await readSkill(skill.path) };
     },
   };

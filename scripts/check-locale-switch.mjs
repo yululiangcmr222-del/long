@@ -12,9 +12,15 @@ try {
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/api/model-settings', route => route.fulfill({ json: {
-    editable: true, token: 'test', defaultModel: 'test/model', providers: [{ id: 'test', name: 'Test', baseUrl: 'https://example.invalid/v1', hasApiKey: true, models: [{ id: 'model' }] }],
-  } }));
+  const discoveryRequests = [];
+  await page.route('**/api/model-settings', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: {
+      editable: true, token: 'test', defaultModel: 'test/model', providers: [{ id: 'test', name: 'Test', baseUrl: 'https://example.invalid/v1', hasApiKey: true, models: [{ id: 'model' }] }],
+    } });
+    discoveryRequests.push(route.request().headers()['x-long-locale']);
+    const english = route.request().headers()['x-long-locale'] === 'en';
+    return route.fulfill({ status: 502, json: { error: english ? 'Failed to fetch models: upstream HTTP 502. Check the service status.' : '获取模型失败：上游 HTTP 502。请检查服务状态。', errorKey: 'server.upstream', errorOptions: { status: 502, hint: { errorKey: 'server.checkService', errorOptions: {} }, credential: '' } } });
+  });
   await page.route('**/api/skills?*', route => route.fulfill({ json: {
     skills: [{ name: 'original-skill' }], packages: [{ source: 'original/repo', names: ['original-skill'], revision: '12345678', disabled: false }],
     disabled: [], token: 'test', root: 'C:/skills', issues: [],
@@ -48,6 +54,19 @@ try {
   await page.evaluate(async () => (await import('/i18n.js')).setLocale('en'));
   assert.match(await page.locator('.skills-group-status').innerText(), /enabled/);
   assert.match(await page.locator('.skills-group-switch').getAttribute('aria-label'), /Disable package original\/repo/);
+  // Structured API errors must retranslate in place, without another request.
+  await page.evaluate(async () => (await import('/i18n.js')).setLocale('zh-CN'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('model-settings-dialog').open);
+  await page.click('#model-settings-open');
+  await page.locator('#settings-api-key:not([disabled])').waitFor();
+  await page.click('#models-discover');
+  await page.locator('#model-settings-error[data-state="error"]').waitFor();
+  const chineseError = await page.locator('#model-settings-error').innerText();
+  assert.match(chineseError, /获取模型失败：上游 HTTP 502/);
+  await page.evaluate(async () => (await import('/i18n.js')).setLocale('en'));
+  assert.match(await page.locator('#model-settings-error').innerText(), /Failed to fetch models: upstream HTTP 502\. Check the service status\./);
+  assert.deepEqual(discoveryRequests, ['zh-CN']);
   assert.deepEqual(errors, []);
   console.log('PASS: settings labels and attributes switch in place; drafts, focus, and collapsed groups preserved.');
 } finally { await browser.close(); }

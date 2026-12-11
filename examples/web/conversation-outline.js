@@ -2,10 +2,10 @@ import { t, onLocaleChange } from './i18n.js';
 export function outlineLabel(text, limit = 64) {
   // shortcut: heuristic redaction only; review screenshots before sharing them.
   const label = text
-    .replace(/https?:\/\/[^\s<>]+/gi, '[链接]')
-    .replace(/\bBearer\s+\S+/gi, '[访问令牌]')
-    .replace(/((?:\b(?:password|passwd|token|api[_-]?key|secret)\b|密码|令牌)\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;，；]+)/gi, '$1[已隐藏]')
-    .replace(/[A-Za-z0-9_+/=-]{24,}(?:\.[A-Za-z0-9_+/=-]+)*/g, '[长标识已隐藏]')
+    .replace(/https?:\/\/[^\s<>]+/gi, t('settings.redactedLink'))
+    .replace(/\bBearer\s+\S+/gi, t('settings.redactedToken'))
+    .replace(/((?:\b(?:password|passwd|token|api[_-]?key|secret)\b|密码|令牌)\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;，；]+)/gi, (_match, prefix) => prefix + t('settings.redactedSecret'))
+    .replace(/[A-Za-z0-9_+/=-]{24,}(?:\.[A-Za-z0-9_+/=-]+)*/g, t('settings.redactedId'))
     .replace(/\s+/g, ' ').trim();
   return label.length > limit ? `${label.slice(0, limit)}…` : label;
 }

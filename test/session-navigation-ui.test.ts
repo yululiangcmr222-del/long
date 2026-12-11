@@ -34,7 +34,7 @@ test('worktree selection is draft-only and management does not navigate', () => 
   assert.match(body,/selecting && state.sessionId/);
   assert.match(body,/selecting && result.workspace/);
   assert.match(body,/worktree-search/);
-  assert.match(body,/errorBox.textContent = error.message/);
+  assert.match(body,/bindRenderedText\(errorBox, \(\) => errorMessage\(error\)\)/);
   const home = functionSource('renderHomeWorkspace');
   assert.match(home,/menu.hidden = !!state.sessionId/);
   assert.match(home,/newSession\(workspace.id,true\)/);
@@ -250,7 +250,7 @@ test('empty successful stream restores text and images without replacing history
     api: async () => ({ session: { title: 'Original title' }, activeRun: null }),
     renderSessionOverview() {}, showBlockedRun() {},
     renderHistory() { assert.fail('unconfirmed request must not replace history'); },
-    showStatus(message: string) { assert.match(message, /无法确认请求/); },
+    showStatus(message: string | (() => string)) { assert.match(typeof message === 'function' ? message() : message, /无法确认请求/); },
   };
   await runInNewContext(`${functionSource('send')}\nsend('keep this');`, context);
   assert.equal(dom.input.value, 'keep this');

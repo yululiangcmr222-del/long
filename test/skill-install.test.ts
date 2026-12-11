@@ -48,7 +48,7 @@ test('skill installation transactions', async t => {
     await t.test('rejects a candidate exceeding the root limit without activating it', async () => {
       const limited = join(root, 'limited');
       for (let i = 0; i < 100; i++) await skill(join(limited, `skill-${i}`), `skill-${i}`);
-      await assert.rejects(manager.mutate(limited, 'install', 'owner/repo'), /Too many skills/);
+      await assert.rejects(manager.mutate(limited, 'install', 'owner/repo'), /技能过多/);
       assert.deepEqual((await skillSettings(limited)).packages, []);
       assert.deepEqual(await readdir(join(limited, '.packages')), []);
     });
@@ -96,7 +96,7 @@ test('skill installation transactions', async t => {
     await t.test('rejects repository escapes without changing the installed version', async () => {
       await skill(join(root, 'outside'), 'new-skill');
       mode = 'escape';
-      await assert.rejects(manager.mutate(installed, 'update', 'owner/repo'), /escapes/);
+      await assert.rejects(manager.mutate(installed, 'update', 'owner/repo'), /越出仓库边界/);
       assert.deepEqual(await skillSettings(installed), before);
       assert.equal((await manager.list(installed)).skills.length, 1);
     });

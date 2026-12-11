@@ -1,3 +1,4 @@
+import { localizedError } from './server-locale.ts';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -17,7 +18,7 @@ function strings(value: unknown): value is Record<string, string> {
 function expand(values: Record<string, string> = {}): Record<string, string> {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name: string) => {
     const result = process.env[name];
-    if (result === undefined) throw new Error(`Missing MCP environment variable: ${name}`);
+    if (result === undefined) throw localizedError('server.mcpEnvironment', { name });
     return result;
   })]));
 }
@@ -27,26 +28,26 @@ export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<
   let text: string;
   try { text = await readFile(path, 'utf8'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { tools: [], close: async () => {} }; throw error; }
-  if (Buffer.byteLength(text) > 1024 * 1024) throw new Error('MCP config exceeds 1 MiB.');
+  if (Buffer.byteLength(text) > 1024 * 1024) throw localizedError('server.mcpSize');
   const config = JSON.parse(text);
-  if (!config || typeof config !== 'object' || !config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)) throw new Error('Expected mcpServers object in MCP config.');
+  if (!config || typeof config !== 'object' || !config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)) throw localizedError('server.mcpObject');
   const clients: Client[] = [];
   const tools: ToolDefinition<any>[] = [];
   const close = async () => { await Promise.allSettled(clients.map(client => client.close())); };
   try {
     const servers = Object.entries(config.mcpServers);
-    if (servers.length > 32) throw new Error('Too many MCP servers (maximum 32).');
+    if (servers.length > 32) throw localizedError('server.mcpServers');
     for (const [name, raw] of servers) {
       const item = raw as ServerConfig;
-      if (!/^[a-zA-Z0-9_-]{1,24}$/.test(name) || !item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Invalid MCP server: ${name}`);
-      if (item.disabled !== undefined && typeof item.disabled !== 'boolean') throw new Error(`Invalid MCP disabled flag: ${name}`);
+      if (!/^[a-zA-Z0-9_-]{1,24}$/.test(name) || !item || typeof item !== 'object' || Array.isArray(item)) throw localizedError('server.mcpServer', { name });
+      if (item.disabled !== undefined && typeof item.disabled !== 'boolean') throw localizedError('server.mcpDisabled', { name });
       if (item.disabled) continue;
       if ((typeof item.command === 'string') === (typeof item.url === 'string')
         || (item.command !== undefined && (typeof item.command !== 'string' || !item.command.trim()))
         || (item.url !== undefined && typeof item.url !== 'string')
         || (item.args !== undefined && (!Array.isArray(item.args) || !item.args.every(arg => typeof arg === 'string')))
         || (item.env !== undefined && !strings(item.env)) || (item.headers !== undefined && !strings(item.headers))
-        || (item.timeoutMs !== undefined && (!Number.isSafeInteger(item.timeoutMs) || item.timeoutMs < 1 || item.timeoutMs > 3600000))) throw new Error(`Invalid MCP server configuration: ${name}`);
+        || (item.timeoutMs !== undefined && (!Number.isSafeInteger(item.timeoutMs) || item.timeoutMs < 1 || item.timeoutMs > 3600000))) throw localizedError('server.mcpConfig', { name });
       const timeout = item.timeoutMs ?? 60000;
       let transport;
       // Third-party messages and stderr may contain credentials; never forward them to the model.
@@ -56,7 +57,7 @@ export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<
         transport = new StdioClientTransport({ command: item.command, args: item.args, env: expand(item.env), stderr: 'ignore' });
       } else {
         const url = new URL(item.url!);
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(`Invalid MCP HTTP URL: ${name}`);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw localizedError('server.mcpUrl', { name });
         transport = new StreamableHTTPClientTransport(url, { requestInit: { headers: expand(item.headers), redirect: 'error' } });
       }
       const client = new Client({ name: 'long', version: '0.1.0' });
@@ -79,21 +80,21 @@ export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<
       } catch (error) {
         // Closing the transport aborts HTTP requests, including the initialized notification.
         await client.close();
-        throw new Error(`MCP ${name} initialization failed: ${diagnostic(error)}`);
+        throw localizedError('server.mcpInit', { name, error: diagnostic(error) });
       } finally { clearTimeout(initializationTimer); }
       const discoveryDeadline = Date.now() + timeout;
       let pages = 0;
       let cursor: string | undefined;
       const cursors = new Set<string>();
       do {
-        if (++pages > 64 || Date.now() >= discoveryDeadline) throw new Error(`MCP ${name} tool discovery exceeded its page/time limit`);
+        if (++pages > 64 || Date.now() >= discoveryDeadline) throw localizedError('server.mcpDiscoveryLimit', { name });
         let page;
         try { page = await client.listTools(cursor ? { cursor } : {}, { timeout: Math.max(1, discoveryDeadline - Date.now()) }); }
-        catch (error) { throw new Error(`MCP ${name} tool discovery failed: ${diagnostic(error)}`); }
+        catch (error) { throw localizedError('server.mcpDiscovery', { name, error: diagnostic(error) }); }
         for (const tool of page.tools) {
           const exposedName = `mcp_${name}_${tool.name}`;
-          if (!/^[a-zA-Z0-9_-]{1,64}$/.test(exposedName) || tools.some(existing => existing.name === exposedName)) throw new Error(`Invalid or duplicate MCP tool name: ${exposedName}`);
-          if (tools.length >= 256) throw new Error('Too many MCP tools (maximum 256).');
+          if (!/^[a-zA-Z0-9_-]{1,64}$/.test(exposedName) || tools.some(existing => existing.name === exposedName)) throw localizedError('server.mcpTool', { name: exposedName });
+          if (tools.length >= 256) throw localizedError('server.mcpTools');
           tools.push({
             name: exposedName,
             description: `[MCP ${name}] ${tool.description ?? tool.name}`,
@@ -116,7 +117,7 @@ export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<
           });
         }
         cursor = page.nextCursor;
-        if (cursor && cursors.has(cursor)) throw new Error(`Repeated MCP tools cursor: ${name}`);
+        if (cursor && cursors.has(cursor)) throw localizedError('server.mcpCursor', { name });
         if (cursor) cursors.add(cursor);
       } while (cursor);
     }

@@ -7,8 +7,8 @@ try { ({ chromium } = await import('playwright-core')); }
 catch { ({ chromium } = createRequire(join(tmpdir(), 'long-locale-browser', 'package.json'))('playwright-core')); }
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
-  for (const width of [1500, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 850 } });
+  for (const [width, height] of [[1500, 850], [390, 850], [390, 320]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem('harness-session', 'review'));
@@ -32,7 +32,7 @@ try {
     assert.deepEqual(await geometry(), before, 'opening must not move conversation or composer');
     const panel = page.locator('#session-overview');
     const bounds = await panel.boundingBox();
-    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 850);
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height);
     await panel.click({ position: { x: 10, y: 10 } });
     assert.equal(await panel.isVisible(), true);
     await page.keyboard.press('Escape');
@@ -59,6 +59,6 @@ try {
     }
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(`PASS overview overlay: ${width}px, stable layout/scroll, dismissal and bounds`);
+    console.log(`PASS overview overlay: ${width}×${height}px, stable layout/scroll, dismissal and bounds`);
   }
 } finally { await browser.close(); }

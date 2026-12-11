@@ -1,5 +1,7 @@
 // Stable keys; the Chinese template copy identifies only the original static text nodes.
 export const settings = {
+  redactedLink: ['[链接]', '[link]'], redactedToken: ['[访问令牌]', '[access token]'], redactedSecret: ['[已隐藏]', '[redacted]'], redactedId: ['[长标识已隐藏]', '[long identifier redacted]'],
+  markDiagnostic: ['标记异常', 'Mark issue'], markedDiagnostic: ['已标记（可再次点击）', 'Marked (click to mark again)'], exportDiagnostic: ['导出滚动诊断', 'Export scroll diagnostics'],
   enableNamedPkg: ['启用技能包 {{name}}', 'Enable package {{name}}'], disableNamedPkg: ['停用技能包 {{name}}', 'Disable package {{name}}'],
   namedPkgOff: ['{{name}}（技能包已停用）', '{{name}} (package disabled)'], namedOff: ['{{name}}（已停用）', '{{name}} (disabled)'], namedOn: ['{{name}}（已启用）', '{{name}} (enabled)'],
   packageRevision: ['{{name}} · {{revision}}', '{{name}} · {{revision}}'], packageInactive: ['{{name}} · {{revision}} · 技能包已停用，单项设置将在整包启用后生效', '{{name}} · {{revision}} · Package disabled; individual settings take effect when enabled'],

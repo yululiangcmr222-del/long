@@ -1,3 +1,4 @@
+import { localizedError, LocalizedError } from './server-locale.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -30,12 +31,12 @@ export async function checkoutIdentity(cwd: string, register = false): Promise<s
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   }
   const id = await readFile(marker, 'utf8');
-  if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('无效的工作树标识。');
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw localizedError('server.treeId');
   return id;
 }
 
-export class CheckoutChanged extends Error {
-  constructor() { super('工作树身份已变化或无法确认，请关闭并重新打开列表。'); }
+export class CheckoutChanged extends LocalizedError {
+  constructor() { super('server.treeChanged'); }
 }
 
 export async function verifyCheckout(path: string, expected: unknown) {
@@ -44,7 +45,7 @@ export async function verifyCheckout(path: string, expected: unknown) {
 
 export async function listTrees(cwd: string) {
   const root = normalize((await git(cwd, 'rev-parse', '--show-toplevel')).trimEnd());
-  if (relative(await realpath(cwd), root)) throw new Error('请选择仓库根目录。');
+  if (relative(await realpath(cwd), root)) throw localizedError('server.rootRequired');
   const records = (await git(cwd, 'worktree', 'list', '--porcelain', '-z')).split('\0\0').filter(Boolean);
   return Promise.all(records.map(async (record, index) => {
     const fields = record.split('\0');
@@ -56,17 +57,17 @@ export async function listTrees(cwd: string) {
 }
 
 export async function addTree(cwd: string, branch: string) {
-  if (!branch || branch.startsWith('-') || branch === '@' || /[\x00-\x20]/.test(branch)) throw new Error('无效分支名。');
+  if (!branch || branch.startsWith('-') || branch === '@' || /[\x00-\x20]/.test(branch)) throw localizedError('server.branchName');
   await git(cwd, 'check-ref-format', `refs/heads/${branch}`);
   const trees = await listTrees(cwd);
   const existing = trees.find(t => t.branch === branch);
-  if (existing) throw new Error(`分支已检出：${existing.path}`);
+  if (existing) throw localizedError('server.branchChecked', { path: existing.path });
   const root = trees[0]!.path;
   const pool = root + '-worktrees';
   await mkdir(pool, {recursive: true});
-  if (relative(pool, await realpath(pool))) throw new Error('工作区池不能是链接。');
+  if (relative(pool, await realpath(pool))) throw localizedError('server.treeSymlink');
   const target = join(pool, branch.replace(/[\\/:*?"<>|\s]+/g, '-'));
-  if (await lstat(target).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; return null; })) throw new Error(`目录已存在：${target}`);
+  if (await lstat(target).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; return null; })) throw localizedError('server.directoryExists', { path: target });
   const refs = (await git(root,'for-each-ref','--format=%(refname)',`refs/heads/${branch}`,`refs/remotes/origin/${branch}`)).split(/\r?\n/);
   const remote = `refs/remotes/origin/${branch}`;
   if (refs.includes(`refs/heads/${branch}`)) await git(root,'worktree','add','--',target,branch);
@@ -77,14 +78,14 @@ export async function addTree(cwd: string, branch: string) {
 export async function removeTree(cwd: string, path: string, force: boolean, checkoutId: string) {
   const trees = await listTrees(cwd);
   const tree = trees.find(t => !relative(t.path,path));
-  if (!tree || tree.main || tree.locked || tree.missing) throw new Error('不能移除此工作区。');
+  if (!tree || tree.main || tree.locked || tree.missing) throw localizedError('server.cannotRemove');
   const nested = trees.filter(other => {
     const rel = relative(tree.path, other.path);
     return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
   });
-  if (nested.length) throw new Error(`不能移除包含其他 Git 工作区的目录：${nested.map(t => t.path).join('、')}`);
+  if (nested.length) throw localizedError('server.nestedTree', { paths: nested.map(t => t.path).join(', ') });
   if (!force && await git(tree.path,'ls-files','--others','--ignored','--exclude-standard','--directory','-z')) {
-    throw new Error('工作区包含被 Git 忽略的本地文件；普通移除已取消。');
+    throw localizedError('server.ignoredFiles');
   }
   await verifyCheckout(tree.path, checkoutId);
   await git(cwd,'worktree','remove',...(force ? ['--force'] : []),'--',tree.path);

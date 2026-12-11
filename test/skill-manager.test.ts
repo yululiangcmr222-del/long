@@ -34,10 +34,10 @@ test('managed package discovery, preview and serialized toggles preserve install
     assert.equal((await loadSkills(root, join(root, 'absent'))).length, 0, 'package enable preserves individual choices');
     await manager.mutate(root, 'enable', '', 'sample');
     assert.equal((await loadSkills(root, join(root, 'absent'))).length, 1);
-    await assert.rejects(manager.mutate(root, 'disable-package', 'owner/missing'), /not installed/);
+    await assert.rejects(manager.mutate(root, 'disable-package', 'owner/missing'), /尚未安装此包/);
     await assert.rejects(manager.mutate(root, 'install', '../bad'), /owner\/repository/);
-    await assert.rejects(manager.mutate(root, 'update', 'owner/missing'), /not installed/);
-    await assert.rejects(manager.mutate(root, 'disable', '', '../bad'), /Invalid skill/);
+    await assert.rejects(manager.mutate(root, 'update', 'owner/missing'), /尚未安装此包/);
+    await assert.rejects(manager.mutate(root, 'disable', '', '../bad'), /无效的技能名称/);
     const skills = await loadSkills(root, join(root, 'absent'));
     await writeFile(skills[0]!.path, '---\nname: sample\ndescription: Test\n---\n' + '\\'.repeat(39000));
     const registry = new ToolRegistry([skillTool(skills)]);
@@ -45,6 +45,6 @@ test('managed package discovery, preview and serialized toggles preserve install
     assert.equal(result.isError, false);
     assert.doesNotMatch(result.content, /\[truncated:/);
     await writeFile(join(root, '.packages.json'), JSON.stringify({ packages: [{ ...pkg, directory: '../outside' }], disabled: [] }));
-    await assert.rejects(skillSettings(root), /Invalid skill package/);
+    await assert.rejects(skillSettings(root), /无效的技能包注册表/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

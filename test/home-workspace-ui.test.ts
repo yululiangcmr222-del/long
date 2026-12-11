@@ -58,7 +58,7 @@ test('homepage directory picker filters paths, marks selection and guards busy n
     { id: 'b', name: 'project', path: '/b/project' },
   ] };
   let selected = '';
-  const context = { t, state, newSession: (id: string) => { selected = id; }, document: {
+  const context = { t, bindTranslatedText(element: { textContent: string }, key: string) { element.textContent = t(key); }, state, newSession: (id: string) => { selected = id; }, document: {
     getElementById: (id: string) => nodes[id],
     createElement: () => ({ attributes: {} as Record<string, string>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(_name: string, fn: () => void) { Object.assign(this, { click: fn }); } }),
   } };

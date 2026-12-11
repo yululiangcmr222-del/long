@@ -1,3 +1,4 @@
+import { serverText, withRequestLocale, localizedError, errorPayload, LocalizedError } from './server-locale.ts';
 /**
  * Chat page for the harness: static UI + workspace/session API + streaming.
  *
@@ -117,6 +118,10 @@ export function resolveToolSelection(
   return preset === undefined ? { profile } : { profile, only: [...preset] };
 }
 
+const RUNTIME_CONFLICT_KEYS = {
+  closing: 'server.runtimeClosing', retrying: 'server.runtimeRetrying', running: 'server.runtimeRunning', blocked: 'server.runtimeBlocked', capacity: 'server.runtimeCapacity',
+} as const;
+
 /** Split `HARNESS_WORKSPACES`; semicolons work on every platform. */
 export function parseWorkspaceList(value: string | undefined, fallback: string): string[] {
   const parts = (value ?? '')
@@ -138,14 +143,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const maxMessageChars = options.maxMessageChars ?? 200_000;
   const maxSteps = Number(options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 48);
   if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 200) {
-    throw new Error('HARNESS_MAX_STEPS / maxSteps 必须是 1–200 的整数。');
+    throw new Error(serverText('server.maxSteps'));
   }
   const dataDir = options.dataDir ?? process.env['HARNESS_DATA_DIR'] ?? join(homedir(), '.harness-chat');
   const configuredWorkspace = options.workspace ?? process.env['HARNESS_WORKSPACE'];
   const defaultWorkspace = resolve(configuredWorkspace ?? join(dataDir, 'workspace'));
   const sandboxSetting = process.env['LONG_SANDBOX'];
   if (sandboxSetting !== undefined && sandboxSetting !== 'on' && sandboxSetting !== 'off') {
-    throw new Error('LONG_SANDBOX 必须为 on 或 off。');
+    throw new Error(serverText('server.sandbox'));
   }
   const restrictedMode = options.restrictedMode ?? sandboxSetting === 'on';
   const restrictToWorkspace = restrictedMode || (options.restrictToWorkspace ?? true);
@@ -198,8 +203,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   async function readRecovery(id: string, runId: string): Promise<SessionRecord> {
     const saved = JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8'));
     const session = saved?.session;
-    if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw new Error('恢复快照无效或不属于此运行；原文件已保留。');
-    if (!session.messages.every(validRecoveryMessage)) throw new Error('恢复快照的消息无效；原文件已保留。');
+    if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw new Error(serverText('server.snapshot'));
+    if (!session.messages.every(validRecoveryMessage)) throw new Error(serverText('server.snapshotMessages'));
     if (session.compaction !== undefined) projectContext(session.messages, session.compaction);
     // Older text-only assistant records did not always persist an empty call list.
     for (const message of session.messages) if (message.role === 'assistant') message.toolCalls ??= [];
@@ -240,21 +245,22 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let models = parseModelList(options.models ?? process.env['HARNESS_MODELS'], model);
   const isKnownModel = (candidate: string): boolean => candidate !== '' && (models.includes(candidate) || (options.provider === undefined && settings.resolve(candidate) !== undefined));
   function startConflict(session: SessionRecord) {
-    if (removingTree) return { error: '工作区移除中，请稍后再试。' };
-    if (session.archivedAt) return { error: '请先恢复已归档的会话。' };
-    if (!registry.get(session.workspaceId)) return { error: 'workspace not found.' };
-    if (settingsSaving) return { error: '配置正在保存或会话正在运行。' };
-    const error = activeSessions.startConflict(session.id);
-    if (error) {
+    if (removingTree) return errorPayload(localizedError('server.removing'));
+    if (session.archivedAt) return errorPayload(localizedError('server.archived'));
+    if (!registry.get(session.workspaceId)) return errorPayload(localizedError('server.workspaceNotFound'));
+    if (settingsSaving) return errorPayload(localizedError('server.saving'));
+    const code = activeSessions.startConflictCode(session.id);
+    if (code) {
       const blockedRun = activeSessions.getBlocked(session.id);
-      return blockedRun ? { error: '会话需先恢复保存或核查副作用。', blockedRun } : { error };
+      const payload = errorPayload(localizedError(blockedRun ? 'server.blocked' : RUNTIME_CONFLICT_KEYS[code]));
+      return blockedRun ? { ...payload, blockedRun } : payload;
     }
-    if (!isKnownModel(session.model ?? model)) return { error: models.length ? '此会话的模型已被移除，请先选择其他模型。' : '尚未配置模型，请打开模型设置并添加连接。' };
+    if (!isKnownModel(session.model ?? model)) return errorPayload(localizedError(models.length ? 'server.removedModel' : 'server.noModel'));
     for (const [id, owner] of runWorkspaces) {
       if (owner !== undefined && owner !== session.workspaceId) continue;
-      if (activeSessions.has(id)) return { error: '此工作区已有会话正在运行，请等待运行结束后重试。' };
+      if (activeSessions.has(id)) return errorPayload(localizedError('server.busyWorkspace'));
       const blocked = activeSessions.getBlocked(id);
-      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) return { error: `请先在会话 ${id} 中恢复或确认上次运行的副作用。`, blockedSessionId: id };
+      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) return { ...errorPayload(localizedError('server.blockedOwner', { id })), blockedSessionId: id };
     }
     return null;
   }
@@ -365,15 +371,15 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
 
   let closing = false;
   const requests = new Set<Promise<void>>();
-  const server = createServer((request, response) => {
-    if (closing) { sendJson(response, 503, { error: '服务正在退出。' }); return; }
+  const server = createServer((request, response) => withRequestLocale(request.headers['x-long-locale'], () => {
+    if (closing) { sendError(response, 503, localizedError('server.closing')); return; }
     const handling = route(request, response).catch((error: unknown) => {
-      if (!response.headersSent) sendJson(response, 500, { error: errorText(error) });
+      if (!response.headersSent) sendError(response, 500, error);
       else if (!response.writableEnded) response.end();
     });
     requests.add(handling);
     void handling.finally(() => requests.delete(handling));
-  });
+  }));
   server.once('close', () => {
     closing = true;
     void (async () => {
@@ -400,7 +406,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const origin = request.headers.origin;
       if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json' ||
           (origin !== undefined && origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
-        sendJson(response, 403, { error: '仅允许同源 JSON 请求。' }); return;
+        sendError(response, 403, localizedError('server.sameOrigin')); return;
       }
     }
 
@@ -409,7 +415,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
       if (!['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '') || request.headers['sec-fetch-site'] === 'cross-site'
         || (request.headers.origin !== undefined && request.headers.origin !== `http://${host}`)) {
-        sendJson(response, 403, { error: '只允许本地同源访问技能设置。' }); return;
+        sendError(response, 403, localizedError('server.skillsOrigin')); return;
       }
       response.setHeader('cache-control', 'no-store');
       try {
@@ -418,22 +424,22 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         }
         const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
         const project = url.searchParams.get('scope') === 'project';
-        if (project && !workspace) { sendJson(response, 400, { error: '请选择有效项目。' }); return; }
-        if (project && !await registry.available(workspace!.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+        if (project && !workspace) { sendError(response, 400, localizedError('server.chooseProject')); return; }
+        if (project && !await registry.available(workspace!.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
         const root = project ? join(workspace!.path, '.long', 'skills') : process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills');
         if (request.method === 'GET') {
           if (url.searchParams.has('name')) { sendJson(response, 200, await skillManager.content(root, url.searchParams.get('name')!)); return; }
           sendJson(response, 200, { ...await skillManager.list(root), token: settingsToken, restrictedMode }); return;
         }
         if (request.method !== 'POST' || request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
-          sendJson(response, 403, { error: '无效的技能设置请求。' }); return;
+          sendError(response, 403, localizedError('server.skillsRequest')); return;
         }
-        if (restrictedMode) { sendJson(response, 403, { error: '受限模式不支持技能管理。' }); return; }
+        if (restrictedMode) { sendError(response, 403, localizedError('server.restrictedSkills')); return; }
         const body = await readJsonBody(request);
         await skillManager.mutate(root, String(body?.['action'] ?? ''), String(body?.['source'] ?? ''), typeof body?.['name'] === 'string' ? body['name'] : undefined,
           (project ? [workspace!] : (await Promise.all(registry.list().map(async w => await registry.available(w.id) ? w : undefined))).filter(w => w !== undefined)).map(item => ({ user: process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills'), workspace: item.path })));
         sendJson(response, 200, { ok: true });
-      } catch (error) { sendJson(response, 400, { error: errorText(error) }); }
+      } catch (error) { sendError(response, 400, error); }
       return;
     }
 
@@ -443,7 +449,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const origin = request.headers.origin;
       if (!['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '') ||
           (origin !== undefined && origin !== `http://${host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
-        sendJson(response, 403, { error: '只允许本地同源访问模型设置。' });
+        sendError(response, 403, localizedError('server.modelsOrigin'));
         return;
       }
       response.setHeader('cache-control', 'no-store');
@@ -453,12 +459,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       if (request.method === 'POST') {
         if (request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
-          sendJson(response, 403, { error: '无效的设置请求。' }); return;
+          sendError(response, 403, localizedError('server.settingsRequest')); return;
         }
         const body = await readJsonBody(request);
         const config = settings.value.providers.find((p) => p.id === body?.['providerId']);
-        if (!config) { sendJson(response, 400, { error: '请先保存 Provider。' }); return; }
-        let failureDetail = '无法连接服务，请检查网络、DNS、TLS 证书和 Base URL。';
+        if (!config) { sendError(response, 400, localizedError('server.saveProvider')); return; }
+        let failure = localizedError('server.connectFailed');
         try {
           const key = settings.credential(config);
           const upstream = await fetch(`${config.baseUrl}/models`, {
@@ -467,20 +473,20 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           });
           if (!upstream.ok) {
             await upstream.body?.cancel();
-            const hints: Record<number, string> = {
-              401: '鉴权失败，请检查已保存的 API Key 或密钥环境变量。',
-              403: '服务拒绝访问，请检查凭证权限或服务端访问限制。',
-              404: '找不到 /models 接口，请检查 Base URL；部分网关不支持列出模型，可手动添加模型 ID。',
-              405: '服务不支持 GET /models，可手动添加模型 ID。',
-              429: '请求被限流或额度不足，请稍后重试。',
+            const hints: Record<number, LocalizedError> = {
+              401: localizedError('server.auth'),
+              403: localizedError('server.forbidden'),
+              404: localizedError('server.modelsMissing'),
+              405: localizedError('server.modelsMethod'),
+              429: localizedError('server.rateLimit'),
             };
             sendJson(response, 502, {
-              error: `获取模型失败：上游 HTTP ${upstream.status}。${hints[upstream.status] ?? '请检查服务状态。'}${!key ? ' 当前 Provider 未配置可用凭证。' : ''}`,
+              ...errorPayload(localizedError('server.upstream', { status: upstream.status, hint: hints[upstream.status] ?? localizedError('server.checkService'), credential: !key ? localizedError('server.noCredential') : '' })),
               upstreamStatus: upstream.status,
             });
             return;
           }
-          failureDetail = '读取模型列表失败，服务可能中断了响应。';
+          failure = localizedError('server.modelsRead');
           let bytes = 0;
           const chunks: Buffer[] = [];
           const reader = upstream.body?.getReader();
@@ -489,29 +495,29 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
               const { value, done } = await reader.read();
               if (done) break;
               bytes += value.length;
-              if (bytes > 2_000_000) { failureDetail = '模型列表响应超过 2 MB 限制。'; throw new Error(failureDetail); }
+              if (bytes > 2_000_000) { failure = localizedError('server.modelsSize'); throw failure; }
               chunks.push(Buffer.from(value));
             }
           } finally { await reader?.cancel().catch(() => {}); reader?.releaseLock(); }
-          failureDetail = '服务未返回有效 JSON，请检查地址是否指向 API 而非网页。';
+          failure = localizedError('server.modelsJson');
           const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          failureDetail = '接口未返回标准 { data: [{ id: ... }] } 模型列表，可手动添加模型 ID。';
-          if (!payload || !Array.isArray(payload.data)) throw new Error(failureDetail);
+          failure = localizedError('server.modelsFormat');
+          if (!payload || !Array.isArray(payload.data)) throw failure;
           const discovered = payload.data.map((m: { id?: unknown }) => m?.id).filter((id: unknown) => typeof id === 'string' && id.length < 257).slice(0, 200);
           sendJson(response, 200, { models: discovered });
         } catch (error) {
           const timeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-          sendJson(response, 502, { error: timeout ? '获取模型超时（15 秒），请检查网络和服务状态。' : failureDetail });
+          sendError(response, 502, timeout ? localizedError('server.modelsTimeout') : failure);
         }
         return;
       }
       if (request.method === 'PUT') {
         if (request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
-          sendJson(response, 403, { error: '无效的设置请求，请重新打开设置。' });
+          sendError(response, 403, localizedError('server.reopenSettings'));
           return;
         }
         if (options.provider !== undefined || forceDemo || activeSessions.size || settingsSaving) {
-          sendJson(response, 409, { error: '运行中或固定 provider/demo 模式下不能修改配置。' });
+          sendError(response, 409, localizedError('server.settingsBusy'));
           return;
         }
         settingsSaving = true;
@@ -520,11 +526,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           applySettings();
           sendJson(response, 200, settings.publicView());
         } catch (error) {
-          sendJson(response, 400, { error: errorText(error) });
+          sendError(response, 400, error);
         } finally { settingsSaving = false; }
         return;
       }
-      sendJson(response, 405, { error: 'Method not allowed' });
+      sendError(response, 405, localizedError('server.methodNotAllowed'));
       return;
     }
 
@@ -552,7 +558,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           : ['/'];
         sendJson(response, 200, { path: target, parent: dirname(target), home: homedir(), roots, directories });
       } catch (error) {
-        sendJson(response, 400, { error: `无法打开目录：${errorText(error)}` });
+        sendError(response, 400, localizedError('server.openDirectory', { error }));
       }
       return;
     }
@@ -560,12 +566,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (path === '/api/workspace-files' && request.method === 'GET') {
       await ready;
       const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
-      if (!workspace) { sendJson(response, 404, { error: '工作区不存在。' }); return; }
-      if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+      if (!workspace) { sendError(response, 404, localizedError('server.missingWorkspace')); return; }
+      if (!await registry.available(workspace.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
       try {
         const root = await realpath(workspace.path);
         const target = await realpath(resolve(root, url.searchParams.get('path') || '.'));
-        if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error('不能访问工作区之外的目录');
+        if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error(serverText('server.outsideWorkspace'));
         const query = (url.searchParams.get('query') || '').toLowerCase();
         const children = await readdir(target, { withFileTypes: true });
         const ignored = query ? new Set<string>() : await ignoredFiles(target, children.map(entry => entry.name));
@@ -576,7 +582,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
         sendJson(response, 200, { entries: entries.slice(0, 200), truncated: entries.length > 200 });
       } catch (error) {
-        sendJson(response, 400, { error: `无法列出文件：${errorText(error)}` });
+        sendError(response, 400, localizedError('server.listFiles', { error }));
       }
       return;
     }
@@ -584,11 +590,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (path === '/api/worktrees') {
       const host = request.headers.host ?? '';
       if (!allowShell || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) || request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== `http://${host}`)) {
-        sendJson(response, 403, {error:'仅允许已开启命令执行的本地同源请求。'}); return;
+        sendError(response, 403, localizedError('server.commandOrigin')); return;
       }
       const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
-      if (!workspace) { sendJson(response,404,{error:'工作区不可用。'}); return; }
-      if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+      if (!workspace) { sendError(response,404,localizedError('server.unavailableWorkspace')); return; }
+      if (!await registry.available(workspace.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
       try {
         const trees = await listTrees(workspace.path);
         if (request.method === 'GET') {
@@ -597,31 +603,31 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           })));
           response.setHeader('cache-control','no-store'); sendJson(response,200,{trees:entries,token:settingsToken}); return;
         }
-        if (request.method !== 'POST' || request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0] !== 'application/json') { sendJson(response,403,{error:'请求无效。'}); return; }
+        if (request.method !== 'POST' || request.headers['x-long-settings-token'] !== settingsToken || request.headers['content-type']?.split(';')[0] !== 'application/json') { sendError(response,403,localizedError('server.invalidRequest')); return; }
         const body = await readJsonBody(request);
         if (body?.['action'] === 'create' && typeof body['branch'] === 'string') {
           const target = await addTree(workspace.path,body['branch']);
           sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target), trees[0]!.path)}); return;
         }
         const target = trees.find(t=>!t.missing && t.path === body?.['path']);
-        if (!target) throw new Error('工作区不属于当前仓库。');
-        if (body?.['action'] === 'remove' && (target.main || target.locked)) throw new Error('不能移除此工作区。');
+        if (!target) throw new Error(serverText('server.wrongRepository'));
+        if (body?.['action'] === 'remove' && (target.main || target.locked)) throw new Error(serverText('server.cannotRemove'));
         const checkoutId = body?.['checkoutId'];
         if (typeof checkoutId !== 'string') throw new CheckoutChanged();
         await verifyCheckout(target.path,checkoutId);
         if (body?.['action'] === 'select') { sendJson(response,200,{workspace:await describeWorkspace(await registry.add(target.path), trees[0]!.path)}); return; }
-        if (body?.['action'] !== 'remove' || removingTree) throw new Error('无法执行工作区操作。');
+        if (body?.['action'] !== 'remove' || removingTree) throw new Error(serverText('server.treeOperation'));
         removingTree = true;
         try {
           const inside = (p:string) => { const r=relative(target.path,p); return r === '' || (!r.startsWith('..'+sep) && r !== '..' && !isAbsolute(r)); };
-          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw new Error('有运行或待恢复任务，不能移除。');
+          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw new Error(serverText('server.pendingRuns'));
           await registry.rememberProject(target.path, trees[0]!.path);
           const affected = registry.list().filter(w => inside(w.path));
           await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true,checkoutId));
           for (const w of affected) toolsByWorkspace.delete(w.id);
           sendJson(response,200,{ok:true}); return;
         } finally { removingTree=false; }
-      } catch(error) { sendJson(response,error instanceof CheckoutChanged ? 409 : 400,{error:errorText(error)}); return; }
+      } catch(error) { sendError(response,error instanceof CheckoutChanged ? 409 : 400,error); return; }
     }
 
     if (path === '/api/workspaces') {
@@ -641,14 +647,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const body = await readJsonBody(request);
         const target = typeof body?.['path'] === 'string' ? body['path'] : '';
         if (target.trim() === '') {
-          sendJson(response, 400, { error: 'path 不能为空。' });
+          sendError(response, 400, localizedError('server.pathRequired'));
           return;
         }
         try {
           const workspace = await describeWorkspace(await registry.add(target.trim()));
           sendJson(response, 200, { workspace });
         } catch (error) {
-          sendJson(response, 400, { error: errorText(error) });
+          sendError(response, 400, error);
         }
         return;
       }
@@ -662,19 +668,19 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (path.startsWith('/api/workspaces/') && request.method === 'DELETE') {
       const id = decodeURIComponent(path.slice('/api/workspaces/'.length));
       if (registry.get(id) === undefined) {
-        sendJson(response, 404, { error: 'workspace not found.' });
+        sendError(response, 404, localizedError('server.workspaceNotFound'));
         return;
       }
       const sessions = await store.list(id);
       const pendingRecovery = [...runWorkspaces].some(([sessionId, owner]) =>
         (owner === undefined || owner === id) && (activeSessions.has(sessionId) || activeSessions.getBlocked(sessionId)));
       if (pendingRecovery || sessions.some((session) => activeSessions.has(session.id) || activeSessions.getBlocked(session.id))) {
-        sendJson(response, 409, { error: '项目仍有任务运行，请结束后再移除。' });
+        sendError(response, 409, localizedError('server.projectBusy'));
         return;
       }
       const removed = await registry.remove(id);
       if (removed !== 'removed') {
-        sendJson(response, removed === 'last' ? 400 : 404, { error: removed === 'last' ? '至少保留一个工作区。' : 'workspace not found.' }); return;
+        sendError(response, removed === 'last' ? 400 : 404, localizedError(removed === 'last' ? 'server.keepWorkspace' : 'server.workspaceNotFound')); return;
       }
       toolsByWorkspace.delete(id);
       sendJson(response, 200, { ok: true });
@@ -686,7 +692,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const workspaceId = url.searchParams.get('workspaceId') ?? '';
         const all = url.searchParams.get('scope') === 'registered';
         if (!all && workspaceId === '') {
-          sendJson(response, 400, { error: 'workspaceId is required.' });
+          sendError(response, 400, localizedError('server.workspaceRequired'));
           return;
         }
         const unreadable: string[] = [];
@@ -703,17 +709,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const body = await readJsonBody(request);
         const workspaceId = typeof body?.['workspaceId'] === 'string' ? body['workspaceId'] : '';
         if (registry.get(workspaceId) === undefined) {
-          sendJson(response, 404, { error: 'workspace not found.' });
+          sendError(response, 404, localizedError('server.workspaceNotFound'));
           return;
         }
         if (!await registry.available(workspaceId)) {
-          sendJson(response, 409, {error:'工作目录已不存在或已更换，请重新选择工作区。'}); return;
+          sendError(response, 409, localizedError('server.reselectWorkspace')); return;
         }
         const title = typeof body?.['title'] === 'string' && body['title'] !== '' ? body['title'] : '新对话';
         const requestedModel = typeof body?.['model'] === 'string' ? body['model'].trim() : '';
         const thinking = body?.['thinking'] ?? 'default';
         if (!['default', 'low', 'medium', 'high'].includes(String(thinking))) {
-          sendJson(response, 400, { error: '无效的推理强度。' }); return;
+          sendError(response, 400, localizedError('server.invalidEffort')); return;
         }
         const record = await store.create(workspaceId, title, isKnownModel(requestedModel) ? requestedModel : model);
         if (thinking !== 'default') { record.thinking = String(thinking); await store.save(record); }
@@ -729,7 +735,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '') ||
           (origin !== undefined && origin !== `http://${host}`) || request.headers['sec-fetch-site'] === 'cross-site' ||
           request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
-        sendJson(response, 403, { error: '只允许本地同源 JSON 请求。' });
+        sendError(response, 403, localizedError('server.localJson'));
         return;
       }
       const body = await readJsonBody(request);
@@ -741,7 +747,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
             const snapshot = await readRecovery(id, runId);
             const main = await store.get(id).catch(() => undefined);
             if ([main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
-              throw new Error('恢复快照工作区与已知归属不符；原文件已保留。');
+              throw new Error(serverText('server.snapshotWorkspace'));
             }
             await store.save(snapshot, false);
             runWorkspaces.set(id, snapshot.workspaceId);
@@ -749,7 +755,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }))
         : activeSessions.acknowledgeUnknown(id, runId));
       if (!accepted) {
-        sendJson(response, 409, { error: '请明确确认已核查副作用；运行标识必须匹配，且仅可解除结果不确定的阻塞。保存失败不能通过此操作解除。' });
+        sendError(response, 409, localizedError('server.confirmEffects'));
         return;
       }
       recoveryPreviews.delete(id);
@@ -765,14 +771,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '') ||
           (origin !== undefined && origin !== `http://${host}`) || request.headers['sec-fetch-site'] === 'cross-site' ||
           request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
-        sendJson(response, 403, { error: 'Forbidden' });
+        sendError(response, 403, localizedError('server.forbiddenAccess'));
         return;
       }
       const body = await readJsonBody(request);
       const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
       const run = activeSessions.get(id);
       if (!run || body?.['runId'] !== run.runId) {
-        sendJson(response, 409, { error: '运行已结束或运行标识已变化。' });
+        sendError(response, 409, localizedError('server.runChanged'));
         return;
       }
       activeSessions.cancel(id, run.runId);
@@ -785,9 +791,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
       const runId = typeof body?.['runId'] === 'string' ? body['runId'] : '';
       const content = typeof body?.['content'] === 'string' ? body['content'].trim() : '';
-      if (!content || content.length > 8000) { sendJson(response, 400, { error: '补充指令需为 1–8000 字。' }); return; }
+      if (!content || content.length > 8000) { sendError(response, 400, localizedError('server.steeringLength')); return; }
       if (!activeSessions.steer(id, runId, content)) {
-        sendJson(response, 409, { error: '任务已结束、正在停止或补充队列已满；文字已保留，请稍后发送。' }); return;
+        sendError(response, 409, localizedError('server.steeringBusy')); return;
       }
       sendJson(response, 202, { queued: true });
       return;
@@ -796,12 +802,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (path === '/api/uploads' && request.method === 'POST') {
       const body = await readJsonBody(request, 29_000_000);
       const workspace = registry.get(typeof body?.['workspaceId'] === 'string' ? body['workspaceId'] : '');
-      if (!workspace) { sendJson(response, 400, { error: '无效工作区。' }); return; }
+      if (!workspace) { sendError(response, 400, localizedError('server.invalidWorkspace')); return; }
       try {
-        if (!await registry.available(workspace.id)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+        if (!await registry.available(workspace.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
         const file = await saveUpload(workspace.path, body?.['name'], body?.['data']);
         sendJson(response, 201, { path: file });
-      } catch (error) { sendJson(response, 400, { error: errorText(error) }); }
+      } catch (error) { sendError(response, 400, error); }
       return;
     }
 
@@ -809,28 +815,28 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const generateTitle = path.endsWith('/generate-title');
       const id = decodeURIComponent(path.slice('/api/sessions/'.length, generateTitle ? -'/generate-title'.length : undefined));
       if (request.method !== 'GET' && (activeSessions.getBlocked(id) || (!generateTitle && activeSessions.has(id)))) {
-        sendJson(response, 409, { error: '会话正在运行。' });
+        sendError(response, 409, localizedError('server.running'));
         return;
       }
       const record = (request.method === 'GET' ? recoveryPreviews.get(id) : undefined) ?? await store.get(id);
       if (record === undefined) {
-        sendJson(response, 404, { error: 'session not found.' });
+        sendError(response, 404, localizedError('server.sessionNotFound'));
         return;
       }
 
       if (generateTitle) {
-        if (request.method !== 'POST') { sendJson(response, 405, { error: 'Method not allowed.' }); return; }
+        if (request.method !== 'POST') { sendError(response, 405, localizedError('server.methodNotAllowedPeriod')); return; }
         const selected = options.provider === undefined ? settings.resolve(record.model ?? model) : undefined;
         const title = await generateSessionTitle(selected ? connectionFor(selected.provider) : provider, selected?.model.id ?? record.model ?? model, record.messages.length ? record.messages : (liveViews.get(id) ? [liveViews.get(id)!.input] : []), selected ? modelExtra(selected.model, record.thinking) : undefined);
         // Re-read after the model request; never overwrite newer messages or a manual rename.
         const latest = await store.get(id);
         if (!latest || latest.title !== record.title) {
-          sendJson(response, 409, { error: '会话已变化，请重新生成。' }); return;
+          sendError(response, 409, localizedError('server.chatChanged')); return;
         }
         const updated = await withSessionWrite(id, async () => {
           const current = await store.get(id);
-          if (activeSessions.getBlocked(id)) throw new Error('会话需先恢复保存或核查副作用。');
-          if (!current || current.title !== record.title) throw new Error('会话标题已变化，请重试。');
+          if (activeSessions.getBlocked(id)) throw new Error(serverText('server.blocked'));
+          if (!current || current.title !== record.title) throw new Error(serverText('server.titleChanged'));
           const saved = await store.rename(id, title);
           generatedTitles.set(id, title);
           return saved;
@@ -863,7 +869,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (body?.['title'] !== undefined) {
           const title = typeof body['title'] === 'string' ? body['title'].trim() : '';
           if (title === '') {
-            sendJson(response, 400, { error: 'title 不能为空。' });
+            sendError(response, 400, localizedError('server.titleRequired'));
             return;
           }
           patch.title = title;
@@ -871,35 +877,35 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (body?.['model'] !== undefined) {
           const requested = typeof body['model'] === 'string' ? body['model'].trim() : '';
           if (!isKnownModel(requested)) {
-            sendJson(response, 400, { error: `未知模型：${requested}` });
+            sendError(response, 400, localizedError('server.unknownModel', { model: requested }));
             return;
           }
           patch.model = requested;
         }
         if (body?.['thinking'] !== undefined) {
           if (!['default', 'low', 'medium', 'high'].includes(String(body['thinking']))) {
-            sendJson(response, 400, { error: '无效的推理强度。' }); return;
+            sendError(response, 400, localizedError('server.invalidEffort')); return;
           }
           patch.thinking = String(body['thinking']);
         }
         if (body?.['archived'] !== undefined) {
           if (typeof body['archived'] !== 'boolean') {
-            sendJson(response, 400, { error: 'archived 必须为布尔值。' }); return;
+            sendError(response, 400, localizedError('server.archivedBoolean')); return;
           }
           patch.archived = body['archived'];
         }
         if (Object.keys(patch).length === 0) {
-          sendJson(response, 400, { error: '需要 title、model、thinking 或 archived。' });
+          sendError(response, 400, localizedError('server.updateRequired'));
           return;
         }
 
         await withSessionWrite(id, async () => {
           if (activeSessions.has(id)) {
-            sendJson(response, 409, { error: '会话正在运行。' }); return;
+            sendError(response, 409, localizedError('server.running')); return;
           }
-          if (activeSessions.getBlocked(id)) { sendJson(response, 409, { error: '会话需先恢复保存或核查副作用。' }); return; }
+          if (activeSessions.getBlocked(id)) { sendError(response, 409, localizedError('server.blocked')); return; }
           const saved = await store.update(id, patch);
-          if (!saved) { sendJson(response, 404, { error: 'session not found.' }); return; }
+          if (!saved) { sendError(response, 404, localizedError('server.sessionNotFound')); return; }
           if (patch.title !== undefined) generatedTitles.delete(id);
           sendJson(response, 200, { session: toMeta(saved) });
         });
@@ -908,9 +914,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (request.method === 'DELETE') {
         await withSessionWrite(id, async () => {
           if (activeSessions.has(id)) {
-            sendJson(response, 409, { error: '会话正在运行。' }); return;
+            sendError(response, 409, localizedError('server.running')); return;
           }
-          if (activeSessions.getBlocked(id)) { sendJson(response, 409, { error: '会话需先恢复保存或核查副作用。' }); return; }
+          if (activeSessions.getBlocked(id)) { sendError(response, 409, localizedError('server.blocked')); return; }
           await store.delete(id);
           generatedTitles.delete(id);
           sendJson(response, 200, { ok: true });
@@ -929,13 +935,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       return;
     }
 
-    sendJson(response, 405, { error: 'Method not allowed' });
+    sendError(response, 405, localizedError('server.methodNotAllowed'));
   }
 
   async function handleChat(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const body = await readJsonBody(request, 30_000_000);
     if (body === undefined) {
-      sendJson(response, 400, { error: 'Expected a JSON body.' });
+      sendError(response, 400, localizedError('server.jsonBody'));
       return;
     }
 
@@ -949,49 +955,49 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       image.slice(image.indexOf(',') + 1).length % 4 !== 0 ||
       Buffer.byteLength(image.slice(image.indexOf(',') + 1), 'base64') > 5 * 1024 * 1024 ||
       image.endsWith(','))) {
-      sendJson(response, 400, { error: '最多发送 4 张 PNG/JPEG/WebP/GIF 图片，每张不超过 5 MiB（base64 上限 7 MB）。' });
+      sendError(response, 400, localizedError('server.imagesLimit'));
       return;
     }
     if (message === '' && images.length === 0) {
-      sendJson(response, 400, { error: 'message must be a non-empty string.' });
+      sendError(response, 400, localizedError('server.messageRequired'));
       return;
     }
     if (message.length > maxMessageChars) {
-      sendJson(response, 413, { error: `message is longer than ${maxMessageChars} characters.` });
+      sendError(response, 413, localizedError('server.messageLength', { count: maxMessageChars }));
       return;
     }
 
     // Recovery previews are read-only; final admission below always reloads the main session.
     const initial = recoveryPreviews.get(sessionId) ?? await store.get(sessionId);
     if (initial === undefined) {
-      sendJson(response, 404, { error: 'session not found.' });
+      sendError(response, 404, localizedError('server.sessionNotFound'));
       return;
     }
     const conflict = startConflict(initial);
     if (conflict) { sendJson(response, 409, conflict); return; }
     const workspace = registry.get(initial.workspaceId);
     if (workspace === undefined) {
-      sendJson(response, 409, { error: 'workspace not found.' });
+      sendError(response, 409, localizedError('server.workspaceNotFound'));
       return;
     }
 
     if (!await registry.available(workspace.id)) {
-      sendJson(response, 409, {error:'工作目录不可用，不能继续执行。'}); return;
+      sendError(response, 409, localizedError('server.executionWorkspace')); return;
     }
     let projectContext = '';
     try {
       projectContext = await projectContextFor(workspace);
     } catch {
-      sendJson(response, 422, { error: '无法加载项目说明或 Skill：请检查文件权限、项目说明边界及大小、SKILL.md 的 YAML 元数据。' });
+      sendError(response, 422, localizedError('server.projectLoad'));
       return;
     }
     // Start under the same lock as archive, so neither can overwrite the other's state.
     const admission = await withSessionWrite(sessionId, async () => {
       const session = await store.get(sessionId);
       if (!session) {
-        sendJson(response, 404, { error: 'session not found.' }); return;
+        sendError(response, 404, localizedError('server.sessionNotFound')); return;
       }
-      if (!await registry.available(session.workspaceId)) { sendJson(response,409,{error:'工作目录已不存在或已更换。'}); return; }
+      if (!await registry.available(session.workspaceId)) { sendError(response,409,localizedError('server.missingFolder')); return; }
       const conflict = startConflict(session);
       if (conflict) { sendJson(response, 409, conflict); return; }
       if (body['cancelOnDisconnect'] === true && response.destroyed) return;
@@ -1010,7 +1016,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     } catch {
       console.error('[chat] Run execution or persistence failed.');
       if (!response.writableEnded && !response.destroyed) {
-        writeEvent(response, { type: 'error', detail: '运行或会话保存失败，结果可能未可靠保存。请检查会话状态，不要重新提交任务。' });
+        writeEvent(response, { type: 'error', detail: serverText('server.saveFailed'), detailKey: 'server.saveFailed', detailOptions: {} });
       }
     } finally {
       stopPreview();
@@ -1107,20 +1113,20 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     try {
       relative = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.replace(/^\/+/, ''));
     } catch {
-      sendJson(response, 400, { error: 'Bad path.' });
+      sendError(response, 400, localizedError('server.badPath'));
       return;
     }
 
     const root = resolve(webRoot);
     const filePath = resolve(root, relative);
     if (filePath !== root && !filePath.startsWith(root + sep)) {
-      sendJson(response, 403, { error: 'Forbidden.' });
+      sendError(response, 403, localizedError('server.forbiddenAccessPeriod'));
       return;
     }
 
     try {
       const entry = await stat(filePath);
-      if (!entry.isFile()) throw new Error('not a file');
+      if (!entry.isFile()) throw new Error(serverText('server.notFile'));
       response.writeHead(200, {
         'content-type': contentType(filePath),
         'cache-control': 'no-store',
@@ -1132,7 +1138,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       createReadStream(filePath).pipe(response);
     } catch {
-      sendJson(response, 404, { error: 'Not found.' });
+      sendError(response, 404, localizedError('server.notFound'));
     }
   }
 
@@ -1318,6 +1324,9 @@ function writeEvent(response: ServerResponse, event: Record<string, unknown>): v
 function sendJson(response: ServerResponse, status: number, body: Record<string, unknown>): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(body));
+}
+function sendError(response: ServerResponse, status: number, error: unknown): void {
+  sendJson(response, status, errorPayload(error));
 }
 
 async function readJsonBody(request: IncomingMessage, maxBytes = 1_000_000): Promise<Record<string, unknown> | undefined> {

@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { bindTranslatedText, bindTranslatedAttribute } from './tool-locale.js';
+import { bindTranslatedText, bindTranslatedAttribute, bindRenderedText } from './tool-locale.js';
+import { errorMessage } from './error-locale.js';
 
 export function bindSkillSettings({ api, workspaceId }) {
   const $ = id => document.getElementById(id);
@@ -22,8 +23,9 @@ export function bindSkillSettings({ api, workspaceId }) {
     });
   }
   function report(message, error = false) {
-    $('skills-message').textContent = message;
-    $('skills-message').dataset.state = error ? 'error' : '';
+    const element = $('skills-message');
+    if (typeof message === 'function') bindRenderedText(element, message); else element.textContent = message;
+    element.dataset.state = error ? 'error' : '';
   }
   function reportKey(key, error = false) {
     bindTranslatedText($('skills-message'), key);
@@ -44,7 +46,7 @@ export function bindSkillSettings({ api, workspaceId }) {
     dialog.setAttribute('aria-busy', 'true');
     syncControls();
     try { await action(); reportKey(data?.restrictedMode ? 'settings.restricted' : 'settings.trusted'); }
-    catch (error) { report(error.message || t('settings.failed'), true); }
+    catch (error) { report(() => errorMessage(error) || t('settings.failed'), true); }
     finally {
       busy = false; dialog.removeAttribute('aria-busy');
       syncControls();
@@ -111,7 +113,7 @@ export function bindSkillSettings({ api, workspaceId }) {
     }
     if (!data?.skills.length) { const empty = document.createElement('p'); empty.className = 'skills-empty'; bindTranslatedText(empty, 'settings.noSkills'); $('skills-list').append(empty); }
     for (const issue of data?.issues ?? []) {
-      const error = document.createElement('p'); error.className = 'skills-empty'; error.textContent = `${issue.path}: ${issue.message}`;
+      const error = document.createElement('p'); error.className = 'skills-empty'; bindRenderedText(error, () => `${issue.path}: ${errorMessage(issue)}`);
       $('skills-list').append(error);
     }
     if (data?.issues?.length) for (const pkg of data.packages) {

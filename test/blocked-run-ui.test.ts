@@ -11,7 +11,7 @@ test('unknown outcome requires confirmation; save failure only retries persisten
   const requests: any[] = [];
   const notices: string[] = [];
   let buttons = 0;
-  const context = vm.createContext({ t,
+  const context = vm.createContext({ t, bindTranslatedText(element: { textContent: string }, key: string) { element.textContent = t(key); },
     state: { busy: false, sessionId: 's' },
     appendSystemNotice: () => ({ article: { append() { buttons++; } } }),
     showNotice: (_: unknown, text: string) => notices.push(text),

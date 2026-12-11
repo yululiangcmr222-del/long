@@ -1,3 +1,4 @@
+import { serverText, localizedError } from './server-locale.ts';
 /**
  * Workspace and session storage for the chat page.
  *
@@ -277,7 +278,7 @@ export class WorkspaceRegistry {
     return this.change(async () => {
     const absolute = resolve(input);
     const info = await stat(absolute);
-    if (!info.isDirectory()) throw new Error(`不是目录：${absolute}`);
+    if (!info.isDirectory()) throw localizedError('server.notDirectory', { path: absolute });
 
     const real = await realpath(absolute);
     const previousId = this.currentId(real);
@@ -289,7 +290,7 @@ export class WorkspaceRegistry {
     const unverified = !expected && identity && (this.unavailable.has(real) || previousHidden);
     if ((expected && expected !== identity) || unverified) {
       const old = this.roots.get(id) ?? previousHidden ?? {id, path:real, name:basename(real)};
-      if (old.path !== real) throw new Error(`工作区 ID 冲突：${real}`);
+      if (old.path !== real) throw localizedError('server.workspaceIdConflict', { path: real });
       this.retired.set(id, {...old, projectRoot:this.projects.get(real)});
       this.roots.delete(id);
       this.hidden.delete(id);
@@ -297,11 +298,11 @@ export class WorkspaceRegistry {
     }
     const existing = this.roots.get(id);
     if (existing !== undefined) {
-      if (existing.path !== real) throw new Error(`工作区 ID 冲突：${real} 与 ${existing.path}。请重命名其中一个目录。`);
+      if (existing.path !== real) throw localizedError('server.workspacePathsConflict', { path: real, other: existing.path });
       if (expected || !identity) return existing;
     }
     for (const path of this.unavailable) {
-      if (workspaceId(path) === id && path !== real) throw new Error(`工作区 ID 与已保存目录冲突：${path}`);
+      if (workspaceId(path) === id && path !== real) throw localizedError('server.workspaceSavedConflict', { path });
     }
 
     const workspace: WorkspaceInfo = { id, path: real, name: basename(real) || real };
@@ -340,12 +341,12 @@ export class WorkspaceRegistry {
       parsed = JSON.parse(await readFile(this.indexPath, 'utf8'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw new Error('无法读取工作区索引；原文件已保留。', { cause: error });
+      throw localizedError('server.workspaceIndexRead', {}, error);
     }
-    if (!Array.isArray(parsed)) throw new Error('工作区索引不是数组；原文件已保留。');
+    if (!Array.isArray(parsed)) throw localizedError('server.workspaceIndexArray');
     return parsed.flatMap((entry, index) => {
       const path = typeof entry === 'string' ? entry : asRecord(entry)?.['path'];
-      if (typeof path !== 'string' || !path.trim()) throw new Error(`工作区索引第 ${index + 1} 项缺少有效路径；原文件已保留。`);
+      if (typeof path !== 'string' || !path.trim()) throw localizedError('server.workspaceIndexPath', { index: index + 1 });
       const project = asRecord(entry)?.['projectRoot'];
       const retiredId = asRecord(entry)?.['retiredId'];
       if (typeof retiredId === 'string') {
@@ -516,7 +517,7 @@ export class SessionStore {
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw new Error(`无法读取会话 ${id}；文件可能损坏或无读取权限，原文件已保留。`, { cause: error });
+      throw localizedError('server.sessionRead', { id }, error);
     }
   }
 }

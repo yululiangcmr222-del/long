@@ -153,12 +153,23 @@ export class AgentRuntime {
     return true;
   }
 
+  /** Semantic admission result; callers localize by code instead of matching rendered text. */
+  startConflictCode(sessionId: string): 'closing' | 'retrying' | 'running' | 'blocked' | 'capacity' | null {
+    if (this.closing) return 'closing';
+    if (this.retryingSessions.has(sessionId)) return 'retrying';
+    if (this.runs.has(sessionId)) return 'running';
+    if (this.blocked.has(sessionId)) return 'blocked';
+    if (this.blocked.size >= 1000) return 'capacity';
+    return null;
+  }
+
   startConflict(sessionId: string): string | null {
-    if (this.closing) return 'Runtime is shutting down.';
-    if (this.retryingSessions.has(sessionId)) return 'Session persistence recovery is still running.';
-    if (this.runs.has(sessionId)) return 'Session is already running.';
-    if (this.blocked.has(sessionId)) return 'Session is blocked by an unresolved previous run.';
-    if (this.blocked.size >= 1000) return 'Runtime safety record capacity reached.';
+    const code = this.startConflictCode(sessionId);
+    if (code === 'closing') return 'Runtime is shutting down.';
+    if (code === 'retrying') return 'Session persistence recovery is still running.';
+    if (code === 'running') return 'Session is already running.';
+    if (code === 'blocked') return 'Session is blocked by an unresolved previous run.';
+    if (code === 'capacity') return 'Runtime safety record capacity reached.';
     return null;
   }
 

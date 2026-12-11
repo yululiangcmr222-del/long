@@ -1,3 +1,4 @@
+import { localizedError } from './server-locale.ts';
 import { mkdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -8,7 +9,7 @@ export function lockDataDirectory(directory: string): () => void {
   try {
     writeFileSync(path, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
   } catch (error) {
-    throw new Error(`无法独占数据目录。请确认没有其他 Long 服务使用此目录；若上次异常退出，请确认进程已停止后手动删除 ${path}。`, { cause: error });
+    throw localizedError('server.dataLock', { path }, error);
   }
   let released = false;
   return () => {

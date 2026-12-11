@@ -1,7 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLocale } from '../examples/web/i18n.js';
-import { traceLabel, bindTranslatedText, bindTranslatedAttribute, refreshTranslatedText } from '../examples/web/tool-locale.js';
+import { traceLabel, bindTranslatedText, bindTranslatedAttribute, bindRenderedText, bindRenderedAttribute, refreshTranslatedText } from '../examples/web/tool-locale.js';
+
+test('rendered closures refresh in place unless externally overwritten', () => {
+  const locale = createLocale();
+  const attrs = new Map<string, string>();
+  const element = { dataset: {} as Record<string,string>, textContent: '', getAttribute: (key: string) => attrs.get(key), setAttribute: (key: string, value: string) => attrs.set(key, value) };
+  bindRenderedText(element, () => locale.t('feedback.failed', { action: locale.t('feedback.remove'), error: '外部原文' }));
+  bindRenderedAttribute(element, 'aria-label', () => locale.t('feedback.selectNamed', { name: 'main' }));
+  const root = { querySelectorAll: (selector: string) => selector.includes('attribute') || selector.includes('render') ? [element] : [] };
+  const chinese = element.textContent;
+  locale.setLocale('en'); refreshTranslatedText(root, locale.t);
+  assert.notEqual(element.textContent, chinese);
+  assert.match(element.textContent, /外部原文/);
+  assert.match(attrs.get('aria-label') ?? '', /^Select main$/);
+  element.textContent = 'external edit';
+  attrs.set('aria-label', 'external');
+  locale.setLocale('zh-CN'); refreshTranslatedText(root, locale.t);
+  assert.equal(element.textContent, 'external edit');
+  assert.equal(attrs.get('aria-label'), 'external');
+});
 
 test('bound attributes switch without touching drafts or external updates', () => {
   const locale = createLocale();

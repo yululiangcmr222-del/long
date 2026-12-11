@@ -12,7 +12,7 @@ test('MCP bounds empty pagination and never forwards private stderr in failure d
     const config = join(root, 'mcp.json');
     const args = [resolve('test/fixtures/mcp-server.mjs')];
     await writeFile(config, JSON.stringify({ mcpServers: { endless: { command: process.execPath, args: [...args, '--endless'], timeoutMs: 5000 } } }));
-    await assert.rejects(connectMcp(config), /endless.*page\/time limit/);
+    await assert.rejects(connectMcp(config), /endless.*页数或时间限制/);
     await writeFile(config, JSON.stringify({ mcpServers: { crashing: { command: process.execPath, args, env: { LONG_MCP_TEST_SECRET: 'private-credential-123' } } } }));
     mcp = await connectMcp(config);
     const result = await mcp.tools[0]!.execute({ text: 'crash' }, { toolCallId: 'test', signal: new AbortController().signal, messages: [] });

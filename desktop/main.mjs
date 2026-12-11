@@ -6,7 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createChatServer } from '../examples/chat-server.ts';
+import { withRequestLocale } from '../examples/server-locale.ts';
 
+import { createLocale } from '../examples/web/i18n.js';
+const locale = createLocale({
+  getItem() { try { return readFileSync(join(app.getPath('userData'), 'ui-locale.txt'), 'utf8'); } catch { return null; } },
+  setItem() {},
+});
+const t = locale.t;
 let window;
 let server;
 app.on('window-all-closed', () => app.quit());
@@ -17,7 +24,7 @@ app.on('before-quit', event => {
   event.preventDefault();
   if (shutdownStarted) return;
   shutdownStarted = true;
-  void server.shutdown().catch(error => dialog.showErrorBox('Long 保存失败', `退出时保存失败，重启后仍将阻止相关会话继续执行。请保留数据目录并核查。\n${String(error)}`)).finally(() => {
+  void server.shutdown().catch(error => dialog.showErrorBox(t('desktop.saveTitle'), `${t('desktop.saveMessage')}\n${String(error)}`)).finally(() => {
     shutdownFinished = true;
     app.quit();
   });
@@ -25,7 +32,7 @@ app.on('before-quit', event => {
 app.whenReady().then(async () => {
   const workspace = join(app.getPath('userData'), 'workspace');
   await mkdir(workspace, { recursive: true });
-  server = createChatServer({ workspace, webRoot: join(process.resourcesPath, 'web') });
+  server = withRequestLocale(locale.getLocale(), () => createChatServer({ workspace, webRoot: join(process.resourcesPath, 'web') }));
   await server.ready;
   // Only this window may use the local agent, not another browser or local website.
   const token = randomUUID();
@@ -45,7 +52,10 @@ app.whenReady().then(async () => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || !event.senderFrame.url.startsWith(origin + '/')) { event.returnValue = null; return; }
     try {
       if (value === undefined) result = readFileSync(localePath, 'utf8');
-      else if (value === 'en' || value === 'zh-CN') writeFileSync(localePath, value, 'utf8');
+      else if (value === 'en' || value === 'zh-CN') {
+        locale.setLocale(value);
+        writeFileSync(localePath, value, 'utf8');
+      }
     } catch { /* Missing file or blocked persistence: keep the in-memory preference. */ }
     event.returnValue = result;
   });
@@ -57,4 +67,4 @@ app.whenReady().then(async () => {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== origin) event.preventDefault(); });
   await window.loadURL(origin);
-}).catch(error => { dialog.showErrorBox('Long 启动失败', String(error)); app.quit(); });
+}).catch(error => { dialog.showErrorBox(t('desktop.startTitle'), String(error)); app.quit(); });

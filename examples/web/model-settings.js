@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { bindTranslatedText, bindTranslatedAttribute } from './tool-locale.js';
+import { bindTranslatedText, bindTranslatedAttribute, bindRenderedText } from './tool-locale.js';
+import { errorMessage } from './error-locale.js';
 import { mergeDiscoveredModels } from './model-discovery.js';
 
 export function bindModelSettings({ api, onSaved, isBusy }) {
@@ -182,12 +183,12 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       if (merged.selected >= 0) mi = merged.selected;
       render();
       error.dataset.state = 'success';
-      error.textContent = data.models.length
+      bindRenderedText(error, () => (data.models.length
         ? t('settings.fetched', { total: data.models.length, added: merged.added, omitted: merged.omitted ? t('settings.omitted', { n: merged.omitted }) : '' })
-        : t('settings.noModels');
+        : t('settings.noModels')));
     } catch (err) {
       error.dataset.state = 'error';
-      error.textContent = `${err.message} ${t('settings.retry')}`;
+      bindRenderedText(error, () => `${errorMessage(err)} ${t('settings.retry')}`);
     } finally {
       saving = false;
       for (const control of $('model-settings-form').elements) control.disabled = !editable && control.id !== 'skills-settings-open';
@@ -209,7 +210,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable && control.id !== 'skills-settings-open';
       render();
       if (!editable) bindTranslatedText(error, 'settings.readOnly');
-    } catch (err) { if (dialog.open && request === loadRequest) error.textContent = err.message; }
+    } catch (err) { if (dialog.open && request === loadRequest) bindRenderedText(error, () => errorMessage(err)); }
     finally { if (request === loadRequest) setHeaderBusy(false); }
   });
   $('model-settings-close').addEventListener('click', () => { if (!saving) dialog.close(); });
@@ -232,7 +233,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     try {
       await api('/api/model-settings', { method: 'PUT', headers: { 'x-long-settings-token': token }, body: JSON.stringify(draft) });
       await onSaved(); dialog.close();
-    } catch (err) { error.dataset.state = 'error'; error.textContent = err.message; }
+    } catch (err) { error.dataset.state = 'error'; bindRenderedText(error, () => errorMessage(err)); }
     finally {
       saving = false;
       for (const control of $('model-settings-form').elements) control.disabled = !editable && control.id !== 'skills-settings-open';

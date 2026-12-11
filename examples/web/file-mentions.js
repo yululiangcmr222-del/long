@@ -62,7 +62,11 @@ export function bindFileMentions(input, panel, workspaceId, api) {
         panel.append(button);
       }
       if (!data.entries.length) bindTranslatedText(panel, 'activity.filesEmpty');
-      if (data.truncated) panel.append(document.createTextNode(t('activity.filesLimit')));
+      if (data.truncated) {
+        const limit = document.createElement('span');
+        bindTranslatedText(limit, 'activity.filesLimit');
+        panel.append(limit);
+      }
       mark();
     } catch (error) {
       if (ticket === version) panel.textContent = error.message;

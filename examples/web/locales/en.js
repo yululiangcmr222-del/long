@@ -2,7 +2,11 @@ import { feedbackResource } from './feedback.js';
 import { overviewResource } from './overview.js';
 import { activityResource } from './activity.js';
 import { settingsResource } from './settings.js';
+import { serverResource } from './server.js';
 export default {
+  ...serverResource(1),
+  'feedback.continuePrompt': 'Continue the previous task. Check progress using existing tool results, resume unfinished steps without repeating completed operations, then run relevant tests and report the results.',
+  'desktop.saveTitle': 'Long save failed', 'desktop.saveMessage': 'Saving on exit failed. Affected chats will remain blocked after restarting. Preserve the data directory and investigate.', 'desktop.startTitle': 'Long startup failed',
   'language.label': 'Interface language', 'language.chinese': 'Chinese', 'language.english': 'English',
   ...settingsResource(1),
   ...activityResource(1),

@@ -23,8 +23,8 @@ test('skills discover lazily, project overrides user, body refreshes and unknown
     assert.ok(!tool.promptGuidelines!.join('\n').includes('Body from'));
     await writeFile(skills[0]!.path, 'updated body');
     assert.match(JSON.stringify(await tool.execute({ name: 'example' }, context)), /updated body/);
-    await assert.rejects(async () => tool.execute({ name: 'missing' }, context), /Unknown skill/);
-    await assert.rejects(loadSkills(user, root), /frontmatter/);
+    await assert.rejects(async () => tool.execute({ name: 'missing' }, context), /未知技能/);
+    await assert.rejects(loadSkills(user, root), /缺少 YAML 元数据/);
     assert.deepEqual(await loadSkills(join(root, 'absent'), join(root, 'absent')), []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -55,8 +55,8 @@ test('MCP stdio initializes, paginates, calls, reports errors and marks cancella
     controller.abort();
     assert.equal(wait.outcomeUnknown!(await pending), true);
     await assert.rejects(connectMcp(await badConfig(path, { mcpServers: { bad: { url: 'file:///tmp/server' } } })), /URL/);
-    await assert.rejects(connectMcp(await badConfig(path, { mcpServers: { bad: { command: 'node', url: 'http://localhost' } } })), /configuration/);
-    await assert.rejects(connectMcp(await badConfig(path, { mcpServers: { bad: { url: 'http://localhost', headers: { Authorization: '${LONG_TEST_MISSING_MCP_SECRET_2398}' } } } })), /Missing MCP environment/);
+    await assert.rejects(connectMcp(await badConfig(path, { mcpServers: { bad: { command: 'node', url: 'http://localhost' } } })), /服务配置/);
+    await assert.rejects(connectMcp(await badConfig(path, { mcpServers: { bad: { url: 'http://localhost', headers: { Authorization: '${LONG_TEST_MISSING_MCP_SECRET_2398}' } } } })), /缺少 MCP 环境变量/);
     await assert.rejects(connectMcp(await badConfig(path, { mcpServers: [] })), /mcpServers/);
     assert.equal((await connectMcp(join(root, 'absent'))).tools.length, 0);
   } finally { await mcp?.close(); await rm(root, { recursive: true, force: true }); }

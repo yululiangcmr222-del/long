@@ -24,7 +24,7 @@ test('combined workspace limits reject enable without changing registry; damaged
     await assert.rejects(access(missing), { code: 'ENOENT' });
     await manager.mutate(project, 'disable', '', 'p0');
     const before = await skillSettings(project);
-    await assert.rejects(manager.mutate(project, 'enable', '', 'p0', [{ user, workspace }]), /Workspace.*Too many skills/);
+    await assert.rejects(manager.mutate(project, 'enable', '', 'p0', [{ user, workspace }]), /工作区.*技能过多/);
     assert.deepEqual(await skillSettings(project), before);
     const packagePath = join(project, '.packages', 'abc-123', 'skills', 'extra');
     await mkdir(packagePath, { recursive: true });
@@ -34,7 +34,7 @@ test('combined workspace limits reject enable without changing registry; damaged
     }] }));
     const registryBefore = await readFile(join(project, '.packages.json'), 'utf8');
     assert.equal((await loadSkills(user, workspace)).length, 100);
-    await assert.rejects(manager.mutate(project, 'enable-package', 'owner/repo', undefined, [{ user, workspace }]), /Workspace.*Too many skills/);
+    await assert.rejects(manager.mutate(project, 'enable-package', 'owner/repo', undefined, [{ user, workspace }]), /工作区.*技能过多/);
     assert.equal(await readFile(join(project, '.packages.json'), 'utf8'), registryBefore);
     assert.equal((await skillSettings(project)).packages[0]!.disabled, true);
     assert.equal((await loadSkills(user, workspace)).length, 100);
@@ -46,7 +46,7 @@ test('combined workspace limits reject enable without changing registry; damaged
     const list = await manager.list(project);
     assert.equal(list.registryError, true);
     assert.equal(list.skills.length, 41);
-    assert.match(list.issues[0]!.message, /back up and repair/);
+    assert.match(list.issues[0]!.message, /备份并修复/);
     await assert.rejects(manager.mutate(project, 'disable', '', 'p0'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });

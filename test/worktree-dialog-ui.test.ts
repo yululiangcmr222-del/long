@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { t } from '../examples/web/i18n.js';
+import { bindTranslatedText, bindRenderedText, bindRenderedAttribute } from '../examples/web/tool-locale.js';
 import { runInNewContext as evaluate } from 'node:vm';
-const runInNewContext = (code: string, context: object) => evaluate(code, Object.assign(context, { t, setStatusKey() {} }));
+const runInNewContext = (code: string, context: object) => evaluate(code, Object.assign(context, { t, bindTranslatedText, bindRenderedText, bindRenderedAttribute, errorMessage: (error: unknown) => (error && typeof (error as Error).message === 'string' ? (error as Error).message : String(error)), setStatusKey() {} }));
 import { test } from 'node:test';
 
 const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
@@ -11,9 +12,9 @@ const body = source.slice(start, source.indexOf('\nfunction renderSessionList()'
 function setup() {
   const elements = new Map<string, any>();
   const node = (): any => ({
-    value: '', textContent: '', elements: [], children: [], open: false,
+    value: '', textContent: '', elements: [], children: [], open: false, dataset: {}, attributes: new Map<string, string>(), getAttribute(key: string) { return this.attributes.get(key); }, setAttribute(key: string, value: string) { this.attributes.set(key, value); },
     reset() {}, replaceChildren(...children: any[]) { this.children = children; },
-    append(...children: any[]) { this.children.push(...children); }, setAttribute() {}, focus() {},
+    append(...children: any[]) { this.children.push(...children); }, focus() {},
     showModal() { this.open = true; }, close() { this.open = false; }, querySelectorAll() { return []; },
   });
   const requests: { url: string; body?: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];

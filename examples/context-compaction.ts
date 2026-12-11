@@ -1,3 +1,4 @@
+import { localizedError } from './server-locale.ts';
 import { TurnAssembler, addUsage, emptyUsage } from '@long/ai';
 import type { ChatRequest, LLMProvider, Message, Usage, ProviderEvent } from '@long/ai';
 import { estimateContextBudget } from './context-budget.ts';
@@ -13,7 +14,7 @@ export interface CompactionRecord {
 export function projectContext(messages: readonly Message[], record?: CompactionRecord): Message[] {
   if (!record) return [...messages];
   if (!Number.isSafeInteger(record.firstKept) || record.firstKept < 0 || record.firstKept > messages.filter(message => message.role !== 'system').length || typeof record.summary !== 'string' || !record.summary.trim()) {
-    throw new Error('Invalid saved compaction; original history has not been changed.');
+    throw localizedError('server.invalidCompaction');
   }
   return [
     ...messages.filter(message => message.role === 'system'),
@@ -59,7 +60,7 @@ export function compactingProvider(provider: LLMProvider, options: {
         const transcript = request.messages.filter(message => message.role !== 'system');
         const previous = record?.firstKept ?? 0;
         const firstKept = previous + cutContext(transcript.slice(previous), keep, replaySource);
-        if (firstKept <= previous) throw new Error('上下文过大，但没有可安全压缩的旧消息；请新建会话或缩小输入。');
+        if (firstKept <= previous) throw localizedError('server.compactionUnsafe');
         const text = transcript.slice(previous, firstKept).map(message => {
           if (message.role === 'assistant') return `[Assistant] ${message.content}\n${JSON.stringify(message.toolCalls.map(({ name, arguments: args }) => ({ name, arguments: args })))}`;
           if (message.role === 'tool') {
@@ -80,7 +81,7 @@ export function compactingProvider(provider: LLMProvider, options: {
           { role: 'user', content: `Previous summary:\n${mergedSummary}\n\nConversation (next portion, may split a long message):\n` },
         ];
         const available = window - estimateContextBudget(messages, []).estimatedInputTokens - Math.min(8192, window / 4) - Math.ceil(window * .1);
-        if (available < 1024) throw new Error('合并摘要超过上下文预算，原始历史已保留。');
+        if (available < 1024) throw localizedError('server.mergedBudget');
         // Match the context estimator, with output reserve and 10% safety margin.
         let low = offset;
         let high = text.length;
@@ -96,7 +97,7 @@ export function compactingProvider(provider: LLMProvider, options: {
         const batchesLeft = Math.ceil(Buffer.byteLength(text.slice(offset), 'utf8') / 3 / available);
         yield { type: 'context-status', status: 'start', batch, totalBatches: batch + batchesLeft, estimated: batchesLeft > 0 };
         const remaining = window - estimateContextBudget(messages, []).estimatedInputTokens;
-        if (remaining < 1024) throw new Error('摘要输入超过上下文预算，原始历史已保留。');
+        if (remaining < 1024) throw localizedError('server.summaryBudget');
         request.signal?.throwIfAborted();
         const assembler = new TurnAssembler();
         let finished = false;
@@ -104,9 +105,9 @@ export function compactingProvider(provider: LLMProvider, options: {
         const configured = request.extra?.[key] ?? request.maxOutputTokens;
         const limit = Math.floor(Math.min(typeof configured === 'number' ? configured : 8192, 8192, window / 4, remaining));
         const timeoutMs = Math.min(90_000, deadline - Date.now());
-        if (timeoutMs <= 0) throw new Error('上下文压缩超过 3 分钟，原始历史已保留。');
+        if (timeoutMs <= 0) throw localizedError('server.compactionTimeout');
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(new Error('摘要请求超时，原始历史已保留。')), timeoutMs);
+        const timer = setTimeout(() => controller.abort(localizedError('server.summaryTimeout')), timeoutMs);
         const signal = request.signal ? AbortSignal.any([request.signal, controller.signal]) : controller.signal;
         try {
         for await (const event of provider.stream({ model: request.model, messages, signal,
@@ -123,14 +124,14 @@ export function compactingProvider(provider: LLMProvider, options: {
           clearTimeout(timer);
         }
         const summary = assembler.finish();
-        if (request.signal?.aborted) throw new Error('上下文压缩已取消');
-        if (!finished || !summary.text.trim() || summary.finishReason !== 'stop') throw new Error('上下文摘要未完整生成，原始历史已保留。');
+        if (request.signal?.aborted) throw localizedError('server.compactionCancelled');
+        if (!finished || !summary.text.trim() || summary.finishReason !== 'stop') throw localizedError('server.summaryIncomplete');
         mergedSummary = summary.text;
         summaryUsage = addUsage(summaryUsage, summary.usage ?? emptyUsage());
         } while (offset < text.length);
         const next: CompactionRecord = { summary: mergedSummary, firstKept, tokensBefore: estimate(), usage: summaryUsage };
         if (estimateContextBudget(projectContext(request.messages, next), request.tools ?? [], {}, replaySource).estimatedInputTokens >= estimate()) {
-          throw new Error('摘要未缩小上下文，原始历史已保留。');
+          throw localizedError('server.summaryNotSmaller');
         }
         await options.commit(next, request.messages);
         record = next;

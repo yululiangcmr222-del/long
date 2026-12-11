@@ -31,7 +31,7 @@ test('settings loads guard success and failure against stale dialog requests', (
   const settings = readFileSync(new URL('../examples/web/model-settings.js', import.meta.url), 'utf8');
   assert.match(settings, /const request = \+\+loadRequest/);
   assert.match(settings, /if \(!dialog.open \|\| request !== loadRequest\) return/);
-  assert.match(settings, /if \(dialog.open && request === loadRequest\) error.textContent/);
+  assert.match(settings, /if \(dialog.open && request === loadRequest\) bindRenderedText\(error/);
   assert.match(settings, /'close', \(\) => \{ loadRequest\+\+/);
 });
 
@@ -43,6 +43,7 @@ test('title write rechecks protection after async reads and never renames a bloc
   const block = server.slice(start, end + '\n        });'.length);
   let blocked = false;
   await assert.rejects(runInNewContext(`(async () => { ${block} })()`, {
+    serverText: (key: string) => t(key),
     id: 's', record: { title: 'old' }, title: 'new',
     withSessionWrite: async (_id: string, action: () => Promise<unknown>) => action(),
     store: {

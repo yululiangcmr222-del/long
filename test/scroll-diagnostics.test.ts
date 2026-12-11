@@ -1,3 +1,4 @@
+import { bindTranslatedText } from '../examples/web/tool-locale.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { appendDiagnostic, startScrollDiagnostics } from '../examples/web/scroll-diagnostics.js';
 
 test('enabled diagnostics capture visible block geometry and export without message text', async () => {
-  const source = readFileSync(new URL('../examples/web/scroll-diagnostics.js', import.meta.url), 'utf8').replaceAll('export ', '');
+  const source = readFileSync(new URL('../examples/web/scroll-diagnostics.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '');
   const elements: any[] = [];
   let blob!: Blob;
   let clicked = false;
@@ -16,11 +17,11 @@ test('enabled diagnostics capture visible block geometry and export without mess
     lastElementChild: block, style: { getPropertyValue: () => '0px' }, addEventListener() {},
     getBoundingClientRect: () => ({ top: 0, bottom: 500 }), querySelectorAll: () => [block] };
   runInNewContext(source + '\nstartScrollDiagnostics(container, () => ({ follow: false }));', {
-    container, location: { search: '?scrollDebug=1' }, URLSearchParams, performance: { now: () => 10 },
+    bindTranslatedText, container, location: { search: '?scrollDebug=1' }, URLSearchParams, performance: { now: () => 10 },
     ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} },
     window: { addEventListener() {} },
     document: { addEventListener() {}, body: { append() {} }, createElement(tag: string) {
-      const element = { tag, style: {}, append() {}, click() { clicked = true; } };
+      const element = { tag, dataset: {}, style: {}, append() {}, click() { clicked = true; } };
       elements.push(element); return element;
     } },
     getComputedStyle: () => ({ overflowX: 'hidden', overflowY: 'hidden' }),
