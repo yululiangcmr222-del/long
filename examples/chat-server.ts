@@ -30,7 +30,7 @@ import { mkdir, readdir, realpath, stat, readFile, writeFile, rename, rm } from 
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { addTree, CheckoutChanged, checkoutIdentity, listTrees, removeTree, verifyCheckout } from './worktrees.ts';
+import { addTree, CheckoutChanged, checkoutContext, checkoutIdentity, listTrees, removeTree, verifyCheckout } from './worktrees.ts';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Agent } from '@long/agent-core';
@@ -168,14 +168,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let removingTree = false;
   async function describeWorkspace(w: WorkspaceInfo, knownRoot?: string) {
     const status = await registry.status(w.id);
-    if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason};
+    if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason, canRecoverLegacy:allowShell && status.canRecoverLegacy === true, recoveryError:status.recoveryError};
     if (!allowShell) return w;
-    const trees = await listTrees(w.path).catch(() => []);
-    const root = knownRoot ?? trees[0]?.path;
+    const context = await checkoutContext(w.path).catch(() => undefined);
+    const root = context?.projectRoot ?? knownRoot;
     if (!root) return w;
     await registry.rememberProject(w.path, root);
-    const checkout = trees.find(tree => relative(tree.path,w.path) === '');
-    return {...w, projectRoot:root, projectName:basename(root), ...(checkout ? {branch:checkout.branch ?? '分离 HEAD'} : {})};
+    return {...w, projectRoot:root, projectName:basename(root), ...(context ? {checkoutRoot:context.checkoutRoot, branch:context.branch ?? '分离 HEAD'} : {})};
   }
   const skillManager = new SkillManager();
   let settingsSaving = false;
@@ -653,11 +652,15 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           const pool = dirname(w.path);
           const inferred = pool.endsWith('-worktrees') ? pool.slice(0,-'-worktrees'.length) : undefined;
           const projectRoot = w.projectRoot ?? workspaces.find(root => root.path === inferred)?.path;
-          return {...w, unavailable:true, unavailableReason:(await registry.status(w.id)).reason, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
+          const status = await registry.status(w.id);
+          return {...w, unavailable:true, unavailableReason:status.reason, canRecoverLegacy:allowShell && status.canRecoverLegacy === true, recoveryError:status.recoveryError, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
         }));
         response.setHeader('cache-control', 'no-store');
         response.setHeader('x-long-settings-token', settingsToken);
-        sendJson(response, 200, { workspaces: [...workspaces,...history] });
+        const known = new Set([...workspaces,...history].map(w=>w.id));
+        const sessions = await store.list(undefined, () => {});
+        const orphans = [...new Set(sessions.map(s=>s.workspaceId))].filter(id=>!known.has(id) && !registry.isHidden(id)).map(id=>({id,name:`未关联历史 ${id}`,path:'',unavailable:true,unavailableReason:'unregistered',canRecoverLegacy:false}));
+        sendJson(response, 200, { workspaces: [...workspaces,...history,...orphans] });
         return;
       }
       if (request.method === 'POST') {
@@ -718,7 +721,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           if ((all || preview.workspaceId === workspaceId) && !sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
         }
         const archived = url.searchParams.get('includeArchived') === 'true';
-        const visible = sessions.filter(s => (!all || registry.get(s.workspaceId) || registry.historyRoots().some(w=>w.id===s.workspaceId)) && (archived || !s.archivedAt));
+        const visible = sessions.filter(s => (!all || !registry.isHidden(s.workspaceId)) && (archived || !s.archivedAt));
         sendJson(response, 200, { unreadable, sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }

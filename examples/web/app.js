@@ -279,7 +279,7 @@ function leaveCurrentView() {
 function renderCheckoutSelector(workspace) {
   const button = document.getElementById('checkout-selector');
   if (!button) return;
-  button.hidden = !!state.sessionId || !workspace?.projectRoot || !!workspace.unavailable;
+  button.hidden = !!state.sessionId || !workspace?.projectRoot || !!workspace.unavailable || (!!workspace.checkoutRoot && workspace.checkoutRoot !== workspace.path);
   button.textContent = `${workspace?.branch ?? workspace?.name ?? '工作树'} ▾`;
   button.title = workspace?.path ?? '';
   button.disabled = state.busy || state.creatingSession;
@@ -291,6 +291,7 @@ function renderCheckoutSelector(workspace) {
 
 let workspaceContextRequest = 0;
 async function refreshWorkspaceContext() {
+  if (workspaceRecoveryPending) return;
   const request = ++workspaceContextRequest;
   const workspaceId = state.workspaceId, sessionRequest = state.sessionRequest;
   try {
@@ -300,6 +301,7 @@ async function refreshWorkspaceContext() {
     const workspace = workspaces.find(w => w.id === workspaceId);
     renderWorkspaceContext(workspace);
     renderCheckoutSelector(workspace);
+    renderImagePreviews();
   } catch { /* Keep the last known context if the server is temporarily unreachable. */ }
 }
 
@@ -307,7 +309,7 @@ function renderWorkspaceContext(workspace) {
   if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
   const project = workspace.projectName ?? workspace.name;
   const checkout = workspace.branch ?? (workspace.projectRoot ? workspace.name : '');
-  dom.currentProject.textContent = `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path}`;
+  dom.currentProject.textContent = `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path || '执行目录未知（只读历史）'}`;
   dom.currentProject.title = workspace.path;
 }
 
@@ -1324,16 +1326,22 @@ function clearAttachments() {
 function workspaceHistoryMessage(workspace) {
   switch (workspace?.unavailableReason) {
     case 'missing-directory': return '原工作目录已不存在。历史消息已保留，请选择可用工作目录。';
-    case 'retired': return '历史工作区尚未确认。若原目录未被删除或替换，可确认并恢复原会话。';
+    case 'retired': return workspace.canRecoverLegacy ? '历史工作区尚未确认。若原目录未被删除或替换，可确认并恢复原会话。' : `历史工作区暂不能恢复：${workspace.recoveryError ?? '无法确认原身份'}。历史消息已保留。`;
     case 'identity-mismatch': return '工作树身份已变化。为避免在错误的代码目录执行，当前会话只读。';
     case 'identity-unreadable': return '无法读取工作树身份，请检查 Git 元数据及目录权限。历史消息已保留。';
+    case 'unregistered': return '此会话的工作区注册记录缺失，无法确认执行目录。历史消息可查看，但不能发送；不会自动绑定到当前项目。';
     default: return '无法确认此会话的工作目录。历史消息已保留。';
   }
 }
 
+let workspaceRecoveryPending = false;
 async function recoverHistoryWorkspace(workspace) {
-  if (state.busy || state.creatingSession) return;
+  if (state.busy || state.creatingSession || workspaceRecoveryPending || !workspace.canRecoverLegacy) return;
   if (!confirm(`确认 ${workspace.path} 是此会话原来的目录，且未被删除后重建或替换？恢复后会继续在该目录执行。`)) return;
+  workspaceRecoveryPending = true;
+  ++workspaceContextRequest;
+  const view = state.sessionRequest;
+  renderImagePreviews();
   try {
     const response = await fetch('/api/workspaces');
     if (!response.ok) throw new Error('无法获取恢复凭证。');
@@ -1342,15 +1350,19 @@ async function recoverHistoryWorkspace(workspace) {
     await api(`/api/workspaces/${encodeURIComponent(workspace.id)}/recover`, {
       method:'POST', headers:{'x-long-settings-token':token}, body:JSON.stringify({confirmExistingDirectory:true}),
     });
+    ++workspaceContextRequest;
     const {workspaces} = await api('/api/workspaces');
+    ++workspaceContextRequest;
     state.workspaces = workspaces;
-    if (state.workspaceId === workspace.id) {
-      state.unavailableSessionId = null;
-      renderWorkspaceContext(workspaces.find(w => w.id === workspace.id));
+    if (state.workspaceId === workspace.id && view === state.sessionRequest) {
+      const recovered = workspaces.find(w => w.id === workspace.id);
+      if (recovered && !recovered.unavailable) state.unavailableSessionId = null;
+      renderWorkspaceContext(recovered);
     }
     renderSessionList(); renderImagePreviews();
-    showStatus('原工作区已恢复，历史会话可以继续。');
-  } catch (error) { showStatus(error.message,true); }
+    if (view === state.sessionRequest) showStatus('原工作区已恢复，历史会话可以继续。');
+  } catch (error) { if (view === state.sessionRequest) showStatus(error.message,true); }
+  finally { workspaceRecoveryPending = false; renderImagePreviews(); }
 }
 
 function renderImagePreviews() {
@@ -1361,13 +1373,14 @@ function renderImagePreviews() {
   const workspace = state.workspaces.find(w => w.id === state.workspaceId);
   notice.hidden = !dom.input.readOnly;
   notice.textContent = workspaceHistoryMessage(workspace);
-  if (dom.input.readOnly && workspace?.unavailableReason === 'retired') {
+  if (dom.input.readOnly && workspace?.canRecoverLegacy) {
     const recover = document.createElement('button');
     recover.type = 'button'; recover.className = 'button'; recover.textContent = '确认原目录并恢复';
-    recover.disabled = state.busy || state.creatingSession;
+    recover.disabled = state.busy || state.creatingSession || workspaceRecoveryPending;
     recover.onclick = () => void recoverHistoryWorkspace(workspace);
     notice.append(' ', recover);
   }
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   document.getElementById('attach-image').disabled = dom.input.readOnly || state.busy || readingImages || pendingImages.length >= 4;
   pendingImages.forEach((url, index) => {
     const tile = document.createElement('div');

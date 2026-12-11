@@ -193,6 +193,19 @@ describe('WorkspaceRegistry', () => {
     assert.equal(await restarted.available(id),true);
   });
 
+  test('recovery eligibility distinguishes legacy confirmation from conflicting owners', async () => {
+    const dir = mkdtempSync(join(dataDir,'eligibility-'));
+    const path = realpathSync.native(mkdtempSync(join(dir,'repo-')));
+    execFileSync('git',['init',path]);
+    const id = workspaceId(path);
+    await writeFile(join(dir,'workspaces.json'),JSON.stringify([{retiredId:id,path}]));
+    const registry = new WorkspaceRegistry(dir); await registry.load([]);
+    assert.equal((await registry.status(id)).canRecoverLegacy,true);
+    await registry.add(path);
+    assert.equal((await registry.status(id)).canRecoverLegacy,false);
+    await assert.rejects(registry.recoverLegacy(id));
+  });
+
   test('legacy recovery accepts a genuine project subdirectory', async () => {
     const dir = mkdtempSync(join(dataDir,'subdir-recovery-'));
     const root = realpathSync.native(mkdtempSync(join(dir,'repo-')));

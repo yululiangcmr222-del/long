@@ -252,11 +252,13 @@ export class WorkspaceRegistry {
     return history.length === 1 ? history[0]!.id : undefined;
   }
 
+  isHidden(id: string): boolean { return this.hidden.has(id); }
+
   get(id: string): WorkspaceInfo | undefined {
     return this.roots.get(id);
   }
 
-  async status(id: string): Promise<{ available: boolean; reason?: 'missing-directory' | 'identity-mismatch' | 'identity-unreadable' | 'retired' | 'unregistered' }> {
+  async status(id: string): Promise<{ available: boolean; reason?: 'missing-directory' | 'identity-mismatch' | 'identity-unreadable' | 'retired' | 'unregistered'; canRecoverLegacy?: boolean; recoveryError?: string }> {
     const w = this.get(id) ?? this.historyRoots().find(root => root.id === id);
     if (!w) return { available: false, reason: 'unregistered' };
     try {
@@ -265,7 +267,10 @@ export class WorkspaceRegistry {
       const code = (error as NodeJS.ErrnoException).code;
       return { available: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing-directory' : 'identity-unreadable' };
     }
-    if (!this.get(id)) return { available: false, reason: 'retired' };
+    if (!this.get(id)) {
+      try { await this.validateLegacyRecovery(id); return { available:false, reason:'retired', canRecoverLegacy:true }; }
+      catch (error) { return { available:false, reason:'retired', canRecoverLegacy:false, recoveryError:error instanceof Error ? error.message : String(error) }; }
+    }
     const expected = this.identities.get(id);
     if (!expected) return { available: true };
     try {
@@ -281,9 +286,7 @@ export class WorkspaceRegistry {
     return (await this.status(id)).available;
   }
 
-  /** Explicit user confirmation is required: a path alone cannot prove ownership. */
-  async recoverLegacy(id: string): Promise<WorkspaceInfo> {
-    return this.change(async () => {
+  private async validateLegacyRecovery(id: string) {
       const old = this.retired.get(id);
       if (!old) throw new Error('此工作区不是待恢复的历史工作区。');
       const path = await realpath(old.path);
@@ -301,6 +304,18 @@ export class WorkspaceRegistry {
       // Without project metadata, require a checkout root (never adopt an ancestor).
       const recordedProject = old.projectRoot ? await realpath(old.projectRoot) : await realpath((await listTrees(path))[0]!.path);
       if (workspaceId(actualProject) !== workspaceId(recordedProject)) throw new Error('实际所属仓库与历史项目不一致，不能恢复。');
+      // Read-only eligibility must not create marker files.
+      const marker = await checkoutIdentity(path).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !expected) return undefined;
+        throw error;
+      });
+      return {old, path, expected, marker};
+  }
+
+  /** Explicit user confirmation is required: a path alone cannot prove ownership. */
+  async recoverLegacy(id: string): Promise<WorkspaceInfo> {
+    return this.change(async () => {
+      const {old, path, expected} = await this.validateLegacyRecovery(id);
       const identity = await checkoutIdentity(path, true);
       if (!identity) throw new Error('无法识别原 Git 工作区，请选择有效的仓库目录。');
       const workspace = { ...old, path };

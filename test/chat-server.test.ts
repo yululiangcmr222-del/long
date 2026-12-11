@@ -112,6 +112,21 @@ test('legacy recovery endpoint requires explicit confirmation and preserves owne
   } finally { await restarted.close(); }
 });
 
+test('unregistered history is visible without inventing a directory and cannot execute', async () => {
+  const server = await startServer();
+  try {
+    const {SessionStore} = await import('../examples/chat-store.ts');
+    const record = await new SessionStore(server.dataDir).create('orphan-owner');
+    const {workspaces} = await (await fetch(server.baseUrl+'/api/workspaces')).json();
+    const orphan = workspaces.find((w:{id:string})=>w.id==='orphan-owner');
+    assert.ok(orphan); assert.equal(orphan.unavailableReason,'unregistered');assert.equal(orphan.path,'');
+    const {sessions} = await (await fetch(server.baseUrl+'/api/sessions?scope=registered')).json();
+    assert.ok(sessions.some((s:{id:string})=>s.id===record.id));
+    assert.equal((await (await fetch(`${server.baseUrl}/api/sessions/${record.id}`)).json()).workspaceUnavailable,true);
+    assert.notEqual((await api(server.baseUrl,'POST','/api/chat',{sessionId:record.id,message:'do not execute'})).status,200);
+  } finally { await server.close(); }
+});
+
 test('workspace list explains when a registered directory is missing', async () => {
   const server = await startServer();
   const directory = mkdtempSync(join(tmpdir(), 'missing-checkout-'));

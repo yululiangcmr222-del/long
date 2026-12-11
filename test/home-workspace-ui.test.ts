@@ -37,7 +37,7 @@ test('history notice distinguishes retired identity from a missing directory', (
   const start = source.indexOf('function workspaceHistoryMessage(');
   assert.ok(start >= 0);
   const end = source.indexOf('\n}', start) + 2;
-  const message = (reason: string) => runInNewContext(source.slice(start, end) + '\nworkspaceHistoryMessage({unavailableReason:reason});', { reason });
+  const message = (reason: string) => runInNewContext(source.slice(start, end) + '\nworkspaceHistoryMessage({unavailableReason:reason,canRecoverLegacy:true});', { reason });
   assert.match(message('retired'), /确认.*恢复/);
   assert.doesNotMatch(message('retired'), /目录已不存在/);
   assert.match(message('missing-directory'), /目录已不存在/);
