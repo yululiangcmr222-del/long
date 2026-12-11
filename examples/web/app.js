@@ -290,19 +290,24 @@ function renderCheckoutSelector(workspace) {
 }
 
 let workspaceContextRequest = 0;
+let workspaceContextInFlight = null;
 async function refreshWorkspaceContext() {
   if (workspaceRecoveryPending) return;
-  const request = ++workspaceContextRequest;
   const workspaceId = state.workspaceId, sessionRequest = state.sessionRequest;
+  if (workspaceContextInFlight?.workspaceId === workspaceId && workspaceContextInFlight.sessionRequest === sessionRequest && workspaceContextInFlight.request === workspaceContextRequest) return;
+  const request = ++workspaceContextRequest;
+  workspaceContextInFlight = {workspaceId, sessionRequest, request};
   try {
     const {workspaces} = await api('/api/workspaces');
     if (request !== workspaceContextRequest || workspaceId !== state.workspaceId || sessionRequest !== state.sessionRequest) return;
     state.workspaces = workspaces;
     const workspace = workspaces.find(w => w.id === workspaceId);
+    if (workspace && !workspace.unavailable) state.unavailableSessionId = null;
     renderWorkspaceContext(workspace);
     renderCheckoutSelector(workspace);
     renderImagePreviews();
   } catch { /* Keep the last known context if the server is temporarily unreachable. */ }
+  finally { if (workspaceContextInFlight?.request === request) workspaceContextInFlight = null; }
 }
 
 function renderWorkspaceContext(workspace) {
