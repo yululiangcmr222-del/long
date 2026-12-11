@@ -1,3 +1,4 @@
+import { bindTranslatedAttribute } from '../examples/web/tool-locale.js';
 import { t } from '../examples/web/i18n.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -12,7 +13,7 @@ test('rename replaces the session button and preserves IME, save and cancel beha
   let rendered = 0;
   const requests: any[] = [];
   const input = {
-    value: '', className: '',
+    dataset: {}, value: '', className: '',
     setAttribute(name: string, value: string) { assert.equal(name, 'aria-label'); assert.equal(value, '会话名称'); },
     focus() {}, select() {},
     addEventListener(name: string, handler: (event?: any) => void) { handlers[name] = handler; },
@@ -22,7 +23,7 @@ test('rename replaces the session button and preserves IME, save and cancel beha
     return { replaceWith(element: unknown) { assert.equal(element, input); replaced = true; } };
   } };
   const session = { id: 's', title: 'old' };
-  const context = vm.createContext({ t,
+  const context = vm.createContext({ t, bindTranslatedAttribute, languageSelect: {},
     state: { busy: false, sessionId: 's' }, session, title,
     document: { createElement: () => input },
     dom: { sessionTitle: { textContent: '' } },
@@ -36,14 +37,14 @@ test('rename replaces the session button and preserves IME, save and cancel beha
   handlers.keydown!({ key: 'Enter', isComposing: true, preventDefault() { assert.fail('IME must not submit'); } });
   assert.equal(requests.length, 0);
   handlers.keydown!({ key: 'Enter', preventDefault() {} });
-  handlers.blur!();
+  handlers.blur!({ relatedTarget: null });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests, [{ title: 'new' }]);
   assert.equal(rendered, 1);
   vm.runInContext('beginRename(session, title)', context);
   input.value = 'discard';
   handlers.keydown!({ key: 'Escape', preventDefault() {} });
-  handlers.blur!();
+  handlers.blur!({ relatedTarget: null });
   assert.equal(requests.length, 1);
   assert.equal(rendered, 2);
 });

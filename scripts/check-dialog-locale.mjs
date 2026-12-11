@@ -13,7 +13,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const workspace = { id: 'w', name: 'Review', path: 'C:/review', projectRoot: 'C:/review', checkoutRoot: 'C:/review' };
+  const workspace = { id: 'w', name: 'Review', path: 'C:/review', projectRoot: 'C:/review', checkoutRoot: 'C:/review', branch: null };
   const session = { id: 'review', workspaceId: 'w', title: 'Review', model: 'model' };
   await page.route('**/api/workspaces', route => route.fulfill({ json: { workspaces: [workspace] } }));
   await page.route('**/api/sessions**', route => route.fulfill({ json: new URL(route.request().url()).pathname === '/api/sessions' ? { sessions: [session] } : {
@@ -33,6 +33,24 @@ try {
   });
   await page.goto(process.env.LONG_LOCALE_URL || 'http://127.0.0.1:52505');
   await page.selectOption('#ui-locale', 'zh-CN');
+
+  // Changing locale must not detach the editor or turn selector focus into a rename submission.
+  await page.locator('.session .row-menu summary').first().click();
+  await page.locator('.session .row-menu button').filter({ hasText: '重命名' }).first().click();
+  const editor = page.locator('.session-rename');
+  await editor.fill('unfinished title');
+  await editor.evaluate(input => input.setSelectionRange(2, 7));
+  await setLocale(page, 'en');
+  assert.equal(await editor.count(), 1, 'rename editor survives a locale change');
+  assert.deepEqual(await editor.evaluate(input => [input === document.activeElement, input.value, input.selectionStart, input.selectionEnd]), [true, 'unfinished title', 2, 7]);
+  await page.locator('#ui-locale').focus();
+  await page.selectOption('#ui-locale', 'zh-CN');
+  assert.deepEqual(await editor.evaluate(input => [input === document.activeElement, input.value, input.selectionStart, input.selectionEnd]), [true, 'unfinished title', 2, 7]);
+  await editor.press('Escape');
+  assert.equal(await page.locator('#checkout-selector').textContent(), '分离 HEAD ▾');
+  await setLocale(page, 'en');
+  assert.equal(await page.locator('#checkout-selector').textContent(), 'Detached HEAD ▾');
+  await setLocale(page, 'zh-CN');
 
   // Folder picker: bound loading/empty/error copy switches in place and keeps the typed path.
   await page.click('#workspace-toggle');

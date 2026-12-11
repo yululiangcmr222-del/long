@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext as evaluate } from 'node:vm';
 import { t } from '../examples/web/i18n.js';
-const runInNewContext = (code: string, context: object) => evaluate(code, Object.assign(context, { t, bindRenderedText(node: {textContent: string}, render: () => string) { node.textContent = render(); }, setStatusKey() {} }));
+import { bindTranslatedText, bindTranslatedAttribute, bindRenderedAttribute } from '../examples/web/tool-locale.js';
+const runInNewContext = (code: string, context: object) => evaluate(code, Object.assign(context, { t, bindTranslatedText, bindTranslatedAttribute, bindRenderedAttribute, bindRenderedText(node: {textContent: string}, render: () => string) { node.textContent = render(); }, setStatusKey() {} }));
 
 const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
 function functionSource(name: string): string {
@@ -45,7 +46,7 @@ test('sidebar keeps one primary new-chat entry and project actions in menus', ()
   assert.equal((html.match(/id="new-session"/g) ?? []).length, 1);
   assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => void startNewSession(state.workspaceId))"));
   const render = functionSource('renderSessionList');
-  assert.ok(render.includes("{ label: t('nav.new'), disabled: state.creatingSession, action: () => void startNewSession(workspace.id) }"));
+  assert.ok(render.includes("{ label: 'nav.new', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) }"));
   assert.ok(!render.includes('project-new'));
 });
 
@@ -53,7 +54,7 @@ test('unavailable project history disables removal without blocking registered p
   for (const unavailable of [true, false]) {
     const node = (): any => ({ children: [], dataset: {}, classList: { add() {} },
       append(...children: any[]) { this.children.push(...children); },
-      replaceChildren(...children: any[]) { this.children = children; }, addEventListener() {}, getAttribute() { return 'false'; } });
+      replaceChildren(...children: any[]) { this.children = children; }, addEventListener() {}, setAttribute() {}, getAttribute() { return 'false'; } });
     const workspace = { id: 'history', path: '/history', name: 'History', unavailable };
     const menus: any[][] = [];
     runInNewContext(`${functionSource('remainingWorkspacesAfterRemoval')}\n${functionSource('isLastAvailableWorkspace')}\n${functionSource('renderSessionList')}\nrenderSessionList();`, {
@@ -62,7 +63,7 @@ test('unavailable project history disables removal without blocking registered p
       document: { getElementById: node, createElement: node }, renderHomeWorkspace() {},
       rowMenu(_label: string, actions: any[]) { menus.push(actions); return node(); },
     });
-    const [historyRemove, liveRemove] = menus.map(actions => actions.find(action => action.label === '移除'));
+    const [historyRemove, liveRemove] = menus.map(actions => actions.find(action => action.label === 'settings.remove'));
     assert.ok(historyRemove && liveRemove, 'both workspace menus must contain a remove action');
     assert.equal(Boolean(historyRemove.disabled), unavailable);
     assert.equal(Boolean(liveRemove.disabled), unavailable);
@@ -104,14 +105,14 @@ test('row menu checks current busy state when opened and clicked', () => {
   const elements: any[] = [];
   const context = {
     document: { createElement: () => {
-      const element = { disabled: false, handlers: {} as Record<string, () => void>,
+      const element = { dataset: {}, disabled: false, handlers: {} as Record<string, () => void>,
         setAttribute() {}, append() {}, addEventListener(name: string, handler: () => void) { this.handlers[name] = handler; } };
       elements.push(element);
       return element;
     } },
     actions: [{ label: 'delete', disabled: () => busy, action: () => actions++ }],
   };
-  runInNewContext(`${functionSource('rowMenu')}\nrowMenu('session', actions);`, context);
+  runInNewContext(`${functionSource('rowMenu')}\nrowMenu(() => 'session', actions);`, context);
   const menu = elements[0];
   const button = elements[3];
   busy = true;

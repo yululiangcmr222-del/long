@@ -179,8 +179,11 @@ function refreshLocale() {
   if (currentStatus) dom.status.textContent = typeof currentStatus === 'function' ? currentStatus() : t(currentStatus.key, currentStatus.options);
 }
 refreshLocale();
-onLocaleChange(() => { refreshLocale(); renderSessionList(); });
-languageSelect.addEventListener('change', () => setLocale(languageSelect.value));
+onLocaleChange(refreshLocale);
+languageSelect.addEventListener('change', () => {
+  setLocale(languageSelect.value);
+  dom.sessionList.querySelector('.session-rename')?.focus();
+});
 void init();
 
 async function init() {
@@ -202,7 +205,7 @@ async function init() {
   await loadWorkspaces();
   // Poll only when the sidebar is idle so menus and rename inputs keep focus.
   const pollSidebar = async () => {
-    if (!document.hidden && !document.getElementById('home-workspace-menu').open && !dom.sessionList.contains(document.activeElement) && !dom.sessionList.querySelector('.row-menu[open]')) {
+    if (!document.hidden && !document.getElementById('home-workspace-menu').open && !dom.sessionList.contains(document.activeElement) && !dom.sessionList.querySelector('.row-menu[open], .session-rename')) {
       await refreshSessions();
     }
     setTimeout(pollSidebar, 4000);
@@ -305,7 +308,7 @@ function renderCheckoutSelector(workspace) {
   const button = document.getElementById('checkout-selector');
   if (!button) return;
   button.hidden = !!state.sessionId || !workspace?.checkoutRoot || !!workspace.unavailable || workspace.checkoutRoot !== workspace.path;
-  bindRenderedText(button, () => `${workspace?.branch ?? workspace?.name ?? t('settings.worktree')} ▾`);
+  bindRenderedText(button, () => `${workspace?.branch === null ? t('feedback.detached') : workspace?.branch ?? workspace?.name ?? t('settings.worktree')} ▾`);
   button.title = workspace?.path ?? '';
   button.disabled = state.busy || state.creatingSession;
   button.onclick = () => {
@@ -340,7 +343,7 @@ function renderWorkspaceContext(workspace) {
   if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
   bindRenderedText(dom.currentProject, () => {
     const project = workspace.projectName ?? workspace.name;
-    const checkout = workspace.branch ?? (workspace.projectRoot && workspace.projectRoot !== workspace.path ? workspace.name : '');
+    const checkout = workspace.branch === null ? t('feedback.detached') : workspace.branch ?? (workspace.projectRoot && workspace.projectRoot !== workspace.path ? workspace.name : '');
     return `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path || t('settings.unknownExecutionDir')}`;
   });
   dom.currentProject.title = workspace.path;
@@ -829,7 +832,8 @@ function renderHomeWorkspace() {
   const homeName = document.getElementById('home-workspace-name');
   if (current?.path) homeName.textContent = current.path; else bindTranslatedText(homeName, 'settings.chooseFolder');
   menu.hidden = !!state.sessionId;
-  menu.querySelector('summary').title = current?.path ?? t('settings.pickFolder');
+  if (current?.path) menu.querySelector('summary').title = current.path;
+  else bindTranslatedAttribute(menu.querySelector('summary'), 'title', 'settings.pickFolder');
   const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
   const items = state.workspaces.filter((workspace) => !workspace.unavailable && `${workspace.name} ${workspace.path}`.toLocaleLowerCase().includes(query));
   const list = document.getElementById('home-workspace-list');
@@ -958,7 +962,7 @@ function renderSessionList() {
   const archiveToggle = document.getElementById('archived-sessions');
   const archived = archiveToggle.getAttribute('aria-pressed') === 'true';
   document.getElementById('archive-count').textContent = String(allSessions.filter((session) => session.archivedAt).length);
-  document.getElementById('archive-label').textContent = t(archived ? 'nav.back' : 'nav.archived');
+  bindTranslatedText(document.getElementById('archive-label'), archived ? 'nav.back' : 'nav.archived');
   const visible = allSessions.filter((session) => Boolean(session.archivedAt) === archived);
   if (archived) visible.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   const sessions = visible.filter((session) => session.title.toLocaleLowerCase().includes(query));
@@ -979,12 +983,12 @@ function renderSessionList() {
       const title = document.createElement('span');
       title.className = 'session-title';
       title.textContent = session.title;
-      title.title = `${session.title}\n${formatTime(session.updatedAt)}`;
+      bindRenderedAttribute(title, 'title', () => `${session.title}\n${formatTime(session.updatedAt)}`);
       if (session.running) {
         const indicator = document.createElement('span');
         indicator.className = 'running-indicator';
         indicator.setAttribute('role', 'img');
-        indicator.setAttribute('aria-label', t('settings.running'));
+        bindTranslatedAttribute(indicator, 'aria-label', 'settings.running');
         button.append(indicator);
       }
       button.append(title);
@@ -1001,13 +1005,13 @@ function renderSessionList() {
         void openSession(session.id);
       });
 
-      const menu = rowMenu(t('settings.session', { name: session.title }), [
+      const menu = rowMenu(() => t('settings.session', { name: session.title }), [
         ...(archived ? [] : [
-          { label: t(session.generatingTitle ? 'chat.busy' : 'settings.generate'), disabled: session.generatingTitle, action: () => generateTitle(session) },
-          { label: t('settings.rename'), disabled: () => state.busy || session.running, action: () => beginRename(session, title) },
+          { label: session.generatingTitle ? 'chat.busy' : 'settings.generate', disabled: session.generatingTitle, action: () => generateTitle(session) },
+          { label: 'settings.rename', disabled: () => state.busy || session.running, action: () => beginRename(session, title) },
         ]),
-        { label: t(archived ? 'settings.restore' : 'settings.archive'), disabled: () => session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
-        { label: t('settings.delete'), disabled: () => state.busy || session.running, action: () => void deleteSession(session.id) },
+        { label: archived ? 'settings.restore' : 'settings.archive', disabled: () => session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
+        { label: 'settings.delete', disabled: () => state.busy || session.running, action: () => void deleteSession(session.id) },
       ]);
       item.append(button, menu);
       return item;
@@ -1038,21 +1042,21 @@ function renderSessionList() {
     name.className = 'workspace-group-name';
     name.textContent = workspace.projectName ?? workspace.name;
     summary.append(name);
-    summary.title = t('feedback.workspaceChats', { path: workspace.path, count: rows.length });
+    bindTranslatedAttribute(summary, 'title', 'feedback.workspaceChats', { path: workspace.path, count: rows.length });
     const list = document.createElement('ul');
     list.className = 'session-list';
     list.append(...rows);
     if (rows.length === 0 && !query) {
       const empty = document.createElement('li');
       empty.className = 'project-empty';
-      empty.textContent = t('nav.noChats');
+      bindTranslatedText(empty, 'nav.noChats');
       list.append(empty);
     }
     const running = members.some(w => state.sessionGroups.get(w.id)?.some(session => session.running));
-    const menu = rowMenu(t('settings.projectMenu', { name: workspace.name }), [
-      { label: t('nav.new'), disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
-      ...(workspace.checkoutRoot === workspace.path && workspace.checkoutRoot && !workspace.unavailable ? [{label:t('settings.treeMenu'), disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
-      { label: t('settings.remove'), title: t(workspace.unavailable ? 'settings.historyOnly' : 'settings.sidebarOnly'), disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(workspace), action: () => void removeWorkspace(workspace.id) },
+    const menu = rowMenu(() => t('settings.projectMenu', { name: workspace.name }), [
+      { label: 'nav.new', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
+      ...(workspace.checkoutRoot === workspace.path && workspace.checkoutRoot && !workspace.unavailable ? [{label:'settings.treeMenu', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
+      { label: 'settings.remove', title: workspace.unavailable ? 'settings.historyOnly' : 'settings.sidebarOnly', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(workspace), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);
@@ -1062,7 +1066,7 @@ function renderSessionList() {
   if (sessions.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'session-empty';
-    empty.textContent = t(query ? 'nav.noMatches' : archived ? 'nav.noArchived' : 'nav.firstChat');
+    bindTranslatedText(empty, query ? 'nav.noMatches' : archived ? 'nav.noArchived' : 'nav.firstChat');
     dom.sessionList.append(empty);
   }
 }
@@ -1073,16 +1077,17 @@ function rowMenu(label, actions) {
   const summary = document.createElement('summary');
   summary.className = 'icon-button';
   summary.textContent = '⋯';
-  summary.title = t('settings.ops', { label });
-  summary.setAttribute('aria-label', summary.title);
+  const description = () => t('settings.ops', { label: label() });
+  bindRenderedAttribute(summary, 'title', description);
+  bindRenderedAttribute(summary, 'aria-label', description);
   const panel = document.createElement('div');
   panel.className = 'row-menu-panel';
   for (const action of actions) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'button ghost';
-    button.textContent = action.label;
-    if (action.title) button.title = action.title;
+    bindTranslatedText(button, action.label);
+    if (action.title) bindTranslatedAttribute(button, 'title', action.title);
     const updateDisabled = () => { button.disabled = Boolean(typeof action.disabled === 'function' ? action.disabled() : action.disabled); };
     updateDisabled();
     menu.addEventListener('toggle', updateDisabled);
@@ -1121,7 +1126,7 @@ function beginRename(session, titleElement) {
   if (state.busy || !titleElement.isConnected) return;
   const input = document.createElement('input');
   input.className = 'session-main session-rename';
-  input.setAttribute('aria-label', t('feedback.chatName'));
+  bindTranslatedAttribute(input, 'aria-label', 'feedback.chatName');
   input.value = session.title;
   // Replace the button so editing cannot activate its open-session handler.
   titleElement.closest('.session-main').replaceWith(input);
@@ -1161,7 +1166,8 @@ function beginRename(session, titleElement) {
       void finish(false);
     }
   });
-  input.addEventListener('blur', () => {
+  input.addEventListener('blur', (event) => {
+    if (event.relatedTarget === languageSelect) return;
     void finish(true);
   });
 }

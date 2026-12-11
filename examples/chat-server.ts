@@ -179,7 +179,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const context = await checkoutContext(w.path).catch(() => undefined);
     const root = w.projectRoot ?? knownRoot ?? context?.projectRoot;
     if (!root) return w;
-    return {...w, projectRoot:root, projectName:basename(root), ...(context ? {checkoutRoot:context.checkoutRoot, branch:context.branch ?? serverText('server.detachedHead')} : {})};
+    return {...w, projectRoot:root, projectName:basename(root), ...(context ? {checkoutRoot:context.checkoutRoot, branch:context.branch} : {})};
   }
   const skillManager = new SkillManager();
   let settingsSaving = false;
