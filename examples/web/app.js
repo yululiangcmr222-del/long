@@ -20,6 +20,7 @@ let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindSkillSettings } from './skill-settings.js';
 import { getLocale, setLocale, onLocaleChange, t } from './i18n.js';
+import { bindTemplateLocale } from './static-locale.js';
 import { applyChatLocale, updateSendLabel } from './chat-locale.js';
 import { bindModelSettings } from './model-settings.js';
 import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from './run-progress.js';
@@ -105,7 +106,7 @@ async function browseFolder(path) {
   const select = document.getElementById('folder-select');
   select.disabled = true;
   error.textContent = '';
-  list.textContent = '正在读取文件夹…';
+  list.textContent = t('settings.readingFolder');
   try {
     const data = await api(`/api/directories?path=${encodeURIComponent(path)}`);
     if (request !== folderState.request) return;
@@ -116,7 +117,7 @@ async function browseFolder(path) {
     document.getElementById('folder-up').disabled = data.path === data.parent;
     const shortcuts = document.getElementById('folder-shortcuts');
     shortcuts.replaceChildren();
-    const places = [{ name: '⌂ 主目录', path: data.home }, ...data.roots.map((root) => ({ name: root, path: root })), ...state.workspaces];
+    const places = [{ name: t('settings.home'), path: data.home }, ...data.roots.map((root) => ({ name: root, path: root })), ...state.workspaces];
     for (const place of places) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -135,7 +136,7 @@ async function browseFolder(path) {
       button.addEventListener('click', () => void browseFolder(directory.path));
       list.append(button);
     }
-    if (!data.directories.length) list.textContent = '没有子文件夹，可以直接使用当前目录。';
+    if (!data.directories.length) list.textContent = t('settings.emptyFolder');
     select.disabled = false;
   } catch (err) {
     if (request !== folderState.request) return;
@@ -158,7 +159,17 @@ function setStatusKey(key, options = {}) {
   dom.status.textContent = t(key, options);
 }
 const languageSelect = document.getElementById('ui-locale');
+const translateTemplate = bindTemplateLocale(document);
+let runtimeMode;
+function renderRuntimeSafety() {
+  if (!runtimeMode || !dom.runtimeSafety) return;
+  dom.runtimeSafety.hidden = false;
+  dom.runtimeSafety.textContent = t(`runtime.${runtimeMode}`);
+  dom.runtimeSafety.title = t(`runtime.${runtimeMode}Hint`);
+}
 function refreshLocale() {
+  renderRuntimeSafety();
+  translateTemplate(t);
   languageSelect.value = getLocale();
   applyChatLocale(document, { getLocale, t }, state.busy);
   if (!state.sessionId && !state.loadingSession) dom.sessionTitle.textContent = t('nav.new');
@@ -220,11 +231,8 @@ async function api(path, options = {}) {
 async function loadInfo() {
   try {
     const info = await api('/api/info');
-    if (dom.runtimeSafety) {
-      dom.runtimeSafety.hidden = false;
-      dom.runtimeSafety.textContent = info.sandbox === 'workspace' ? '受限工作区' : '⚠ 未隔离';
-      dom.runtimeSafety.title = info.sandbox === 'workspace' ? '命令执行已禁用' : '本机执行，未启用沙箱隔离；命令与脚本以服务进程权限运行，可修改本机文件';
-    }
+    runtimeMode = info.sandbox === 'workspace' ? 'restricted' : 'unrestricted';
+    renderRuntimeSafety();
     state.models = Array.isArray(info.models) && info.models.length > 0 ? info.models : [info.model];
     state.defaultModel = info.model;
     state.modelCatalog = info.modelCatalog ?? [];
@@ -244,11 +252,8 @@ async function loadInfo() {
     } else dom.modelSelect.append(...state.models.map((entry) => new Option(entry, entry)));
     dom.modelSelect.value = info.model;
   } catch {
-    if (dom.runtimeSafety) {
-      dom.runtimeSafety.hidden = false;
-      dom.runtimeSafety.textContent = '服务未连接';
-      dom.runtimeSafety.title = '无法读取 /api/info';
-    }
+    runtimeMode = 'offline';
+    renderRuntimeSafety();
   }
 }
 
@@ -751,7 +756,7 @@ function renderHomeWorkspace() {
   const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
   document.getElementById('home-workspace-name').textContent = current?.name ?? t('nav.folder');
   menu.hidden = !!state.sessionId;
-  menu.querySelector('summary').title = current?.path ?? '选择任务工作目录';
+  menu.querySelector('summary').title = current?.path ?? t('settings.pickFolder');
   const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
   const items = state.workspaces.filter((workspace) => !workspace.unavailable && `${workspace.name} ${workspace.path}`.toLocaleLowerCase().includes(query));
   const list = document.getElementById('home-workspace-list');
@@ -770,10 +775,10 @@ function renderHomeWorkspace() {
     });
     return button;
   }));
-  if (!items.length) list.textContent = '没有匹配的目录';
+  if (!items.length) list.textContent = t('nav.noDirectories');
   if (current?.projectRoot && !current.unavailable) {
     const button = document.createElement('button');
-    button.type = 'button'; button.textContent = '选择 Git 分支 / 工作区…';
+    button.type = 'button'; button.textContent = t('settings.pickTree');
     button.onclick = () => { menu.open = false; void manageWorktrees(current,true); };
     list.prepend(button);
   }
@@ -905,7 +910,7 @@ function renderSessionList() {
         const indicator = document.createElement('span');
         indicator.className = 'running-indicator';
         indicator.setAttribute('role', 'img');
-        indicator.setAttribute('aria-label', '正在运行');
+        indicator.setAttribute('aria-label', t('settings.running'));
         button.append(indicator);
       }
       button.append(title);
@@ -922,13 +927,13 @@ function renderSessionList() {
         void openSession(session.id);
       });
 
-      const menu = rowMenu(`会话 ${session.title}`, [
+      const menu = rowMenu(t('settings.session', { name: session.title }), [
         ...(archived ? [] : [
-          { label: session.generatingTitle ? '生成中…' : '生成标题', disabled: session.generatingTitle, action: () => generateTitle(session) },
-          { label: '重命名', disabled: () => state.busy || session.running, action: () => beginRename(session, title) },
+          { label: t(session.generatingTitle ? 'chat.busy' : 'settings.generate'), disabled: session.generatingTitle, action: () => generateTitle(session) },
+          { label: t('settings.rename'), disabled: () => state.busy || session.running, action: () => beginRename(session, title) },
         ]),
-        { label: archived ? '恢复' : '归档', disabled: () => session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
-        { label: '删除', disabled: () => state.busy || session.running, action: () => void deleteSession(session.id) },
+        { label: t(archived ? 'settings.restore' : 'settings.archive'), disabled: () => session.running || (session.id === state.sessionId && state.busy), action: () => void setSessionArchived(session.id, !archived) },
+        { label: t('settings.delete'), disabled: () => state.busy || session.running, action: () => void deleteSession(session.id) },
       ]);
       item.append(button, menu);
       return item;
@@ -970,10 +975,10 @@ function renderSessionList() {
       list.append(empty);
     }
     const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
-    const menu = rowMenu(`项目 ${workspace.name}`, [
-      { label: '新会话', disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) },
-      ...(workspace.projectRoot && !workspace.unavailable ? [{label:'Git 工作区…', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
-      { label: '移除', title: workspace.unavailable ? '历史工作区只读' : '仅从侧栏移除，不删除文件', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
+    const menu = rowMenu(t('settings.projectMenu', { name: workspace.name }), [
+      { label: t('nav.new'), disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) },
+      ...(workspace.projectRoot && !workspace.unavailable ? [{label:t('settings.treeMenu'), disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
+      { label: t('settings.remove'), title: t(workspace.unavailable ? 'settings.historyOnly' : 'settings.sidebarOnly'), disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);
@@ -994,8 +999,8 @@ function rowMenu(label, actions) {
   const summary = document.createElement('summary');
   summary.className = 'icon-button';
   summary.textContent = '⋯';
-  summary.setAttribute('aria-label', `${label}操作`);
-  summary.title = `${label}操作`;
+  summary.title = t('settings.ops', { label });
+  summary.setAttribute('aria-label', summary.title);
   const panel = document.createElement('div');
   panel.className = 'row-menu-panel';
   for (const action of actions) {
@@ -1092,9 +1097,9 @@ function formatTime(value) {
   if (Number.isNaN(date.getTime())) return '';
   const now = Date.now();
   const diff = now - date.getTime();
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 60_000) return t('settings.justNow');
+  if (diff < 3_600_000) return t('settings.mins', { n: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return t('settings.hours', { n: Math.floor(diff / 3_600_000) });
   return date.toLocaleDateString(getLocale(), { month: '2-digit', day: '2-digit' });
 }
 

@@ -45,7 +45,7 @@ test('sidebar keeps one primary new-chat entry and project actions in menus', ()
   assert.equal((html.match(/id="new-session"/g) ?? []).length, 1);
   assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId))"));
   const render = functionSource('renderSessionList');
-  assert.ok(render.includes("{ label: '新会话', disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) }"));
+  assert.ok(render.includes("{ label: t('nav.new'), disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) }"));
   assert.ok(!render.includes('project-new'));
 });
 

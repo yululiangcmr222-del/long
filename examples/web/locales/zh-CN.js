@@ -1,4 +1,9 @@
+import { settingsResource } from './settings.js';
 export default {
+  ...settingsResource(0),
+  'nav.noDirectories': '没有匹配的目录',
+  'runtime.restricted': '受限工作区', 'runtime.unrestricted': '⚠ 未隔离', 'runtime.offline': '服务未连接',
+  'runtime.restrictedHint': '命令执行已禁用', 'runtime.unrestrictedHint': '本机执行，未启用沙箱隔离；命令与脚本以服务进程权限运行，可修改本机文件', 'runtime.offlineHint': '无法读取 /api/info',
   "chat.generatingStep": "生成中… 第 {{step}} 步",
   "nav.noMatches": "没有找到匹配的会话",
   "nav.noArchived": "暂无已归档会话",

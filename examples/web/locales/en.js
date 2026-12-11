@@ -1,4 +1,9 @@
+import { settingsResource } from './settings.js';
 export default {
+  ...settingsResource(1),
+  'nav.noDirectories': 'No matching folders',
+  'runtime.restricted': 'Restricted workspace', 'runtime.unrestricted': '⚠ Not sandboxed', 'runtime.offline': 'Service disconnected',
+  'runtime.restrictedHint': 'Command execution is disabled', 'runtime.unrestrictedHint': 'Not sandboxed. Commands and scripts run with the server’s permissions and can modify local files.', 'runtime.offlineHint': 'Unable to read /api/info',
   "chat.generatingStep": "Generating… Step {{step}}",
   "nav.noMatches": "No matching chats",
   "nav.noArchived": "No archived chats",

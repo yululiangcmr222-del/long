@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { t } from '../examples/web/i18n.js';
 import { runInNewContext } from 'node:vm';
 
 test('settings show only the selected editor, including an empty catalog', () => {
@@ -16,7 +17,7 @@ test('settings show only the selected editor, including an empty catalog', () =>
         return nodes.get(id);
       };
       runInNewContext(`${render}\nrender();`, {
-        $, view, editable: true, saving: false,
+        $, t, view, editable: true, saving: false,
         provider: () => empty ? undefined : { id: 'one', name: 'One', models: [{}] },
         model: () => noModel ? undefined : { id: 'model' },
         key: {}, renderNavigation() {}, renderDefaults() {},

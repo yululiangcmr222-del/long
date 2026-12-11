@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { t } from '../examples/web/i18n.js';
 import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
@@ -57,7 +58,7 @@ test('homepage directory picker filters paths, marks selection and guards busy n
     { id: 'b', name: 'project', path: '/b/project' },
   ] };
   let selected = '';
-  const context = { state, newSession: (id: string) => { selected = id; }, document: {
+  const context = { t, state, newSession: (id: string) => { selected = id; }, document: {
     getElementById: (id: string) => nodes[id],
     createElement: () => ({ attributes: {} as Record<string, string>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(_name: string, fn: () => void) { Object.assign(this, { click: fn }); } }),
   } };

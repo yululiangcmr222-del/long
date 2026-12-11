@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { mergeDiscoveredModels } from './model-discovery.js';
 
 export function bindModelSettings({ api, onSaved, isBusy }) {
@@ -49,7 +50,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       const invalid = draft.providers[i].models.findIndex((m) => !m.id.trim());
       if (invalid < 0) continue;
       pi = i; mi = invalid; view = 'model'; render();
-      error.textContent = '请填写模型 ID，或删除未完成的模型。';
+      error.textContent = t('settings.incomplete');
       $('settings-model-id').focus();
       return false;
     }
@@ -81,7 +82,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
         list.append(button);
       };
       addEntry(p.name || p.id, null);
-      p.models.forEach((m, index) => addEntry(m.name || m.id || '未填写模型 ID', index));
+      p.models.forEach((m, index) => addEntry(m.name || m.id || t('settings.missingId'), index));
     });
   }
   function render() {
@@ -107,7 +108,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $('settings-base-url').value = p.baseUrl;
     $('settings-key-env').value = p.apiKeyEnv || '';
     key.value = p.apiKey || '';
-    key.placeholder = p.hasApiKey ? '已保存，留空保留（更换地址除外）' : '可留空或使用环境变量';
+    key.placeholder = t(p.hasApiKey ? 'settings.storedKey' : 'settings.optionalKey');
     $('settings-clear-key').checked = p.apiKey === '';
     if (!m) { renderDefaults(); return; }
     $('settings-model-id').value = m.id;
@@ -142,7 +143,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     pi = draft.providers.length - 1; mi = 0; view = 'provider'; render();
   });
   $('provider-delete').addEventListener('click', () => {
-    if (!draft.providers.length || !confirm('删除此 Provider？已有会话仍保留，需手动选择其他模型。')) return;
+    if (!draft.providers.length || !confirm(t('settings.confirmDelete'))) return;
     capture(); draft.providers.splice(pi, 1); pi = 0; mi = 0; view = 'provider'; render();
   });
   $('model-add').addEventListener('click', () => {
@@ -164,7 +165,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     const p = provider();
     for (const control of $('model-settings-form').elements) control.disabled = true;
     error.dataset.state = 'pending';
-    error.textContent = '正在保存配置，然后获取模型列表…';
+    error.textContent = t('settings.fetching');
     try {
       await api('/api/model-settings', { method: 'PUT', headers: { 'x-long-settings-token': token }, body: JSON.stringify(draft) });
       // Saved credentials must not be accidentally resubmitted after an endpoint change.
@@ -181,11 +182,11 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       render();
       error.dataset.state = 'success';
       error.textContent = data.models.length
-        ? `已获取 ${data.models.length} 个模型，新增 ${merged.added} 个，已自动填入当前模型。${merged.omitted ? `另有 ${merged.omitted} 个因数量上限未导入。` : ''}点击“保存并关闭”应用导入结果。`
-        : '连接配置已保存，但服务未返回模型。可以手动填写模型 ID。';
+        ? t('settings.fetched', { total: data.models.length, added: merged.added, omitted: merged.omitted ? t('settings.omitted', { n: merged.omitted }) : '' })
+        : t('settings.noModels');
     } catch (err) {
       error.dataset.state = 'error';
-      error.textContent = `${err.message} 若连接配置已保存，无需重新打开设置，可直接重试。`;
+      error.textContent = `${err.message} ${t('settings.retry')}`;
     } finally {
       saving = false;
       for (const control of $('model-settings-form').elements) control.disabled = !editable && control.id !== 'skills-settings-open';
@@ -206,7 +207,7 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       pi = 0; mi = 0; view = 'provider';
       for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable && control.id !== 'skills-settings-open';
       render();
-      if (!editable) error.textContent = '固定 provider / 强制 demo 模式下只读。';
+      if (!editable) error.textContent = t('settings.readOnly');
     } catch (err) { if (dialog.open && request === loadRequest) error.textContent = err.message; }
     finally { if (request === loadRequest) setHeaderBusy(false); }
   });
