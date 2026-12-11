@@ -441,6 +441,32 @@ async function loadSessions() {
   }
 }
 
+let newWorkspaceRequestPending = false;
+async function startNewSession(workspaceId) {
+  if (state.creatingSession || newWorkspaceRequestPending) return;
+  const workspace = state.workspaces.find(w => w.id === workspaceId);
+  if (!workspace) { showStatus('请先选择工作目录。', true); return; }
+  if (!workspace.unavailable) { newSession(workspaceId); return; }
+  if (!workspace.path) { showStatus('这份历史没有原目录信息，请通过添加工作区选择目录，新会话不会改绑历史。', true); return; }
+  const view = state.sessionRequest;
+  newWorkspaceRequestPending = true;
+  ++workspaceContextRequest;
+  try {
+    const {workspace: registered} = await api('/api/workspaces', {method:'POST', body:JSON.stringify({path:workspace.path})});
+    ++workspaceContextRequest;
+    const index = state.workspaces.findIndex(w => w.id === registered.id);
+    if (index < 0) state.workspaces.push(registered);
+    else state.workspaces[index] = registered;
+    if (view === state.sessionRequest) {
+      if (registered.unavailable) throw new Error('当前目录仍不可用，请通过添加工作区选择可用目录。');
+      newSession(registered.id);
+    }
+    renderSessionList();
+  } catch (error) {
+    if (view === state.sessionRequest) showStatus(`无法在当前目录新建：${error.message}。可通过添加工作区选择其他目录，历史会话保持不变。`, true);
+  } finally { newWorkspaceRequestPending = false; }
+}
+
 function newSession(workspaceId, carryDraft = false) {
   if (state.creatingSession) return;
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
@@ -991,7 +1017,7 @@ function renderSessionList() {
     }
     const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
     const menu = rowMenu(`项目 ${workspace.name}`, [
-      { label: '新会话', disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) },
+      { label: '新会话', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
       ...(workspace.projectRoot && !workspace.unavailable ? [{label:'Git 工作区…', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
       { label: '移除', title: workspace.unavailable ? '历史工作区只读' : '仅从侧栏移除，不删除文件', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
     ]);
@@ -1141,7 +1167,7 @@ function bindEvents() {
   document.addEventListener('click', (event) => {
     if (!homeMenu.contains(event.target)) homeMenu.open = false;
   });
-  document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId));
+  document.getElementById('new-session').addEventListener('click', () => void startNewSession(state.workspaceId));
   dom.sessionSearch.addEventListener('input', renderSessionList);
   const archiveToggle = document.getElementById('archived-sessions');
   archiveToggle.addEventListener('click', () => {
@@ -1164,7 +1190,7 @@ function bindEvents() {
     }
     if (event.altKey && event.key.toLowerCase() === 'n' && !state.creatingSession) {
       event.preventDefault();
-      newSession(state.workspaceId);
+      void startNewSession(state.workspaceId);
     }
     if (event.key === 'Escape') setSidebarOpen(false);
   });

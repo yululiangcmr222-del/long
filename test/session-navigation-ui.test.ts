@@ -41,9 +41,9 @@ test('worktree selection is draft-only and management does not navigate', () => 
 test('sidebar keeps one primary new-chat entry and project actions in menus', () => {
   const html = readFileSync(new URL('../examples/web/index.html', import.meta.url), 'utf8');
   assert.equal((html.match(/id="new-session"/g) ?? []).length, 1);
-  assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId))"));
+  assert.ok(source.includes("document.getElementById('new-session').addEventListener('click', () => void startNewSession(state.workspaceId))"));
   const render = functionSource('renderSessionList');
-  assert.ok(render.includes("{ label: '新会话', disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) }"));
+  assert.ok(render.includes("{ label: '新会话', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) }"));
   assert.ok(!render.includes('project-new'));
 });
 

@@ -112,6 +112,28 @@ test('legacy recovery endpoint requires explicit confirmation and preserves owne
   } finally { await restarted.close(); }
 });
 
+test('registering a retired directory permits new chat without rebinding history, including restart', async () => {
+  const dir=mkdtempSync(join(tmpdir(),'new-history-'));temporaryDirs.push(dir);
+  const repo=join(dir,'repo');await promisify(execFile)('git',['init',repo]);
+  const {workspaceId,SessionStore}=await import('../examples/chat-store.ts');
+  const path=realpathSync.native(repo),oldId=workspaceId(path);
+  await writeFile(join(dir,'workspaces.json'),JSON.stringify([{retiredId:oldId,path,projectRoot:path}]));
+  const store=new SessionStore(dir),history=await store.create(oldId);
+  const original=readFileSync(join(dir,'sessions',`${history.id}.json`),'utf8');
+  let server=await startServer({},dir);
+  try {
+    const registered=await api(server.baseUrl,'POST','/api/workspaces',{path});assert.equal(registered.status,200);
+    const {workspace}=await registered.json();assert.notEqual(workspace.id,oldId);
+    const created=await api(server.baseUrl,'POST','/api/sessions',{workspaceId:workspace.id});assert.equal(created.status,200);
+    const {session}=await created.json();
+    const send=await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'new work'});assert.equal(send.status,200);await send.text();
+    await server.close();server=await startServer({},dir);
+    const snapshot=await (await fetch(`${server.baseUrl}/api/sessions/${history.id}`)).json();assert.equal(snapshot.workspaceUnavailable,true);assert.equal(snapshot.session.workspaceId,oldId);
+    const fresh=await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json();assert.equal(fresh.workspaceUnavailable,false);
+    assert.equal(readFileSync(join(dir,'sessions',`${history.id}.json`),'utf8'),original);
+  } finally {await server.close();}
+});
+
 test('unregistered history is visible without inventing a directory and cannot execute', async () => {
   const server = await startServer();
   try {
