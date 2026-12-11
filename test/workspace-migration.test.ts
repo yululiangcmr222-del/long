@@ -20,6 +20,39 @@ test('v0 active Git roots migrate once with original IDs and exact backup; retir
  assert.equal(JSON.parse(await readFile(index,'utf8')).migration.backup,data.migration.backup);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+test('pending legacy subdirectory migration retries on restart without changing execution path',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'long-pending-'));try{
+ const repo=join(dir,'repo'), sub=join(repo,'src');await mkdir(sub,{recursive:true});execFileSync('git',['init',repo]);
+ const index=join(dir,'workspaces.json');await writeFile(index,JSON.stringify([sub]));
+ const registry=new WorkspaceRegistry(dir);registry.recoverLegacy=async()=>{throw new Error('temporary Git failure');};await registry.load([]);
+ const first=JSON.parse(await readFile(index,'utf8'));assert.equal(first.workspaces[0].migrationPending,true);
+ const restarted=new WorkspaceRegistry(dir);await restarted.load([]);
+ assert.equal(await restarted.available(workspaceId(sub)),true);assert.equal(restarted.get(workspaceId(sub))?.path,sub);
+ const final=JSON.parse(await readFile(index,'utf8'));assert.equal(final.workspaces.some((w:any)=>w.migrationPending),false);
+ assert.equal(final.migration.backup,first.migration.backup);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('explicit retirement is not retried even when the original directory exists',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'long-retired-'));try{
+ const repo=join(dir,'repo');await mkdir(repo);execFileSync('git',['init',repo]);
+ await writeFile(join(dir,'workspaces.json'),JSON.stringify([{path:repo,retiredId:workspaceId(repo)}]));
+ const registry=new WorkspaceRegistry(dir);await registry.load([repo]);
+ assert.equal(await registry.available(workspaceId(repo)),false);
+ await assert.rejects(readFile(join(repo,'.git','long-checkout-id')),{code:'ENOENT'});
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('pending migration never overrides a recorded checkout identity conflict',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'long-conflict-'));try{
+ const repo=join(dir,'repo');await mkdir(repo);execFileSync('git',['init',repo]);
+ const marker=join(repo,'.git','long-checkout-id'), actual='11111111-1111-1111-1111-111111111111';await writeFile(marker,actual);
+ await writeFile(join(dir,'workspaces.json'),JSON.stringify({schemaVersion:1,workspaces:[{path:repo,retiredId:workspaceId(repo),migrationPending:true,checkoutIdentity:'22222222-2222-2222-2222-222222222222'}]}));
+ for(let i=0;i<2;i++){const registry=new WorkspaceRegistry(dir);await registry.load([]);assert.equal(await registry.available(workspaceId(repo)),false);}
+ assert.equal(await readFile(marker,'utf8'),actual);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
 test('unknown schema is refused without changing the index',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'long-version-'));try{
  const index=join(dir,'workspaces.json'), original=JSON.stringify({schemaVersion:999,workspaces:[]});await writeFile(index,original);

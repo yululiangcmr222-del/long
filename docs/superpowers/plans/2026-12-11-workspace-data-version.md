@@ -11,5 +11,13 @@ Before modifying registry or Git markers, save exact original index to a unique 
 - [x] Update legacy expectation/format tests and test failed write retry and strict v1 behavior.
 - [x] Run full check and self-review diff; document restore steps and limitations. 472 tests: 469 passed, 3 skipped, 0 failed. No independent reviewer or live service restart. Verified failed final commit retry and missing-marker rejection in v1. Commit and fast-forward main after this check.
 
+## Follow-up review corrections
+
+- [x] Persist `migrationPending:true` on failed legacy adoption records; startup retries only that explicit set, not ordinary retired IDs. This is an additive optional v1 field: older v1 readers keep such records retired, not executable.
+- [x] Migration candidates without recorded project metadata may derive project ownership using Git context for their original execution subdirectory. Explicit manual recovery retains its stricter rule. Recorded project conflicts are still rejected on every retry.
+- [x] Cover transient failure then restart, original subdirectory path/ID preservation, unchanged backup reference, and existing explicitly retired directory not reactivated.
+
+Pending attempts reuse full validation, including conflicts; unsuccessful attempts remain read-only. A pending flag does not override identity checks. Already-written ambiguous retired records without this flag are not inferred to be migration candidates. Missing non-Git directories and unknown owners are not automatically adopted by this mechanism.
+
 ## Recovery
 Stop service first; preserve current index; copy migration.backup over workspaces.json to restore v0 registry. Session files are unaffected. Old code may not understand v1; restore backup before downgrade. A restored v0 will migrate again under new code. This is not automatic deletion of newly created markers or rollback of later user changes.

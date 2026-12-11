@@ -152,6 +152,7 @@ export class WorkspaceRegistry {
   private legacySource: string | undefined;
   private migration: {fromVersion: number; backup: string} | undefined;
   private migrating = false;
+  private readonly migrationPending = new Set<string>();
 
   private change<T>(action: () => Promise<T>): Promise<T> {
     const next = this.changes.catch(() => undefined).then(async () => {
@@ -182,10 +183,7 @@ export class WorkspaceRegistry {
         const id = this.currentId(path);
         if (!this.identities.has(id) && (this.projects.has(path) || await inGitDirectory(path))) {
           this.retired.set(id, {id, path, name:basename(path), projectRoot:this.projects.get(path)});
-          if (this.migrating) {
-            try { await this.recoverLegacy(id); }
-            catch (error) { console.warn(`旧工作区保留只读：${path}`, error instanceof Error ? error.message : String(error)); }
-          }
+          if (this.migrating) this.migrationPending.add(id);
           continue;
         }
         await this.add(path, { persist: false });
@@ -194,6 +192,11 @@ export class WorkspaceRegistry {
         this.unavailable.add(path);
         console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error));
       }
+    }
+    // Retry only explicitly recorded legacy migration candidates, never ordinary retired records.
+    for (const id of this.migrationPending) {
+      try { await this.recoverLegacy(id); }
+      catch (error) { console.warn(`旧工作区迁移待重试：${id}`, error instanceof Error ? error.message : String(error)); }
     }
     // Defaults fill gaps only. Compare directory locations, never infer ownership from them.
     const recorded = new Set([...saved, ...[...this.hidden.values(), ...this.retired.values()].map(w => w.path)]);
@@ -316,7 +319,7 @@ export class WorkspaceRegistry {
       if (expected && await checkoutIdentity(path).catch(() => undefined) !== expected) throw new Error('工作树身份已变化，不能恢复原绑定。');
       const actualProject = await checkoutProjectRoot(path);
       // Without project metadata, require a checkout root (never adopt an ancestor).
-      const recordedProject = old.projectRoot ? await realpath(old.projectRoot) : await realpath((await listTrees(path))[0]!.path);
+      const recordedProject = old.projectRoot ? await realpath(old.projectRoot) : this.migrationPending.has(id) ? actualProject : await realpath((await listTrees(path))[0]!.path);
       if (workspaceId(actualProject) !== workspaceId(recordedProject)) throw new Error('实际所属仓库与历史项目不一致，不能恢复。');
       // Read-only eligibility must not create marker files.
       const marker = await checkoutIdentity(path).catch(error => {
@@ -334,6 +337,7 @@ export class WorkspaceRegistry {
       if (!identity) throw new Error('无法识别原 Git 工作区，请选择有效的仓库目录。');
       const workspace = { ...old, path };
       const previousProject = this.projects.get(path);
+      const pendingMigration = this.migrationPending.delete(id);
       this.retired.delete(id);
       this.roots.set(id, workspace);
       if (identity) this.identities.set(id, identity);
@@ -341,6 +345,7 @@ export class WorkspaceRegistry {
       try { await this.persist(); }
       catch (error) {
         this.retired.set(id, old);
+        if (pendingMigration) this.migrationPending.add(id);
         if (!expected) this.identities.delete(id);
         if (previousProject === undefined) this.projects.delete(path); else this.projects.set(path, previousProject);
         throw error;
@@ -436,6 +441,7 @@ export class WorkspaceRegistry {
       const project = asRecord(entry)?.['projectRoot'];
       const retiredId = asRecord(entry)?.['retiredId'];
       if (typeof retiredId === 'string') {
+        if (asRecord(entry)?.['migrationPending'] === true) this.migrationPending.add(retiredId);
         const identity = asRecord(entry)?.['checkoutIdentity'];
         if (typeof identity === 'string') this.identities.set(retiredId, identity);
         this.retired.set(retiredId,{path,id:retiredId,name:basename(path),...(typeof project === 'string' ? {projectRoot:project} : {})});
@@ -461,7 +467,7 @@ export class WorkspaceRegistry {
     try {
       const ownership = (id: string) => this.identities.has(id) ? {ownerId:id, checkoutIdentity:this.identities.get(id)} : {};
       const active = [...new Set([...this.list().map(w => w.path), ...this.unavailable])].map(path => this.projects.has(path) || this.identities.has(this.currentId(path)) ? {path, projectRoot:this.projects.get(path), ...ownership(this.currentId(path))} : path);
-      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot,...ownership(id)}));
+      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot,...ownership(id),...(this.migrationPending.has(id) ? {migrationPending:true} : {})}));
       await writeFile(temporary, JSON.stringify({schemaVersion:1, migration:this.migration, workspaces:[...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))]}, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporary, this.indexPath);
     } finally { await rm(temporary, { force: true }).catch(() => undefined); }

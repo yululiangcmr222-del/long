@@ -38,7 +38,7 @@ test('registered subdirectory stays bound to its original checkout', async t => 
   assert.notEqual(fresh.id,old.id); assert.equal(fresh.path,sub);
 });
 
-test('legacy Git subdirectory stays history-only until explicitly registered', async t => {
+test('v1 unverified Git subdirectory stays history-only until explicitly registered', async t => {
   const { WorkspaceRegistry, workspaceId } = await import('../examples/chat-store.ts');
   const dir = await mkdtemp(join(tmpdir(),'long-wt-upgrade-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
@@ -46,7 +46,7 @@ test('legacy Git subdirectory stays history-only until explicitly registered', a
   const git = (...args:string[]) => execFileSync('git',['-C',root,...args]);
   git('init','-q'); git('-c','user.name=test','-c','user.email=test@example.org','commit','--allow-empty','-qm','base');
   const tree = await addTree(root,'old'), sub = join(tree,'src'); await mkdir(sub);
-  await writeFile(join(dir,'workspaces.json'),JSON.stringify([sub]));
+  await writeFile(join(dir,'workspaces.json'),JSON.stringify({schemaVersion:1,workspaces:[sub]}));
   git('worktree','remove',tree); git('worktree','add','-qb','replacement',tree); await mkdir(sub);
   const oldId = workspaceId(sub);
   const defaults = [sub + '/', ...(process.platform === 'win32' ? [join(tree,'SRC')] : [])];
