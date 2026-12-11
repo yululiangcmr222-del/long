@@ -1,3 +1,4 @@
+import { bindTranslatedText } from '../examples/web/tool-locale.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -7,9 +8,9 @@ const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 
 test('file change summary records explicit operations without guessing shell effects', () => {
   const start = source.indexOf('function recordFileChange(');
   const end = source.indexOf('\n}', start) + 2;
-  const view = { changedFiles: new Map(), changesList: { replaceChildren() {} }, changesSummary: { textContent: '' }, changes: { hidden: true } };
+  const view = { changedFiles: new Map(), changesList: { replaceChildren() {} }, changesSummary: { textContent: '', dataset: {} }, changes: { hidden: true } };
   const record = (call: unknown) => runInNewContext(`${source.slice(start, end)}\nrecordFileChange(view, call);`, {
-    view, call, document: { createElement: () => ({ textContent: '' }) },
+    bindTranslatedText, view, call, document: { createElement: () => ({ textContent: '' }) },
   });
   record({ name: 'read', arguments: { path: 'a.ts' } });
   record({ name: 'shell', arguments: { command: 'touch b.ts' } });

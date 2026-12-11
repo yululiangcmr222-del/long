@@ -1,3 +1,4 @@
+import { bindTranslatedText } from '../examples/web/tool-locale.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,10 +7,10 @@ const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 
 
 test('tool parameter updates preserve folded traces and unchanged text nodes', () => {
   const block = source.slice(source.indexOf("    case 'tool-call-delta': {", source.indexOf('function handleEvent(')), source.indexOf("    case 'tool-call': {", source.indexOf('function handleEvent(')));
-  const apply = new Function('view', 'event', 'document', `switch(event.type) { ${block} }`);
+  const apply = new Function('bindTranslatedText', 'view', 'event', 'document', `switch(event.type) { ${block} }`).bind(null, bindTranslatedText);
   let writes = 0;
   const document = { createElement: () => ({ className: '', text: '', get textContent() { return this.text; }, set textContent(value: string) { writes++; this.text = value; } }) };
-  const view = { preparingTools: new Map(), tools: { append() {} }, trace: { hidden: true, open: false }, toolCards: new Map(), traceSummary: { textContent: '' } };
+  const view = { preparingTools: new Map(), tools: { append() {} }, trace: { hidden: true, open: false }, toolCards: new Map(), traceSummary: { textContent: '', dataset: {} } };
   apply(view, { type: 'tool-call-delta', index: 0, name: 'edit' }, document);
   assert.equal(view.trace.open, true);
   view.trace.open = false;
@@ -46,10 +47,10 @@ test('complete tool calls without deltas open once and preserve folded or histor
 
 test('preparing another tool preserves the existing trace summary', () => {
   const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
-  const update = source.match(/if \(view\.toolCards\.size === 0\) view\.traceSummary\.textContent = '准备工具调用';/)?.[0];
+  const update = source.match(/if \(view\.toolCards\.size === 0\) bindTranslatedText\(view\.traceSummary, 'tools.preparing'\);/)?.[0];
   assert.ok(update);
-  const apply = new Function('view', update);
-  const view = { toolCards: new Map(), traceSummary: { textContent: '' } };
+  const apply = new Function('bindTranslatedText', 'view', update).bind(null, bindTranslatedText);
+  const view = { toolCards: new Map(), traceSummary: { textContent: '', dataset: {} } };
   apply(view);
   assert.equal(view.traceSummary.textContent, '准备工具调用');
   view.toolCards.set('first', {});

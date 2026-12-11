@@ -1,6 +1,10 @@
 import { settingsResource } from './settings.js';
 export default {
   ...settingsResource(0),
+  'tools.steps_other': '{{count}} 轮调用', 'tools.calls_other': '{{count}} 次工具调用', 'tools.failures_other': '{{count}} 次失败',
+  'tools.duration': '耗时 {{duration}}', 'tools.done': '完成', 'tools.error': '失败',
+  'tools.doneTimed': '完成 · {{duration}}', 'tools.errorTimed': '失败 · {{duration}}',
+  'tools.noResult': '未收到结果', 'tools.preparing': '准备工具调用', 'tools.changed_other': '文件修改 · {{count}} 项',
   'nav.noDirectories': '没有匹配的目录',
   'runtime.restricted': '受限工作区', 'runtime.unrestricted': '⚠ 未隔离', 'runtime.offline': '服务未连接',
   'runtime.restrictedHint': '命令执行已禁用', 'runtime.unrestrictedHint': '本机执行，未启用沙箱隔离；命令与脚本以服务进程权限运行，可修改本机文件', 'runtime.offlineHint': '无法读取 /api/info',

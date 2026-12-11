@@ -20,6 +20,7 @@ let chatScroll;
 import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindSkillSettings } from './skill-settings.js';
 import { getLocale, setLocale, onLocaleChange, t } from './i18n.js';
+import { bindTranslatedText, refreshTranslatedText } from './tool-locale.js';
 import { bindTemplateLocale } from './static-locale.js';
 import { applyChatLocale, updateSendLabel } from './chat-locale.js';
 import { bindModelSettings } from './model-settings.js';
@@ -170,6 +171,7 @@ function renderRuntimeSafety() {
 function refreshLocale() {
   renderRuntimeSafety();
   translateTemplate(t);
+  refreshTranslatedText(document);
   languageSelect.value = getLocale();
   applyChatLocale(document, { getLocale, t }, state.busy);
   if (!state.sessionId && !state.loadingSession) dom.sessionTitle.textContent = t('nav.new');
@@ -2118,7 +2120,7 @@ function handleEvent(event, view) {
         view.tools.append(row);
         if (view.trace.hidden) view.trace.open = true;
         view.trace.hidden = false;
-        if (view.toolCards.size === 0) view.traceSummary.textContent = '准备工具调用';
+        if (view.toolCards.size === 0) bindTranslatedText(view.traceSummary, 'tools.preparing');
       }
       if (event.name) entry.name = event.name;
       const label = `${entry.name || '工具'} 正在生成参数…`;
@@ -2157,12 +2159,7 @@ function paintToolTrace(view, durationMs = view.toolTraceDuration) {
   if (view.toolCards.size === 0) return;
   view.trace.hidden = false;
   const failed = [...view.toolCards.values()].filter(({ status }) => status.dataset.state === 'error').length;
-  view.traceSummary.textContent = [
-    view.steps ? `${view.steps} 轮调用` : '',
-    view.toolCards.size ? `${view.toolCards.size} 次工具调用` : '',
-    failed ? `${failed} 次失败` : '',
-    typeof durationMs === 'number' ? `耗时 ${formatDuration(durationMs)}` : '',
-  ].filter(Boolean).join(' · ');
+  bindTranslatedText(view.traceSummary, 'tools.trace', { steps: view.steps, tools: view.toolCards.size, failed, duration: typeof durationMs === 'number' ? formatDuration(durationMs) : '' });
 }
 
 function addToolCard(view, call) {
@@ -2209,9 +2206,7 @@ function addToolCard(view, call) {
 function updateToolCard(entry, result) {
   entry.status.removeAttribute('title');
   entry.status.dataset.state = result.isError ? 'error' : 'ok';
-  entry.status.textContent = result.isError
-    ? `失败${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`
-    : `完成${result.durationMs ? ` · ${formatDuration(result.durationMs)}` : ''}`;
+  bindTranslatedText(entry.status, `tools.${result.isError ? 'error' : 'done'}${result.durationMs ? 'Timed' : ''}`, { duration: formatDuration(result.durationMs || 0) });
   entry.output.hidden = false;
   const content = String(result.content ?? '');
   const diff = !result.isError && entry.call.name === 'edit' ? renderEditDiff(content) : null;
@@ -2238,7 +2233,7 @@ function recordFileChange(view, call) {
     item.textContent = text;
     return item;
   }));
-  view.changesSummary.textContent = `文件修改 · ${view.changedFiles.size} 项`;
+  bindTranslatedText(view.changesSummary, 'tools.changed', { count: view.changedFiles.size });
   view.changes.hidden = false;
 }
 
@@ -2248,7 +2243,7 @@ function settleToolCards(view) {
     if (status.dataset.state === 'pending') {
       status.removeAttribute('title');
       status.dataset.state = 'missing';
-      status.textContent = '未收到结果';
+      bindTranslatedText(status, 'tools.noResult');
     }
   }
   paintToolTrace(view);

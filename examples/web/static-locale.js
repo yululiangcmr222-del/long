@@ -1,22 +1,17 @@
-import zh from './locales/zh-CN.js';
-
-// Capture only original template text, before user data or conversation history is rendered.
+// Explicit template keys; never scan conversation text or user input.
 export function bindTemplateLocale(root) {
-  const keys = new Map(Object.entries(zh).map(([key, value]) => [value, key]));
   const bindings = [];
-  for (const el of root.querySelectorAll('*')) {
-    for (const attr of ['aria-label', 'placeholder', 'title', 'alt']) {
-      const value = el.getAttribute(attr);
-      if (keys.has(value)) bindings.push({ read: () => el.getAttribute(attr), write: v => el.setAttribute(attr,v), key: keys.get(value), value });
+  for (const el of root.querySelectorAll('[data-i18n], [data-i18n-title], [data-i18n-label], [data-i18n-placeholder], [data-i18n-alt]')) {
+    for (const [marker, attr] of [['title','title'], ['label','aria-label'], ['placeholder','placeholder'], ['alt','alt']]) {
+      const key = el.getAttribute(`data-i18n-${marker}`);
+      if (key) bindings.push({ read: () => el.getAttribute(attr), write: v => el.setAttribute(attr,v), key, value: el.getAttribute(attr) });
     }
-    for (const text of el.childNodes) {
-      if (text.nodeType !== 3) continue;
-      const value = text.nodeValue;
-      if (keys.has(value.trim())) bindings.push({ read: () => text.nodeValue, write: v => { text.nodeValue = v; }, key: keys.get(value.trim()), value, suffix: value.match(/\s*$/)[0] });
-    }
+    const key = el.getAttribute('data-i18n');
+    const text = [...el.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+    if (key && text) bindings.push({ read: () => text.nodeValue, write: v => { text.nodeValue = v; }, key, value: text.nodeValue });
   }
   return t => { for (const b of bindings) {
-    if (b.read() !== b.value) continue; // Dynamic labels belong to their renderer.
-    b.value = t(b.key) + (b.suffix || ''); b.write(b.value);
+    if (b.read() !== b.value) continue;
+    b.value = t(b.key); b.write(b.value);
   } };
 }

@@ -1,6 +1,13 @@
 import { settingsResource } from './settings.js';
 export default {
   ...settingsResource(1),
+  'tools.steps_one': '{{count}} model call', 'tools.steps_other': '{{count}} model calls',
+  'tools.calls_one': '{{count}} tool call', 'tools.calls_other': '{{count}} tool calls',
+  'tools.failures_one': '{{count}} failure', 'tools.failures_other': '{{count}} failures',
+  'tools.duration': 'Duration {{duration}}', 'tools.done': 'Completed', 'tools.error': 'Failed',
+  'tools.doneTimed': 'Completed · {{duration}}', 'tools.errorTimed': 'Failed · {{duration}}',
+  'tools.noResult': 'No result received', 'tools.preparing': 'Preparing tool call',
+  'tools.changed_one': 'File changes · {{count}} file', 'tools.changed_other': 'File changes · {{count}} files',
   'nav.noDirectories': 'No matching folders',
   'runtime.restricted': 'Restricted workspace', 'runtime.unrestricted': '⚠ Not sandboxed', 'runtime.offline': 'Service disconnected',
   'runtime.restrictedHint': 'Command execution is disabled', 'runtime.unrestrictedHint': 'Not sandboxed. Commands and scripts run with the server’s permissions and can modify local files.', 'runtime.offlineHint': 'Unable to read /api/info',

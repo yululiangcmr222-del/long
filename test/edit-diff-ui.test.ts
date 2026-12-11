@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { bindTranslatedText } from '../examples/web/tool-locale.js';
 import { runInNewContext } from 'node:vm';
 import { renderEditDiff } from '../examples/web/edit-diff.js';
 
@@ -50,7 +51,7 @@ test('shared tool-result renderer replaces successful edit JSON and retains fail
   const block = source.slice(source.indexOf('function updateToolCard('), source.indexOf('function recordFileChange('));
   const makeEntry = (name = 'edit') => ({ status: { dataset: {}, removeAttribute() {}, textContent: '' }, output: { hidden: true, textContent: '', replaceChildren(...nodes: unknown[]) { this.nodes = nodes; }, nodes: [] as unknown[] }, args: { hidden: false }, call: { name }, view: {} });
   const diff = {};
-  const context = { renderEditDiff: (content: string) => content === payload ? diff : null, document: { createElement: (tag: string) => new Element(tag) }, recordFileChange() {} };
+  const context = { bindTranslatedText, formatDuration: () => '', renderEditDiff: (content: string) => content === payload ? diff : null, document: { createElement: (tag: string) => new Element(tag) }, recordFileChange() {} };
   for (const [name, isError, content, expected] of [['edit', false, payload, true], ['edit', true, payload, false], ['bash', false, payload, false], ['edit', false, '{}', false]] as const) {
     const entry = makeEntry(name);
     runInNewContext(`${block}; updateToolCard(entry, result);`, { ...context, entry, result: { isError, content } });
