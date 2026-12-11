@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 export function summarizeSession(messages, runs) {
   const counts = { user: 0, assistant: 0, toolCalls: 0, toolResults: 0, total: 0 };
   for (const message of messages) {
@@ -29,7 +30,7 @@ export function describeContextBudget(budget) {
   return {
     inputPercent: window ? 100 * input / window : null,
     budgetPercent,
-    status: budgetPercent === null ? '窗口未知' : budgetPercent >= 85 ? '已达预警阈值' : '未达预警阈值',
+    status: t(budgetPercent === null ? 'overview.unknown' : budgetPercent >= 85 ? 'overview.high' : 'overview.normal'),
     high: budgetPercent !== null && budgetPercent >= 85,
   };
 }

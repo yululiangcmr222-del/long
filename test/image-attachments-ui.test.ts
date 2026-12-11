@@ -1,3 +1,4 @@
+import { t } from '../examples/web/i18n.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ function setup() {
       replaceChildren() { this.children = []; }, setAttribute() {} };
   }
   const readers: any[] = [];
-  const context = vm.createContext({
+  const context = vm.createContext({ t,
     document: { createElement: element, getElementById(id: string) {
       if (!elements.has(id)) elements.set(id, element());
       return elements.get(id);

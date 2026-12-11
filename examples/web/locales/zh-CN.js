@@ -1,8 +1,12 @@
+import { feedbackResource } from './feedback.js';
+import { overviewResource } from './overview.js';
 import { activityResource } from './activity.js';
 import { settingsResource } from './settings.js';
 export default {
   ...settingsResource(0),
   ...activityResource(0),
+  ...overviewResource(0),
+  ...feedbackResource(0),
   'tools.steps_other': '{{count}} 轮调用', 'tools.calls_other': '{{count}} 次工具调用', 'tools.failures_other': '{{count}} 次失败',
   'tools.duration': '耗时 {{duration}}', 'tools.done': '完成', 'tools.error': '失败',
   'tools.doneTimed': '完成 · {{duration}}', 'tools.errorTimed': '失败 · {{duration}}',

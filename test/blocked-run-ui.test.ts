@@ -1,3 +1,4 @@
+import { t } from '../examples/web/i18n.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ test('unknown outcome requires confirmation; save failure only retries persisten
   const requests: any[] = [];
   const notices: string[] = [];
   let buttons = 0;
-  const context = vm.createContext({
+  const context = vm.createContext({ t,
     state: { busy: false, sessionId: 's' },
     appendSystemNotice: () => ({ article: { append() { buttons++; } } }),
     showNotice: (_: unknown, text: string) => notices.push(text),

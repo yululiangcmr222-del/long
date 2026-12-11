@@ -143,7 +143,7 @@ async function browseFolder(path) {
     if (request !== folderState.request) return;
     list.replaceChildren();
     error.textContent = err.message === 'Not found.'
-      ? '目录浏览接口尚未启用，请重启 Long 服务（npm run chat）后重试。'
+      ? t('feedback.browseUnavailable')
       : err.message;
   } finally {
     if (request === folderState.request) folderState.loading = false;
@@ -190,10 +190,10 @@ async function init() {
     await loadInfo();
     if (state.sessionId) {
       if (state.models.includes(previous)) dom.modelSelect.value = previous;
-      else dom.modelSelect.add(new Option(`${previous}（已移除，请切换）`, previous, true, true));
+      else dom.modelSelect.add(new Option(t('feedback.modelRemoved', { model: previous }), previous, true, true));
     }
     void refreshContextBudget();
-    showStatus('模型配置已保存');
+    setStatusKey('feedback.saved');
   } });
   resizeInput();
   dom.send.disabled = true;
@@ -272,7 +272,7 @@ async function loadWorkspaces() {
     const chosen = workspaces.find((workspace) => workspace.id === saved) ?? workspaces[0];
     if (chosen !== undefined) await switchWorkspace(chosen.id, { restore: true });
   } catch (error) {
-    showStatus(`工作区加载失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t('feedback.loadWorkspace'), error: error.message }), true);
   }
 }
 
@@ -343,7 +343,7 @@ async function addWorkspace(path) {
     setSidebarOpen(false);
     await switchWorkspace(workspace.id);
   } catch (error) {
-    document.getElementById('folder-error').textContent = `添加失败：${error.message}`;
+    document.getElementById('folder-error').textContent = t('feedback.failed', { action: t('feedback.add'), error: error.message });
   }
 }
 
@@ -355,15 +355,15 @@ async function removeWorkspace(workspaceId) {
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
   if (workspace === undefined) return;
   if (isLastAvailableWorkspace()) {
-    showStatus('至少保留一个工作区。', true);
+    showStatus(t('feedback.keepWorkspace'), true);
     return;
   }
-  if (!window.confirm(`移除工作区「${workspace.name}」？会话文件不会删除，只是从列表里去掉。`)) return;
+  if (!window.confirm(t('feedback.removeWorkspace', { name: workspace.name }))) return;
 
   try {
     await api(`/api/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'DELETE' });
   } catch (error) {
-    showStatus(`移除失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t('feedback.remove'), error: error.message }), true);
     return;
   }
 
@@ -371,13 +371,13 @@ async function removeWorkspace(workspaceId) {
   state.sessionGroups.delete(workspace.id);
   if (state.workspaceId === workspace.id) await switchWorkspace(state.workspaces[0].id);
   else renderSessionList();
-  showStatus('已移除工作区');
+  setStatusKey('feedback.removed');
 }
 
 let modelRequest = 0;
 async function changeModel(model) {
   if (state.sessionId === null) {
-    showStatus(`新会话将使用 ${model}`);
+    showStatus(t('feedback.nextModel', { model }));
     return;
   }
   const sessionId = state.sessionId;
@@ -396,10 +396,10 @@ async function changeModel(model) {
     if (index !== -1) state.sessions[index] = session;
     renderSessionList();
     void refreshContextBudget();
-    showStatus(`模型已切换为 ${model}`);
+    showStatus(t('feedback.switchedModel', { model }));
   } catch (error) {
     if (!isCurrent()) return;
-    showStatus(`切换失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t('feedback.switch'), error: error.message }), true);
     dom.modelSelect.value = previous;
   } finally {
     if (isCurrent()) dom.modelSelect.disabled = state.busy;
@@ -426,18 +426,18 @@ async function loadSessions() {
       clearConversation();
     }
   } catch (error) {
-    showStatus(`会话加载失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t('feedback.loadChat'), error: error.message }), true);
   }
 }
 
 function newSession(workspaceId, carryDraft = false) {
   if (state.creatingSession) return;
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
-  if (!workspace || workspace.unavailable) { showStatus('请选择可用的工作区。', true); return; }
+  if (!workspace || workspace.unavailable) { showStatus(t('feedback.available'), true); return; }
   const carry = carryDraft && !state.sessionId && (dom.input.value || pendingImages.length);
   if (carry && workspaceId !== state.workspaceId && composerDrafts.has(`new:${workspaceId}`) &&
-      !confirm('目标工作区已有未发送草稿。用当前草稿替换它？取消将保留两份草稿并留在当前工作区。')) return;
-  if (carryDraft && readingImages) { showStatus('请等待附件读取完成再切换。',true); return; }
+      !confirm(t('feedback.draft'))) return;
+  if (carryDraft && readingImages) { showStatus(t('feedback.waitAttachments'),true); return; }
   leaveCurrentView();
   if (carry) { composerDrafts.delete(composerKey); composerKey = `new:${workspaceId}`; }
   else clearAttachments();
@@ -471,16 +471,19 @@ async function createSession() {
   return session;
 }
 
+let overviewData = null;
+onLocaleChange(() => renderSessionOverview(overviewData));
 function renderSessionOverview(data) {
+  overviewData = data;
   const button = dom.contextBudget;
   const panel = dom.sessionOverview;
   if (!button || !panel) return;
   delete button.dataset.level;
   button.disabled = !data;
-  button.title = data ? '展开或收起会话信息' : '';
+  button.title = data ? t('overview.toggle') : '';
   panel.replaceChildren();
   if (!data) {
-    button.setAttribute('aria-label', '会话信息');
+    button.setAttribute('aria-label', t('overview.title'));
     button.setAttribute('aria-expanded', 'false');
     panel.hidden = true;
     return;
@@ -492,11 +495,11 @@ function renderSessionOverview(data) {
   const percent = (value) => value == null ? '—' : `${value.toLocaleString(getLocale(), { maximumFractionDigits: 1 })}%`;
   const { counts, usage } = summarizeSession(data.messages ?? [], data.runs ?? []);
   button.setAttribute('aria-label', !budget || estimate.inputPercent === null
-    ? '会话信息'
-    : `上下文 ${percent(estimate.inputPercent)}${estimate.high ? ' · 预警' : ''}`);
+    ? t('overview.title')
+    : t('overview.percentage', { percent: percent(estimate.inputPercent), warning: estimate.high ? t('overview.warningSuffix') : '' }));
   button.title = budget
-    ? `估算输入 ${format(budget.estimatedInputTokens)} Token · 上下文窗口 ${format(budget.contextWindow)}${budget.contextWindowSource === 'default' ? '（默认估算）' : ''}；点击查看会话信息`
-    : '点击查看会话信息';
+    ? t('overview.hint', { input: format(budget.estimatedInputTokens), window: format(budget.contextWindow), default: budget.contextWindowSource === 'default' ? t('overview.default') : '' })
+    : t('overview.open');
   if (estimate?.high) button.dataset.level = 'high';
 
   function group(title, rows) {
@@ -515,23 +518,24 @@ function renderSessionOverview(data) {
     panel.append(section);
   }
 
-  group('当前上下文', [
-    ['输入估算', format(budget?.estimatedInputTokens)], ['窗口上限', `${format(budget?.contextWindow)}${budget?.contextWindowSource === 'default' ? '（默认 128K，非检测值）' : ''}`],
-    ['输入占比', percent(estimate?.inputPercent)], ['输出预留', format(budget?.reservedOutputTokens)],
-    ['含预留占比', percent(estimate?.budgetPercent)], ['85% 预警', estimate?.status ?? '暂无法判断'],
+  const label = key => t(`overview.${key}`);
+  group(label('context'), [
+    [label('estimate'), format(budget?.estimatedInputTokens)], [label('window'), `${format(budget?.contextWindow)}${budget?.contextWindowSource === 'default' ? label('defaultWindow') : ''}`],
+    [label('inputPercent'), percent(estimate?.inputPercent)], [label('reserve'), format(budget?.reservedOutputTokens)],
+    [label('totalPercent'), percent(estimate?.budgetPercent)], [label('warning'), estimate?.status ?? label('unavailable')],
   ]);
   const hasUsage = (data.runs?.length ?? 0) > 0;
-  group('累计 Token', [
-    ['输入', hasUsage ? format(usage.input) : '—'], ['输出', hasUsage ? format(usage.output) : '—'],
-    ['缓存读取（已上报）', format(usage.cacheRead)], ['总计（缓存不重复加）', hasUsage ? format(usage.total) : '—'],
+  group(label('tokens'), [
+    [label('input'), hasUsage ? format(usage.input) : '—'], [label('output'), hasUsage ? format(usage.output) : '—'],
+    [label('cache'), format(usage.cacheRead)], [label('total'), hasUsage ? format(usage.total) : '—'],
   ]);
-  group('消息', [
-    ['用户', format(counts.user)], ['助手', format(counts.assistant)],
-    ['工具调用', format(counts.toolCalls)], ['工具结果', format(counts.toolResults)], ['消息总数', format(counts.total)],
+  group(label('messages'), [
+    [label('user'), format(counts.user)], [label('assistant'), format(counts.assistant)],
+    [label('calls'), format(counts.toolCalls)], [label('results'), format(counts.toolResults)], [label('count'), format(counts.total)],
   ]);
-  group('会话信息', [
-    ['会话 ID', data.session.id], ['项目目录', data.workspace?.path ?? '—'],
-    ['当前模型', data.session.model ?? state.defaultModel],
+  group(label('title'), [
+    [label('id'), data.session.id], [label('path'), data.workspace?.path ?? '—'],
+    [label('model'), data.session.model ?? state.defaultModel],
   ]);
 }
 
@@ -565,11 +569,11 @@ async function openSession(sessionId, options = {}) {
   state.sessionId = sessionId;
   restoreComposerDraft();
   const selected = state.sessions.find((session) => session.id === sessionId);
-  dom.sessionTitle.textContent = selected?.title ?? '加载会话…';
+  dom.sessionTitle.textContent = selected?.title ?? t('feedback.loadingChat');
   if (options.quiet !== true) setSidebarOpen(false);
   state.loadingSession = true;
   setBusy(true);
-  showStatus('正在加载会话…');
+  setStatusKey('feedback.loading');
   state.sessionSyncFailed = false;
   const cached = options.quiet === true ? null : getSessionView(sessionId);
   if (cached) renderHistory(cached.messages, cached.runs, cached.model);
@@ -587,7 +591,7 @@ async function openSession(sessionId, options = {}) {
     if (!state.models.includes(selectedModel)) {
       const matches = state.modelCatalog.filter((m) => m.id === selectedModel);
       if (matches.length === 1) selectedModel = matches[0].key;
-      else dom.modelSelect.add(new Option(`${selectedModel}（不可用，请切换）`, selectedModel));
+      else dom.modelSelect.add(new Option(t('feedback.modelUnavailable', { model: selectedModel }), selectedModel));
     }
     dom.modelSelect.value = selectedModel;
     dom.thinkingSelect.value = data.session.thinking ?? 'default';
@@ -605,7 +609,7 @@ async function openSession(sessionId, options = {}) {
       state.sessionId = null;
       clearConversation();
       setBusy(false);
-      showStatus(`打开会话失败：${error.message}`, true);
+      showStatus(t('feedback.failed', { action: t('feedback.openChat'), error: error.message }), true);
     }
   }
 }
@@ -615,25 +619,25 @@ function showBlockedRun(sessionId, blockedRun) {
   const view = appendSystemNotice();
   const unknown = blockedRun.reason === 'outcome-unknown';
   showNotice(view, (unknown
-    ? '工具中断或上次运行未正常收尾，执行结果不确定。请先检查相关进程是否停止、文件或外部操作是否已生效；不要直接重跑旧命令。'
-    : '会话保存失败，结果可能未可靠保存。修复存储问题后可仅重试保存，不会重跑工具；若恢复快照也未写入，需保留数据目录并人工核查。') + (blockedRun.toolHint ? ` 最近工具记录：${blockedRun.toolHint}` : ''), true);
+    ? t('feedback.reviewWarning')
+    : t('feedback.saveWarning')) + (blockedRun.toolHint ? t('feedback.lastTool', { hint: blockedRun.toolHint }) : ''), true);
   const action = blockedRun.recoveryAction;
   if (action !== 'acknowledge' && action !== 'retry-save') return;
   const review = action === 'acknowledge';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'button ghost';
-  button.textContent = review ? '已人工核查，允许继续' : '仅重试保存';
+  button.textContent = t(review ? 'feedback.reviewed' : 'feedback.retrySave');
   button.addEventListener('click', async () => {
-    if (state.busy || state.sessionId !== sessionId || !confirm(review ? '确认已检查相关进程和副作用，可以安全继续？此操作不会重跑旧命令，也不能撤销已发生的操作。' : '仅重试保存当前结果，不重新执行工具？')) return;
+    if (state.busy || state.sessionId !== sessionId || !confirm(t(review ? 'feedback.confirmReview' : 'feedback.confirmSave'))) return;
     button.disabled = true;
     try {
       await api(`/api/runs/${action}`,  { method: 'POST', body: JSON.stringify({ sessionId, runId: blockedRun.runId, confirmed: true }) });
       await openSession(sessionId, { quiet: true });
-      showStatus(review ? '保护已解除；旧命令不会自动重跑。' : '保存已重试，请查看当前会话保护状态。');
+      showStatus(t(review ? 'feedback.unlocked' : 'feedback.retried'));
     } catch (error) {
       button.disabled = false;
-      showStatus(`解除失败：${error.message}`, true);
+      showStatus(t('feedback.failed', { action: t('feedback.unlock'), error: error.message }), true);
     }
   });
   view.article.append(button);
@@ -689,15 +693,15 @@ async function observeRunningSession(sessionId, initialData = null) {
       }
       if (preview?.truncated && !previewTruncated && previewView) {
         previewTruncated = true;
-        showNotice(previewView, '本轮预览已达到大小上限，完整结果将在任务结束后显示。');
+        showNotice(previewView, t('feedback.previewLimit'));
       }
-      showStatus(data.activeRun.cancelling ? '正在停止…' : '任务运行中，正在同步输出…');
+      setStatusKey(data.activeRun.cancelling ? 'feedback.stopping' : 'feedback.syncing');
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } catch (error) {
     if (isCurrent()) {
       state.sessionSyncFailed = true;
-      showNotice(appendSystemNotice(), `无法获取运行状态：${error.message}。任务可能仍在后台运行，请重新打开会话。`, true);
+      showNotice(appendSystemNotice(), t('feedback.runState', { error: error.message }), true);
     }
   } finally {
     if (previewView) stopElapsed(previewView);
@@ -725,20 +729,20 @@ async function setSessionArchived(sessionId, archived) {
     if (index !== -1) sessions[index] = { ...sessions[index], ...session, archivedAt: session.archivedAt };
     if (state.sessionId === sessionId) setArchivedView(Boolean(session.archivedAt));
     renderSessionList();
-    showStatus(archived ? '会话已归档，仍可查看历史。' : '会话已恢复。');
+    setStatusKey(archived ? 'feedback.archived' : 'feedback.restored');
     void refreshSessions();
   } catch (error) {
-    showStatus(`${archived ? '归档' : '恢复'}失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t(archived ? 'settings.archive' : 'settings.restore'), error: error.message }), true);
   }
 }
 
 async function deleteSession(sessionId) {
   if (state.busy) return;
-  if (!window.confirm('删除这个会话？此操作无法撤销。')) return;
+  if (!window.confirm(t('feedback.deleteChat'))) return;
   try {
     await api(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   } catch (error) {
-    showStatus(`删除失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t('feedback.delete'), error: error.message }), true);
     return;
   }
   deleteSessionView(sessionId);
@@ -788,7 +792,7 @@ function renderHomeWorkspace() {
 
 async function manageWorktrees(workspace, selecting = false) {
   if (selecting && state.sessionId) return;
-  if (state.creatingSession || readingImages) { showStatus('请等待当前操作完成。',true); return; }
+  if (state.creatingSession || readingImages) { showStatus(t('feedback.wait'),true); return; }
   const dialog = document.getElementById('worktree-dialog');
   const endpoint = `/api/worktrees?workspaceId=${encodeURIComponent(workspace.id)}`;
   const errorBox = document.getElementById('worktree-feedback');
@@ -799,8 +803,8 @@ async function manageWorktrees(workspace, selecting = false) {
   const isCurrent = () => dialog.open && dialog.oncancel === cancel;
   form.onsubmit = null;
   search.oninput = null;
-  errorBox.textContent = '正在加载…'; search.value = ''; form.reset();
-  document.getElementById('worktree-title').textContent = selecting ? '选择 Git 工作区' : '管理 Git 工作区';
+  errorBox.textContent = t('feedback.loadingTrees'); search.value = ''; form.reset();
+  document.getElementById('worktree-title').textContent = t(selecting ? 'feedback.selectTree' : 'feedback.manageTrees');
   document.getElementById('worktree-options').replaceChildren();
   for (const control of form.elements) control.disabled = true;
   if (!dialog.open) dialog.showModal();
@@ -812,12 +816,12 @@ async function manageWorktrees(workspace, selecting = false) {
     const perform = async body => {
       if (!isCurrent() || pending || (selecting && state.sessionId)) return;
       pending = true;
-      errorBox.textContent = '正在处理，请稍候…';
+      errorBox.textContent = t('feedback.processing');
       for (const control of dialog.querySelectorAll('button,input')) control.disabled = true;
       try {
         let result;
         try { result = await post(body); } catch (error) {
-          if (!isCurrent() || body.action !== 'remove' || !/contains modified or untracked files|is dirty|containing submodules|包含被 Git 忽略的本地文件/i.test(error.message) || !confirm(`强制移除 ${body.path}？未提交、未跟踪和被 Git 忽略的文件（如 .env）可能永久丢失。`)) throw error;
+          if (!isCurrent() || body.action !== 'remove' || !/contains modified or untracked files|is dirty|containing submodules|包含被 Git 忽略的本地文件/i.test(error.message) || !confirm(t('feedback.forceTree', { path: body.path }))) throw error;
           result = await post({...body,force:true});
         }
         if (!isCurrent()) return;
@@ -832,13 +836,13 @@ async function manageWorktrees(workspace, selecting = false) {
         if (!isCurrent()) return;
         if (!workspaces.some(w => w.id === workspace.id && !w.unavailable)) {
           dialog.close();
-          showStatus('工作区已移除，分支和历史保留。');
+          setStatusKey('feedback.treeRemoved');
           return;
         }
         ({trees} = await api(endpoint));
         if (!isCurrent()) return;
         form.reset(); render();
-        errorBox.textContent = body.action === 'remove' ? '工作区已移除，分支和历史保留。' : '操作完成。';
+        errorBox.textContent = t(body.action === 'remove' ? 'feedback.treeRemoved' : 'feedback.done');
       } catch (error) { if (isCurrent()) errorBox.textContent = error.message; }
       finally {
         pending = false;
@@ -854,24 +858,24 @@ async function manageWorktrees(workspace, selecting = false) {
     list.replaceChildren(...matches.map(tree => {
       const row=document.createElement('div'); row.className='worktree-row';
       const info=document.createElement('div'); info.className='worktree-info';
-      const branch=document.createElement('strong'); branch.textContent=tree.branch ?? '分离 HEAD';
+      const branch=document.createElement('strong'); branch.textContent=tree.branch ?? t('feedback.detached');
       const status=document.createElement('span'); status.className='worktree-status';
       const current=state.workspaces.find(w=>w.id===state.workspaceId)?.path===tree.path;
-      status.textContent=[current && '当前',tree.main && '主工作区',tree.locked && '已锁定', !tree.checkoutId && '无法确认工作树身份'].filter(Boolean).join(' · ');
+      status.textContent=[current && t('feedback.current'),tree.main && t('feedback.main'),tree.locked && t('feedback.locked'), !tree.checkoutId && t('feedback.unknownTree')].filter(Boolean).join(' · ');
       const path=document.createElement('span'); path.className='worktree-path'; path.textContent=tree.path; path.title=tree.path;
       info.append(branch,status,path); row.append(info);
       if (selecting && tree.checkoutId) {
-        const select=document.createElement('button'); select.className='button'; select.textContent=current ? '使用当前' : '选择';
-        select.setAttribute('aria-label',`选择 ${tree.branch ?? tree.path}`);
+        const select=document.createElement('button'); select.className='button'; select.textContent=t(current ? 'feedback.useCurrent' : 'feedback.select');
+        select.setAttribute('aria-label',t('feedback.selectNamed', { name: tree.branch ?? tree.path }));
         select.onclick=()=>void perform({action:'select',path:tree.path,checkoutId:tree.checkoutId}); row.append(select);
       }
       if (!selecting && !tree.main && !tree.locked && tree.checkoutId) {
-        const remove=document.createElement('button'); remove.className='button worktree-remove'; remove.textContent='移除'; remove.setAttribute('aria-label',`移除 ${tree.branch ?? tree.path}`);
-        remove.onclick=()=>{ if(confirm(`移除工作目录 ${tree.path}？分支和对话保留。`)) void perform({action:'remove',path:tree.path,checkoutId:tree.checkoutId}); }; row.append(remove);
+        const remove=document.createElement('button'); remove.className='button worktree-remove'; remove.textContent=t('settings.remove'); remove.setAttribute('aria-label',t('feedback.removeNamed', { name: tree.branch ?? tree.path }));
+        remove.onclick=()=>{ if(confirm(t('feedback.removeTree', { path: tree.path }))) void perform({action:'remove',path:tree.path,checkoutId:tree.checkoutId}); }; row.append(remove);
       }
       return row;
     }));
-    if (!matches.length) list.textContent='没有匹配的工作区';
+    if (!matches.length) list.textContent=t('feedback.noTrees');
     };
     search.oninput = render; render(); errorBox.textContent=''; search.focus();
     for (const control of form.elements) control.disabled = false;
@@ -966,7 +970,7 @@ function renderSessionList() {
     name.className = 'workspace-group-name';
     name.textContent = workspace.projectName ?? workspace.name;
     summary.append(name);
-    summary.title = `${workspace.path}\n${rows.length} 个会话`;
+    summary.title = t('feedback.workspaceChats', { path: workspace.path, count: rows.length });
     const list = document.createElement('ul');
     list.className = 'session-list';
     list.append(...rows);
@@ -1035,10 +1039,10 @@ async function generateTitle(session) {
       const unchanged = session.title === updated.title;
       session.title = updated.title;
       if (session.id === state.sessionId) dom.sessionTitle.textContent = updated.title;
-      showStatus(unchanged ? '模型生成的标题与原名相同。' : '标题已更新。');
+      setStatusKey(unchanged ? 'feedback.sameTitle' : 'feedback.titleUpdated');
     }
   } catch (error) {
-    showStatus(`生成标题失败：${error.message}`, true);
+    showStatus(t('feedback.failed', { action: t('feedback.generateTitle'), error: error.message }), true);
   } finally {
     session.generatingTitle = false;
     await refreshSessions();
@@ -1049,7 +1053,7 @@ function beginRename(session, titleElement) {
   if (state.busy || !titleElement.isConnected) return;
   const input = document.createElement('input');
   input.className = 'session-main session-rename';
-  input.setAttribute('aria-label', '会话名称');
+  input.setAttribute('aria-label', t('feedback.chatName'));
   input.value = session.title;
   // Replace the button so editing cannot activate its open-session handler.
   titleElement.closest('.session-main').replaceWith(input);
@@ -1072,7 +1076,7 @@ function beginRename(session, titleElement) {
           session.title = updated.title;
           if (session.id === state.sessionId) dom.sessionTitle.textContent = updated.title;
         } catch (error) {
-          showStatus(`重命名失败：${error.message}`, true);
+          showStatus(t('feedback.failed', { action: t('feedback.rename'), error: error.message }), true);
         }
       }
     }
@@ -1206,9 +1210,9 @@ function bindEvents() {
           method: 'POST',
           body: JSON.stringify({ sessionId, runId: data.activeRun.runId }),
         });
-        if (request === state.sessionRequest) showStatus('正在停止，等待执行清理…');
+        if (request === state.sessionRequest) setStatusKey('feedback.stoppingCleanup');
       } catch (error) {
-        if (request === state.sessionRequest) showStatus(`停止失败：${error.message}`, true);
+        if (request === state.sessionRequest) showStatus(t('feedback.failed', { action: t('feedback.stop'), error: error.message }), true);
       }
     })();
   });
@@ -1219,7 +1223,7 @@ function bindEvents() {
       const { session } = await api(`/api/sessions/${encodeURIComponent(state.sessionId)}`, { method: 'PATCH', body: JSON.stringify({ thinking: dom.thinkingSelect.value }) });
       const index = state.sessions.findIndex((s) => s.id === session.id);
       if (index !== -1) state.sessions[index] = session;
-      showStatus('推理强度已保存（接口必须支持 reasoning_effort）');
+      setStatusKey('feedback.effortSaved');
     } catch (error) {
       dom.thinkingSelect.value = state.sessions.find((s) => s.id === state.sessionId)?.thinking ?? 'default';
       showStatus(error.message, true);
@@ -1328,15 +1332,15 @@ function renderImagePreviews() {
     button.type = 'button';
     button.textContent = '×';
     button.disabled = state.busy || readingImages;
-    button.title = '移除图片';
-    button.setAttribute('aria-label', '移除图片');
+    button.title = t('feedback.removeImage');
+    button.setAttribute('aria-label', button.title);
     const image = document.createElement('img');
     image.src = url;
-    image.alt = '待发送截图';
+    image.alt = t('feedback.pendingImage');
     const preview = document.createElement('button');
     preview.type = 'button';
     preview.className = 'message-image-button';
-    preview.setAttribute('aria-label', '放大查看待发送图片');
+    preview.setAttribute('aria-label', t('feedback.enlargePending'));
     preview.append(image);
     tile.append(preview, button);
     button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
@@ -1347,7 +1351,7 @@ function renderImagePreviews() {
 
 async function addFiles(files) {
   if (dom.input.readOnly || state.busy || readingImages || !state.workspaceId) return;
-  if (files.length > 4) { showStatus('一次最多选择 4 个文件。', true); return; }
+  if (files.length > 4) { showStatus(t('feedback.fileCount'), true); return; }
   const generation = attachmentGeneration;
   const workspaceId = state.workspaceId;
   for (const file of files) {
@@ -1356,19 +1360,19 @@ async function addFiles(files) {
     readingImages = true;
     renderImagePreviews();
     try {
-      if (!file.size || file.size > 20 * 1024 * 1024) throw new Error('文件必须在 20 MiB 以内且不能为空。');
-      showStatus(`上传中：${file.name}`);
+      if (!file.size || file.size > 20 * 1024 * 1024) throw new Error(t('feedback.fileSize'));
+      showStatus(t('feedback.uploading', { name: file.name }));
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(',')[1]);
-        reader.onerror = () => reject(new Error('文件读取失败。'));
+        reader.onerror = () => reject(new Error(t('feedback.fileRead')));
         reader.readAsDataURL(file);
       });
       const uploaded = await api('/api/uploads', { method: 'POST', body: JSON.stringify({ workspaceId, name: file.name, data }) });
       if (generation === attachmentGeneration && state.workspaceId === workspaceId) {
-        dom.input.value += `${dom.input.value ? '\n' : ''}附件：${uploaded.path}`;
+        dom.input.value += `${dom.input.value ? '\n' : ''}${t('feedback.attachment', { path: uploaded.path })}`;
         dom.input.dispatchEvent(new Event('input'));
-        showStatus(`已上传：${file.name}`);
+        showStatus(t('feedback.uploaded', { name: file.name }));
       }
     } catch (error) { showStatus(error.message, true); }
     finally { readingImages = false; renderImagePreviews(); }
@@ -1382,15 +1386,15 @@ async function addImages(files) {
   renderImagePreviews();
   try {
     const added = [];
-    if (pendingImages.length + files.length > 4) throw new Error('最多发送 4 张图片。');
+    if (pendingImages.length + files.length > 4) throw new Error(t('feedback.imageCount'));
     for (const file of files) {
       if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
-        throw new Error('请选择不超过 5 MiB 的 PNG/JPEG/WebP/GIF 图片。');
+        throw new Error(t('feedback.imageSize'));
       }
       added.push(await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error('图片读取失败。'));
+        reader.onerror = () => reject(new Error(t('feedback.imageRead')));
         reader.readAsDataURL(file);
       }));
     }
@@ -1431,14 +1435,14 @@ async function sendSteering(content) {
   const item = { content };
   try {
     const runId = state.activeRunId;
-    if (!runId) throw new Error('正在连接任务，请稍后补充。');
+    if (!runId) throw new Error(t('feedback.connecting'));
     steeringQueue.push(item);
     renderSteeringQueue();
     await api('/api/runs/steer', { method: 'POST', body: JSON.stringify({ sessionId, runId, content }) });
     if (request !== state.sessionRequest) return;
     if (dom.input.value.trim() === content) dom.input.value = '';
     resizeInput();
-    showStatus('补充已排队，下一步生效。');
+    setStatusKey('feedback.queued');
   } catch (error) {
     if (request === state.sessionRequest) {
       steeringQueue = steeringQueue.filter(entry => entry !== item);
@@ -1477,7 +1481,7 @@ async function send(text) {
     try {
       await createSession();
     } catch (error) {
-      showNotice(view, `创建会话失败：${error.message}`, true);
+      showNotice(view, t('feedback.failed', { action: t('feedback.create'), error: error.message }), true);
       finalizeView(view);
       dom.input.value = message;
       pendingImages = images;
@@ -1496,7 +1500,7 @@ async function send(text) {
   view.lastActivity = performance.now();
   paintProgress(view);
   if (creatingSession) {
-    dom.sessionTitle.textContent = message.length > 40 ? `${message.slice(0, 40)}…` : (message || '图片消息');
+    dom.sessionTitle.textContent = message.length > 40 ? `${message.slice(0, 40)}…` : (message || t('feedback.imageMessage'));
   }
 
   state.controller = new AbortController();
@@ -1516,7 +1520,7 @@ async function send(text) {
     if (error?.name === 'AbortError') {
       view.aborted = true;
     } else {
-      showNotice(view, `请求失败：${error instanceof Error ? error.message : String(error)}`, true);
+      showNotice(view, t('feedback.failed', { action: t('feedback.request'), error: error instanceof Error ? error.message : String(error) }), true);
       rejected = !!error.rejected;
     }
   } finally {
@@ -1552,10 +1556,10 @@ async function send(text) {
         renderSessionOverview(data);
         dom.sessionTitle.textContent = data.session.title;
         showBlockedRun(sessionId, data.blockedRun);
-        if (!accepted && !receivedDone && !rejected && !view.aborted) showStatus('无法确认请求是否被接收。内容已保留，请核查会话后再发送，避免重复操作。', true);
+        if (!accepted && !receivedDone && !rejected && !view.aborted) showStatus(t('feedback.uncertain'), true);
       }
     } catch (error) {
-      if (isCurrent()) showStatus(`无法同步会话状态：${error.message}`, true);
+      if (isCurrent()) showStatus(t('feedback.failed', { action: t('feedback.sync'), error: error.message }), true);
     }
   }
 }
@@ -1574,9 +1578,9 @@ async function refreshSessions() {
       if (Boolean(current.archivedAt) !== Boolean(state.archived)) setArchivedView(Boolean(current.archivedAt));
     }
     renderSessionList();
-    if (unreadable.length) showStatus(`有 ${unreadable.length} 个会话文件无法读取，原文件已保留。请检查 sessions/${unreadable[0]}.json。`, true);
+    if (unreadable.length) showStatus(t('feedback.unreadable', { count: unreadable.length, id: unreadable[0] }), true);
   } catch (error) {
-    if (request === state.sessionsRequest) showStatus(`无法读取会话列表：${error.message}`, true);
+    if (request === state.sessionsRequest) showStatus(t('feedback.failed', { action: t('feedback.list'), error: error.message }), true);
   }
 }
 
@@ -1600,7 +1604,7 @@ async function* streamChat(message, signal, images, sessionId) {
     error.rejected = true;
     throw error;
   }
-  if (!response.body) throw new Error('响应没有可读的流。');
+  if (!response.body) throw new Error(t('feedback.noStream'));
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -1673,8 +1677,8 @@ function messageCopyButton(getText) {
   const label = document.createElement('span');
   label.setAttribute('role', 'status');
   button.append(label);
-  button.title = '复制正文';
-  button.setAttribute('aria-label', '复制正文');
+  button.title = t('feedback.copyBody');
+  button.setAttribute('aria-label', button.title);
   let timer;
   button.addEventListener('click', async () => {
     const text = getText();
@@ -1683,9 +1687,9 @@ function messageCopyButton(getText) {
     button.disabled = true;
     try {
       await navigator.clipboard.writeText(text);
-      label.textContent = '已复制';
+      label.textContent = t('feedback.copied');
     } catch {
-      label.textContent = '复制失败';
+      label.textContent = t('feedback.copyFailed');
     } finally {
       button.disabled = false;
       timer = setTimeout(() => { label.textContent = ''; }, 1500);
@@ -1705,11 +1709,11 @@ function appendUserMessage(text, images = []) {
     const image = document.createElement('img');
     image.className = 'message-image';
     image.src = url;
-    image.alt = '用户发送的图片';
+    image.alt = t('feedback.image');
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'message-image-button';
-    button.setAttribute('aria-label', '放大查看图片');
+    button.setAttribute('aria-label', t('feedback.enlarge'));
     button.append(image);
     bubble.append(button);
   }
@@ -1743,7 +1747,7 @@ function createAssistantView(model) {
   reasoning.className = 'reasoning';
   reasoning.hidden = true;
   const reasoningSummary = document.createElement('summary');
-  reasoningSummary.textContent = '思考过程';
+  bindTranslatedText(reasoningSummary, 'feedback.reasoning');
   const reasoningText = document.createElement('div');
   reasoningText.className = 'reasoning-text';
   reasoning.append(reasoningSummary, reasoningText);
@@ -1763,7 +1767,7 @@ function createAssistantView(model) {
   // Token / timing line under the corresponding answer.
   const stats = document.createElement('div');
   stats.className = 'stats';
-  stats.title = '此次回复：↑ 输入 Token · ↓ 输出 Token · R 缓存读取 Token（已包含在输入中）；多次模型调用合计。';
+  stats.title = t('feedback.usage');
   stats.setAttribute('aria-label', stats.title);
   stats.hidden = true;
 
@@ -1775,7 +1779,7 @@ function createAssistantView(model) {
   const quiet = document.createElement('span');
   quiet.className = 'run-quiet';
   quiet.hidden = true;
-  quiet.textContent = '等待响应…';
+  bindTranslatedText(quiet, 'feedback.waiting');
   activity.append(phase, quiet);
   const changes = document.createElement('details');
   changes.className = 'file-changes';
@@ -1783,7 +1787,7 @@ function createAssistantView(model) {
   const changesSummary = document.createElement('summary');
   const changesList = document.createElement('ul');
   const changesNote = document.createElement('small');
-  changesNote.textContent = '仅展示文件工具操作，不含命令或脚本产生的变更。';
+  bindTranslatedText(changesNote, 'feedback.changes');
   changes.append(changesSummary, changesList, changesNote);
   const footer = document.createElement('div');
   footer.className = 'message-footer';
@@ -1975,8 +1979,8 @@ function paintThroughput(view) {
   badge.hidden = !speed;
   view.throughput.replaceChildren(count, badge);
   view.throughput.title = view.outputTokens === null
-    ? '输出量按流式文本估算；速度为整轮平均，含工具等待'
-    : '输出量来自模型用量统计；速度为整轮平均，含工具等待';
+    ? t('feedback.estimatedSpeed')
+    : t('feedback.reportedSpeed');
 }
 
 /**
@@ -2021,7 +2025,7 @@ function renderStats(view, stats) {
   );
   view.stats.hidden = view.stats.children.length === 0;
   view.steps = stats.steps;
-  if (typeof stats.error === 'string' && stats.error) showNotice(view, `运行出错：${stats.error}`, true);
+  if (typeof stats.error === 'string' && stats.error) showNotice(view, t('feedback.runError', { error: stats.error }), true);
   paintToolTrace(view, stats.durationMs);
 }
 
@@ -2043,17 +2047,17 @@ function describeRun(stats) {
   }
 
   // Only abnormal endings get words; `stop` / `tool-calls` need none.
-  const abnormal = FINISH_LABELS[stats.finishReason];
-  if (abnormal !== undefined) parts.push(abnormal);
+  const abnormal = FINISH_LABELS[stats.finishReason] ? t(FINISH_LABELS[stats.finishReason]) : '';
+  if (abnormal) parts.push(abnormal);
   return parts;
 }
 
 const FINISH_LABELS = {
-  length: '达到输出上限',
-  'max-steps': '达到步数上限',
-  'content-filter': '内容被过滤',
-  aborted: '已中止',
-  error: '出错',
+  length: 'feedback.length',
+  'max-steps': 'feedback.steps',
+  'content-filter': 'feedback.filter',
+  aborted: 'feedback.aborted',
+  error: 'feedback.error',
 };
 
 function handleEvent(event, view) {
@@ -2064,7 +2068,7 @@ function handleEvent(event, view) {
     renderSteeringQueue();
     const note = document.createElement('div');
     note.className = 'notice';
-    note.textContent = `${event.applied ? '补充已接收' : '补充未执行，已保留到历史'}：${event.content}`;
+    note.textContent = t(event.applied ? 'feedback.steeringApplied' : 'feedback.steeringSkipped', { content: event.content });
     view.body.before(note);
     return;
   }
@@ -2123,7 +2127,7 @@ function handleEvent(event, view) {
         if (view.toolCards.size === 0) bindTranslatedText(view.traceSummary, 'tools.preparing');
       }
       if (event.name) entry.name = event.name;
-      const label = `${entry.name || '工具'} 正在生成参数…`;
+      const label = `${entry.name || t('feedback.tool')} · ${t('activity.arguments')}`;
       if (entry.row.textContent !== label) entry.row.textContent = label;
       break;
     }
@@ -2142,7 +2146,7 @@ function handleEvent(event, view) {
       break;
     }
     case 'error': {
-      showNotice(view, `运行出错：${event.detail ?? '未知错误'}`, true);
+      showNotice(view, t('feedback.runError', { error: event.detail ?? t('feedback.unknown') }), true);
       break;
     }
     case 'done': {
@@ -2177,7 +2181,7 @@ function addToolCard(view, call) {
   status.className = 'tool-status';
   status.dataset.state = 'pending';
   status.textContent = describeToolWait(0);
-  status.title = '计时从本页面收到工具调用起算；等待时间不代表执行进度，可用停止按钮请求取消';
+  status.title = t('feedback.waitHint');
   const target = document.createElement('span');
   target.className = 'tool-target';
   target.textContent = describeToolTarget(call);
@@ -2223,7 +2227,7 @@ function updateToolCard(entry, result) {
 function recordFileChange(view, call) {
   // shortcut: explicit file tools only; use server-side snapshots to cover shell/run_js.
   const args = call.arguments ?? {};
-  const operation = { write: '写入', edit: '编辑', delete: '删除', move: '移动' }[call.name];
+  const operation = ['write', 'edit', 'delete', 'move'].includes(call.name) ? t(`feedback.${call.name}`) : undefined;
   if (!operation) return;
   const path = call.name === 'move' ? args.from : args.path;
   if (typeof path !== 'string' || !path || (call.name === 'move' && typeof args.to !== 'string')) return;
@@ -2253,17 +2257,17 @@ function applyResult(view, result) {
   paintToolTrace(view, result.durationMs);
   if (result.aborted) view.aborted = true;
   if (typeof result.error === 'string' && result.error !== '') {
-    showNotice(view, `运行出错：${result.error}`, true);
+    showNotice(view, t('feedback.runError', { error: result.error }), true);
   }
   if (result.usage) renderStats(view, result);
   if (result.finishReason === 'max-steps') {
-    showNotice(view, `已达到本次运行上限（${result.steps} 轮），任务可能尚未完成。可以保留上下文继续。`, false);
+    showNotice(view, t('feedback.limit', { count: result.steps }), false);
     const sessionId = state.sessionId;
     const resume = document.createElement('button');
     resume.type = 'button';
     resume.className = 'button ghost';
     resume.style.alignSelf = 'flex-start';
-    resume.textContent = '继续任务 →';
+    bindTranslatedText(resume, 'feedback.resume');
     resume.addEventListener('click', () => {
       if (state.busy || state.sessionId !== sessionId) return;
       resume.disabled = true;
@@ -2289,9 +2293,9 @@ function finalizeView(view) {
   view.copy.hidden = !view.text.trim();
   if (view.text.trim() === '') {
     if (view.aborted) {
-      view.body.textContent = '（已停止）';
+      bindTranslatedText(view.body, 'feedback.stopped');
     } else if (!view.article.querySelector('.notice')) {
-      view.body.textContent = '（没有返回内容）';
+      bindTranslatedText(view.body, 'feedback.empty');
     }
   } else {
     updateMarkdown(view.body, view.text);
@@ -2301,7 +2305,7 @@ function finalizeView(view) {
   if (view.aborted && view.text.trim() !== '') {
     const notice = document.createElement('div');
     notice.className = 'notice';
-    notice.textContent = '已停止生成';
+    bindTranslatedText(notice, 'feedback.generationStopped');
     view.article.append(notice);
   }
 
@@ -2339,17 +2343,17 @@ function decorateCodeBlocks(container) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'copy';
-    button.textContent = '复制';
+    bindTranslatedText(button, 'feedback.copy');
     button.addEventListener('click', async () => {
       const code = pre.querySelector('code')?.textContent ?? '';
       try {
         await navigator.clipboard.writeText(code);
-        button.textContent = '已复制';
+        bindTranslatedText(button, 'feedback.copied');
       } catch {
-        button.textContent = '复制失败';
+        bindTranslatedText(button, 'feedback.copyFailed');
       }
       setTimeout(() => {
-        button.textContent = '复制';
+        bindTranslatedText(button, 'feedback.copy');
       }, 1500);
     });
     pre.append(button);

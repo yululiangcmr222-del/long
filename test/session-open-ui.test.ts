@@ -1,3 +1,4 @@
+import { t } from '../examples/web/i18n.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ test('session selection responds before fetching and ignores stale responses', a
   let cached: { revision: string; messages: string[]; runs: never[]; model: string } | null = null;
   let saved = 0;
   let observed = 0;
-  const context = vm.createContext({ state, dom,
+  const context = vm.createContext({ t, setStatusKey() {}, state, dom,
     leaveCurrentView() { state.sessionRequest++; },
     setBusy() {}, clearAttachments() {}, renderSessionOverview() {}, hideEmpty() {},
     restoreComposerDraft() {}, setSidebarOpen() {}, showStatus() {}, setArchivedView() {},

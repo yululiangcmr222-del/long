@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { renderEditDiff } from '../examples/web/edit-diff.js';
 
 class Element {
+  dataset: Record<string, string> = {};
   children: Element[] = [];
   className = ''; textContent = ''; hidden = false;
   tagName: string;

@@ -1,3 +1,4 @@
+import { t } from '../examples/web/i18n.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ test('rename replaces the session button and preserves IME, save and cancel beha
     return { replaceWith(element: unknown) { assert.equal(element, input); replaced = true; } };
   } };
   const session = { id: 's', title: 'old' };
-  const context = vm.createContext({
+  const context = vm.createContext({ t,
     state: { busy: false, sessionId: 's' }, session, title,
     document: { createElement: () => input },
     dom: { sessionTitle: { textContent: '' } },

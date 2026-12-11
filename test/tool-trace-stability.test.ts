@@ -1,4 +1,5 @@
 import { bindTranslatedText } from '../examples/web/tool-locale.js';
+import { t } from '../examples/web/i18n.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 
 
 test('tool parameter updates preserve folded traces and unchanged text nodes', () => {
   const block = source.slice(source.indexOf("    case 'tool-call-delta': {", source.indexOf('function handleEvent(')), source.indexOf("    case 'tool-call': {", source.indexOf('function handleEvent(')));
-  const apply = new Function('bindTranslatedText', 'view', 'event', 'document', `switch(event.type) { ${block} }`).bind(null, bindTranslatedText);
+  const apply = new Function('t', 'bindTranslatedText', 'view', 'event', 'document', `switch(event.type) { ${block} }`).bind(null, t, bindTranslatedText);
   let writes = 0;
   const document = { createElement: () => ({ className: '', text: '', get textContent() { return this.text; }, set textContent(value: string) { writes++; this.text = value; } }) };
   const view = { preparingTools: new Map(), tools: { append() {} }, trace: { hidden: true, open: false }, toolCards: new Map(), traceSummary: { textContent: '', dataset: {} } };
@@ -26,7 +27,7 @@ test('complete tool calls without deltas open once and preserve folded or histor
   const start = source.indexOf('function addToolCard(');
   const end = source.indexOf('\nfunction updateToolCard(', start);
   const document = { createElement: () => ({ dataset: {}, append() {} }) };
-  const add = new Function('document', 'describeToolWait', 'describeToolTarget', 'paintToolTrace', `${source.slice(start, end)}; return addToolCard;`)(document, () => '等待', () => '', () => {});
+  const add = new Function('t', 'document', 'describeToolWait', 'describeToolTarget', 'paintToolTrace', `${source.slice(start, end)}; return addToolCard;`)(t, document, () => '等待', () => '', () => {});
   let appended = 0;
   const view = { toolCards: new Map(), tools: { append() { appended++; } }, trace: { hidden: true, open: false }, finalized: false };
   const first = { id: 'first', name: 'read', arguments: { path: 'README.md' } };
