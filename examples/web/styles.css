@@ -564,16 +564,25 @@ body {
 .topbar .context-budget:hover, .topbar .context-budget[aria-expanded="true"] { background: var(--surface-strong); color: var(--text); }
 .topbar .brand-text { min-width: 0; }
 .topbar .context-budget[data-level="high"] { color: var(--danger); }
+.topbar { position: relative; z-index: 5; }
 .session-overview:not([hidden]) {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 12px;
+  width: min(1080px, calc(100% - 24px));
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr);
   flex: 0 1 auto;
   gap: 16px;
-  max-height: 40dvh;
+  max-height: min(60dvh, 480px);
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 14px clamp(16px, 3vw, 30px);
   background: var(--surface-strong);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 16%);
   font-size: 12px;
 }
 .session-overview h2 { margin: 0 0 8px; font-size: 12px; }

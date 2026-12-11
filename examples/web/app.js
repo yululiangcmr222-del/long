@@ -1159,9 +1159,22 @@ function bindEvents() {
     }
     if (event.key === 'Escape') setSidebarOpen(false);
   });
+  const closeOverview = () => {
+    dom.sessionOverview.hidden = true;
+    dom.contextBudget.setAttribute('aria-expanded', 'false');
+  };
   dom.contextBudget?.addEventListener('click', () => {
     dom.sessionOverview.hidden = !dom.sessionOverview.hidden;
     dom.contextBudget.setAttribute('aria-expanded', String(!dom.sessionOverview.hidden));
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!dom.sessionOverview.hidden && !dom.sessionOverview.contains(event.target) && !dom.contextBudget.contains(event.target)) closeOverview();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || dom.sessionOverview.hidden) return;
+    closeOverview();
+    dom.contextBudget.focus();
+    event.preventDefault();
   });
   dom.composer.addEventListener('submit', (event) => {
     event.preventDefault();
