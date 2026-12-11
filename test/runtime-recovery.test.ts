@@ -177,8 +177,11 @@ for (const repair of [false, true]) test(repair ? 'repaired snapshot narrows hol
   const b = await registry.add(await mkdtemp(join(dir, 'b-')));
   const store = new SessionStore(dir);
   const session = await store.create(a.id);
-  const sibling = await store.create(a.id);
+  const sibling = await store.create('alternate-history-owner');
   const other = await store.create(b.id);
+  await writeFile(join(dir, 'workspaces.json'), JSON.stringify({ schemaVersion: 1, workspaces: [
+    {path:a.path,ownerId:a.id}, {path:a.path,retiredId:'alternate-history-owner'}, {path:b.path,ownerId:b.id},
+  ] }));
   const runId = 'interrupted';
   const journal = join(dir, 'runtime-safety');
   await mkdir(journal);
@@ -195,7 +198,8 @@ for (const repair of [false, true]) test(repair ? 'repaired snapshot narrows hol
     const post = (path: string, data: object) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
     if (!repair) {
       assert.equal((await fetch(base + '/workspaces/' + a.id, { method: 'DELETE' })).status, 409);
-      const reopened = new WorkspaceRegistry(dir); await reopened.load([]);
+      const {PathWorkspaceRegistry}=await import('../examples/path-workspace-registry.ts');
+      const reopened = new PathWorkspaceRegistry(dir); await reopened.load([]);
       assert.ok(reopened.get(a.id));
       return;
     }
@@ -340,7 +344,8 @@ test('shutdown waits for an already accepted workspace write request', async () 
     req.end(JSON.stringify(dir) + '}');
     assert.equal(await response, 200);
     await stop;
-    assert.ok(JSON.parse(await readFile(join(dir, 'workspaces.json'), 'utf8')).includes(await realpath(dir)));
+    const actual=await realpath(dir);
+    assert.ok(JSON.parse(await readFile(join(dir, 'workspaces.json'), 'utf8')).aliases.some((a:{cwd:string})=>a.cwd===actual));
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 

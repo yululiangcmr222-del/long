@@ -1,3 +1,4 @@
+import { bindTranslatedText } from '../examples/web/tool-locale.js';
 import { t } from '../examples/web/i18n.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -8,11 +9,11 @@ const source = await readFile(new URL('../examples/web/app.js', import.meta.url)
 function setup() {
   const elements = new Map<string, any>();
   function element() {
-    return { children: [] as any[], disabled: false, append(...items: any[]) { this.children.push(...items); },
+    return { dataset: {}, children: [] as any[], disabled: false, append(...items: any[]) { this.children.push(...items); },
       replaceChildren() { this.children = []; }, setAttribute() {} };
   }
   const readers: any[] = [];
-  const context = vm.createContext({ t,
+  const context = vm.createContext({ t, bindTranslatedText,
     document: { createElement: element, getElementById(id: string) {
       if (!elements.has(id)) elements.set(id, element());
       return elements.get(id);

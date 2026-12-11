@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { bindRenderedText } from '../examples/web/tool-locale.js';
 import { t } from '../examples/web/i18n.js';
 import { runInNewContext } from 'node:vm';
 
@@ -27,11 +28,40 @@ test('workspace context displays actual checkout path separately from project an
   const start = source.indexOf('function renderWorkspaceContext(');
   assert.ok(start >= 0);
   const end = source.indexOf('\n}', start) + 2;
-  const currentProject = { textContent: '', title: '' };
+  const currentProject = { dataset: {}, textContent: '', title: '' };
   const workspace = { name: 'feature', projectName: 'repo', projectRoot: '/repo', path: '/repo-worktrees/feature', branch: 'feat/demo' };
-  runInNewContext(source.slice(start, end) + '\nrenderWorkspaceContext(workspace);', { dom: { currentProject }, workspace });
+  runInNewContext(source.slice(start, end) + '\nrenderWorkspaceContext(workspace);', { dom: { currentProject }, workspace, bindRenderedText, t });
   assert.equal(currentProject.textContent, 'repo / feat/demo · /repo-worktrees/feature');
   assert.equal(currentProject.title, '/repo-worktrees/feature');
+});
+
+test('history notice distinguishes unknown ownership from a missing directory', () => {
+  const start = source.indexOf('function workspaceHistoryMessage(');
+  assert.ok(start >= 0);
+  const end = source.indexOf('\n}', start) + 2;
+  const message = (reason: string) => runInNewContext(source.slice(start, end) + '\nt(workspaceHistoryMessage({unavailableReason:reason}));', { reason, t });
+  assert.match(message('unregistered'), /不会自动绑定/);
+  assert.match(message('missing-directory'), /目录已不存在/);
+});
+
+test('checkout selector is visible for empty Git chats but never rebinds an existing session', () => {
+  const start = source.indexOf('function renderCheckoutSelector(');
+  assert.ok(start >= 0);
+  const end = source.indexOf('\n}', start) + 2;
+  const button = { dataset: {}, hidden: true, textContent: '', title: '', disabled: false, onclick: null as null | (() => void) };
+  const state = { sessionId: null as string | null, busy: false, creatingSession: false };
+  const workspace = { projectRoot:'/repo',checkoutRoot:'/repo-worktrees/topic',path:'/repo-worktrees/topic',branch:'topic' };
+  let selections = 0;
+  const context = { bindRenderedText, t, state, workspace, document:{getElementById:()=>button}, manageWorktrees:()=>{ selections++; } };
+  const render = () => runInNewContext(source.slice(start,end)+'\nrenderCheckoutSelector(workspace);',context);
+  render();
+  assert.equal(button.hidden,false);
+  assert.match(button.textContent,/topic/);
+  assert.equal(button.title,workspace.path);
+  button.onclick!(); assert.equal(selections,1);
+  state.sessionId='existing'; render();
+  assert.equal(button.hidden,true);
+  button.onclick!(); assert.equal(selections,1);
 });
 
 test('directory trigger overrides the shared 26px icon-menu width', () => {
@@ -58,13 +88,13 @@ test('homepage directory picker filters paths, marks selection and guards busy n
     { id: 'b', name: 'project', path: '/b/project' },
   ] };
   let selected = '';
-  const context = { t, bindTranslatedText(element: { textContent: string }, key: string) { element.textContent = t(key); }, state, newSession: (id: string) => { selected = id; }, document: {
+  const context = { t, bindTranslatedText(element: { textContent: string }, key: string) { element.textContent = t(key); }, state, renderCheckoutSelector: () => {}, newSession: (id: string) => { selected = id; }, document: {
     getElementById: (id: string) => nodes[id],
     createElement: () => ({ attributes: {} as Record<string, string>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(_name: string, fn: () => void) { Object.assign(this, { click: fn }); } }),
   } };
   const render = () => runInNewContext(source.slice(start, end) + '\nrenderHomeWorkspace();', context);
   render();
-  assert.equal(name.textContent, 'project');
+  assert.equal(name.textContent, '/b/project');
   assert.equal(summary.title, '/b/project');
   assert.equal(options[1].attributes['aria-pressed'], 'true');
   state.busy = true;

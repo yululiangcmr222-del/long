@@ -64,6 +64,7 @@ const state = {
   sessionsRequest: 0,
   sessionId: null,
   unavailableSessionId: null,
+  unresolvedSessionId: null,
   sessionRequest: 0,
   loadingSession: false,
   sessionSyncFailed: false,
@@ -300,11 +301,48 @@ function leaveCurrentView() {
   setBusy(false);
 }
 
+function renderCheckoutSelector(workspace) {
+  const button = document.getElementById('checkout-selector');
+  if (!button) return;
+  button.hidden = !!state.sessionId || !workspace?.checkoutRoot || !!workspace.unavailable || workspace.checkoutRoot !== workspace.path;
+  bindRenderedText(button, () => `${workspace?.branch ?? workspace?.name ?? t('settings.worktree')} ▾`);
+  button.title = workspace?.path ?? '';
+  button.disabled = state.busy || state.creatingSession;
+  button.onclick = () => {
+    if (state.sessionId || state.busy || state.creatingSession || workspace?.unavailable) return;
+    void manageWorktrees(workspace,true);
+  };
+}
+
+let workspaceContextRequest = 0;
+let workspaceContextInFlight = null;
+async function refreshWorkspaceContext() {
+  const workspaceId = state.workspaceId, sessionRequest = state.sessionRequest;
+  if (workspaceContextInFlight?.workspaceId === workspaceId && workspaceContextInFlight.sessionRequest === sessionRequest && workspaceContextInFlight.request === workspaceContextRequest) return;
+  const request = ++workspaceContextRequest;
+  workspaceContextInFlight = {workspaceId, sessionRequest, request};
+  try {
+    const {workspaces} = await api('/api/workspaces');
+    if (request !== workspaceContextRequest || workspaceId !== state.workspaceId || sessionRequest !== state.sessionRequest) return;
+    state.workspaces = workspaces;
+    const workspace = workspaces.find(w => w.id === workspaceId);
+    if (state.sessionId && workspace && state.unresolvedSessionId !== state.sessionId) {
+      state.unavailableSessionId = workspace.unavailable ? state.sessionId : null;
+    }
+    renderWorkspaceContext(workspace);
+    renderCheckoutSelector(workspace);
+    renderImagePreviews();
+  } catch { /* Keep the last known context if the server is temporarily unreachable. */ }
+  finally { if (workspaceContextInFlight?.request === request) workspaceContextInFlight = null; }
+}
+
 function renderWorkspaceContext(workspace) {
   if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
-  const project = workspace.projectName ?? workspace.name;
-  const checkout = workspace.branch ?? (workspace.projectRoot ? workspace.name : '');
-  dom.currentProject.textContent = `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path}`;
+  bindRenderedText(dom.currentProject, () => {
+    const project = workspace.projectName ?? workspace.name;
+    const checkout = workspace.branch ?? (workspace.projectRoot && workspace.projectRoot !== workspace.path ? workspace.name : '');
+    return `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path || t('settings.unknownExecutionDir')}`;
+  });
   dom.currentProject.title = workspace.path;
 }
 
@@ -322,6 +360,7 @@ async function switchWorkspace(workspaceId, options = {}) {
   restoreComposerDraft();
   storage.set('harness-workspace', workspaceId);
   renderWorkspaceContext(workspace);
+  void refreshWorkspaceContext();
 
   if (options.restore !== true) clearConversation();
   await loadSessions();
@@ -347,14 +386,21 @@ async function addWorkspace(path) {
   }
 }
 
-function isLastAvailableWorkspace() {
-  return state.workspaces.filter(w => !w.unavailable).length <= 1;
+function remainingWorkspacesAfterRemoval(workspace) {
+  const root = workspace.projectRoot ?? workspace.path;
+  return state.workspaces.filter(w => w.id !== workspace.id && (workspace.path === root
+    ? (w.projectRoot ?? w.path) !== root
+    : (w.projectRoot ?? w.path) !== root || w.path !== workspace.path));
+}
+
+function isLastAvailableWorkspace(workspace) {
+  return !remainingWorkspacesAfterRemoval(workspace).some(w => !w.unavailable);
 }
 
 async function removeWorkspace(workspaceId) {
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
   if (workspace === undefined) return;
-  if (isLastAvailableWorkspace()) {
+  if (isLastAvailableWorkspace(workspace)) {
     showStatus(() => t('feedback.keepWorkspace'), true);
     return;
   }
@@ -367,9 +413,13 @@ async function removeWorkspace(workspaceId) {
     return;
   }
 
-  state.workspaces = state.workspaces.filter((entry) => entry.id !== workspace.id);
-  state.sessionGroups.delete(workspace.id);
-  if (state.workspaceId === workspace.id) await switchWorkspace(state.workspaces[0].id);
+  ++workspaceContextRequest;
+  const remaining = remainingWorkspacesAfterRemoval(workspace);
+  const kept = new Set(remaining.map(w => w.id));
+  for (const id of state.sessionGroups.keys()) if (!kept.has(id)) state.sessionGroups.delete(id);
+  state.workspaces = remaining;
+  const next = remaining.find(w => !w.unavailable);
+  if (!kept.has(state.workspaceId) && next) await switchWorkspace(next.id);
   else renderSessionList();
   setStatusKey('feedback.removed');
 }
@@ -428,6 +478,19 @@ async function loadSessions() {
   } catch (error) {
     showStatus(() => t('feedback.failed', { action: t('feedback.loadChat'), error: errorMessage(error) }), true);
   }
+}
+
+function startNewSession(workspaceId) {
+  if (state.creatingSession) return;
+  const workspace = state.workspaces.find(w => w.id === workspaceId);
+  const root = workspace?.projectRoot && workspace.projectRoot !== workspace.path
+    ? state.workspaces.find(w => w.path === workspace.projectRoot && !w.unavailable)
+    : workspace;
+  if (!root || root.unavailable) {
+    showStatus(() => t('feedback.projectRootUnavailable'), true);
+    return;
+  }
+  newSession(root.id);
 }
 
 function newSession(workspaceId, carryDraft = false) {
@@ -558,6 +621,7 @@ async function openSession(sessionId, options = {}) {
   }
   leaveCurrentView();
   const request = state.sessionRequest;
+  void refreshWorkspaceContext();
   const workspaceId = state.workspaceId;
   const isCurrent = () => request === state.sessionRequest && workspaceId === state.workspaceId;
   if (state.sessionId !== sessionId) {
@@ -580,6 +644,7 @@ async function openSession(sessionId, options = {}) {
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
     if (!isCurrent()) return;
+    state.unresolvedSessionId = data.workspace === null ? sessionId : null;
     state.unavailableSessionId = data.workspaceUnavailable ? sessionId : null;
     setArchivedView(Boolean(data.session.archivedAt));
     restoreComposerDraft();
@@ -724,7 +789,7 @@ async function setSessionArchived(sessionId, archived) {
       method: 'PATCH', body: JSON.stringify({ archived }),
     });
     state.sessionsRequest++;
-    const sessions = state.sessionGroups.get(session.workspaceId);
+    const sessions = state.sessionGroups.get(session.executionWorkspaceId ?? session.workspaceId);
     const index = sessions?.findIndex((entry) => entry.id === sessionId) ?? -1;
     if (index !== -1) sessions[index] = { ...sessions[index], ...session, archivedAt: session.archivedAt };
     if (state.sessionId === sessionId) setArchivedView(Boolean(session.archivedAt));
@@ -760,7 +825,9 @@ async function deleteSession(sessionId) {
 function renderHomeWorkspace() {
   const menu = document.getElementById('home-workspace-menu');
   const current = state.workspaces.find((workspace) => workspace.id === state.workspaceId);
-  document.getElementById('home-workspace-name').textContent = current?.name ?? t('nav.folder');
+  renderCheckoutSelector(current);
+  const homeName = document.getElementById('home-workspace-name');
+  if (current?.path) homeName.textContent = current.path; else bindTranslatedText(homeName, 'settings.chooseFolder');
   menu.hidden = !!state.sessionId;
   menu.querySelector('summary').title = current?.path ?? t('settings.pickFolder');
   const query = document.getElementById('home-workspace-search').value.trim().toLocaleLowerCase();
@@ -782,7 +849,7 @@ function renderHomeWorkspace() {
     return button;
   }));
   if (!items.length) bindTranslatedText(list, 'nav.noDirectories');
-  if (current?.projectRoot && !current.unavailable) {
+  if (current?.checkoutRoot && current.checkoutRoot === current.path && !current.unavailable) {
     const button = document.createElement('button');
     button.type = 'button'; bindTranslatedText(button, 'settings.pickTree');
     button.onclick = () => { menu.open = false; void manageWorktrees(current,true); };
@@ -901,7 +968,8 @@ function renderSessionList() {
       const item = document.createElement('li');
       item.className = `session${session.id === state.sessionId ? ' active' : ''}`;
       item.dataset.sessionId = session.id;
-      item.dataset.workspaceId = session.workspaceId;
+      const executionId = session.executionWorkspaceId ?? session.workspaceId;
+      item.dataset.workspaceId = executionId;
 
       const button = document.createElement('button');
       button.type = 'button';
@@ -921,14 +989,14 @@ function renderSessionList() {
       }
       button.append(title);
       button.addEventListener('click', () => {
-        if (session.workspaceId !== state.workspaceId) {
+        if (executionId !== state.workspaceId) {
           leaveCurrentView();
           clearAttachments();
-          state.workspaceId = session.workspaceId;
-          state.sessions = state.sessionGroups.get(session.workspaceId) ?? [];
-          const workspace = state.workspaces.find((w) => w.id === session.workspaceId);
+          state.workspaceId = executionId;
+          state.sessions = state.sessionGroups.get(executionId) ?? [];
+          const workspace = state.workspaces.find((w) => w.id === executionId);
           renderWorkspaceContext(workspace);
-          storage.set('harness-workspace', session.workspaceId);
+          storage.set('harness-workspace', executionId);
         }
         void openSession(session.id);
       });
@@ -947,12 +1015,12 @@ function renderSessionList() {
   );
   const projects = new Map();
   for (const w of state.workspaces) {
-    const key=w.projectRoot ?? w.path;
+    const key = w.projectRoot || w.path || w.id;
     if (!projects.has(key)) projects.set(key, []);
     projects.get(key).push(w);
   }
   for (const members of projects.values()) {
-    const workspace = members.find(w=>w.id===state.workspaceId && !w.unavailable) ?? members.find(w=>w.path===w.projectRoot && !w.unavailable) ?? members[0];
+    const workspace = members.find(w => w.path === w.projectRoot && !w.unavailable) ?? members.find(w => w.id === state.workspaceId && !w.unavailable) ?? members[0];
     const rows = [...dom.sessionList.children].filter(row => members.some(w=>w.id===row.dataset.workspaceId));
     if ((query || archived) && rows.length === 0) continue;
     const group = document.createElement('li');
@@ -980,11 +1048,11 @@ function renderSessionList() {
       empty.textContent = t('nav.noChats');
       list.append(empty);
     }
-    const running = (state.sessionGroups.get(workspace.id) ?? []).some((session) => session.running);
+    const running = members.some(w => state.sessionGroups.get(w.id)?.some(session => session.running));
     const menu = rowMenu(t('settings.projectMenu', { name: workspace.name }), [
-      { label: t('nav.new'), disabled: state.creatingSession || workspace.unavailable, action: () => newSession(workspace.id) },
-      ...(workspace.projectRoot && !workspace.unavailable ? [{label:t('settings.treeMenu'), disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
-      { label: t('settings.remove'), title: t(workspace.unavailable ? 'settings.historyOnly' : 'settings.sidebarOnly'), disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
+      { label: t('nav.new'), disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
+      ...(workspace.checkoutRoot === workspace.path && workspace.checkoutRoot && !workspace.unavailable ? [{label:t('settings.treeMenu'), disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
+      { label: t('settings.remove'), title: t(workspace.unavailable ? 'settings.historyOnly' : 'settings.sidebarOnly'), disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(workspace), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);
@@ -1132,7 +1200,7 @@ function bindEvents() {
   document.addEventListener('click', (event) => {
     if (!homeMenu.contains(event.target)) homeMenu.open = false;
   });
-  document.getElementById('new-session').addEventListener('click', () => newSession(state.workspaceId));
+  document.getElementById('new-session').addEventListener('click', () => void startNewSession(state.workspaceId));
   dom.sessionSearch.addEventListener('input', renderSessionList);
   const archiveToggle = document.getElementById('archived-sessions');
   archiveToggle.addEventListener('click', () => {
@@ -1155,7 +1223,7 @@ function bindEvents() {
     }
     if (event.altKey && event.key.toLowerCase() === 'n' && !state.creatingSession) {
       event.preventDefault();
-      newSession(state.workspaceId);
+      void startNewSession(state.workspaceId);
     }
     if (event.key === 'Escape') setSidebarOpen(false);
   });
@@ -1341,11 +1409,23 @@ function clearAttachments() {
   renderImagePreviews();
 }
 
+function workspaceHistoryMessage(workspace) {
+  switch (workspace?.unavailableReason) {
+    case 'missing-directory': return 'feedback.historyMissingDirectory';
+    case 'unregistered': return 'feedback.historyUnregistered';
+    default: return 'feedback.historyUnknown';
+  }
+}
+
 function renderImagePreviews() {
   const container = document.getElementById('image-previews');
   container.replaceChildren();
   dom.input.readOnly = (!!state.sessionId && state.sessionId === state.unavailableSessionId) || !!state.workspaces.find(w => w.id === state.workspaceId)?.unavailable;
-  document.getElementById('workspace-history-notice').hidden = !dom.input.readOnly;
+  const notice = document.getElementById('workspace-history-notice');
+  const workspace = state.workspaces.find(w => w.id === state.workspaceId);
+  notice.hidden = !dom.input.readOnly;
+  bindTranslatedText(notice, workspaceHistoryMessage(state.sessionId && state.unresolvedSessionId === state.sessionId ? {unavailableReason:'unregistered'} : workspace));
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
   document.getElementById('attach-image').disabled = dom.input.readOnly || state.busy || readingImages || pendingImages.length >= 4;
   pendingImages.forEach((url, index) => {
     const tile = document.createElement('div');
@@ -1588,12 +1668,13 @@ async function send(text) {
 }
 
 async function refreshSessions() {
+  void refreshWorkspaceContext();
   const request = ++state.sessionsRequest;
   try {
     const { sessions, unreadable = [] } = await api('/api/sessions?scope=registered&includeArchived=true');
     if (request !== state.sessionsRequest) return;
     state.sessionGroups = new Map(state.workspaces.map(workspace => [workspace.id, []]));
-    for (const session of sessions) state.sessionGroups.get(session.workspaceId)?.push(session);
+    for (const session of sessions) state.sessionGroups.get(session.executionWorkspaceId ?? session.workspaceId)?.push(session);
     state.sessions = state.sessionGroups.get(state.workspaceId) ?? [];
     const current = state.sessions.find((session) => session.id === state.sessionId);
     if (current !== undefined && !state.busy) {

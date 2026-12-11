@@ -43,6 +43,19 @@ export async function verifyCheckout(path: string, expected: unknown) {
   if (!expected || await checkoutIdentity(path).catch(() => undefined) !== expected) throw new CheckoutChanged();
 }
 
+export async function checkoutContext(cwd: string) {
+  const checkoutRoot = await realpath((await git(cwd, 'rev-parse', '--show-toplevel')).trimEnd());
+  const trees = await listTrees(checkoutRoot);
+  const branch = (await git(cwd, 'symbolic-ref', '--quiet', '--short', 'HEAD').catch((error: {code?:number}) => {
+    if (error.code === 1) return ''; throw error;
+  })).trimEnd() || null;
+  return {checkoutRoot, projectRoot:await realpath(trees[0]!.path), branch};
+}
+
+export async function checkoutProjectRoot(cwd: string): Promise<string> {
+  return (await checkoutContext(cwd)).projectRoot;
+}
+
 export async function listTrees(cwd: string) {
   const root = normalize((await git(cwd, 'rev-parse', '--show-toplevel')).trimEnd());
   if (relative(await realpath(cwd), root)) throw localizedError('server.rootRequired');

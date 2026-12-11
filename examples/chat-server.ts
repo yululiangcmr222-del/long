@@ -31,7 +31,7 @@ import { mkdir, readdir, realpath, stat, readFile, writeFile, rename, rm } from 
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { addTree, CheckoutChanged, checkoutIdentity, listTrees, removeTree, verifyCheckout } from './worktrees.ts';
+import { addTree, CheckoutChanged, checkoutContext, checkoutIdentity, listTrees, removeTree, verifyCheckout } from './worktrees.ts';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Agent } from '@long/agent-core';
@@ -40,7 +40,8 @@ import { MockProvider, OpenAICompatibleProvider, textTurn, toolCallTurn } from '
 import type { ChatRequest, LLMProvider, Message, ProviderEvent } from '@long/ai';
 import { createAtomicTools } from '@long/coding-agent';
 import { loadEnvFile } from './env.ts';
-import { SessionStore, WorkspaceRegistry, deriveTitle, toMeta } from './chat-store.ts';
+import { SessionStore, deriveTitle, toMeta } from './chat-store.ts';
+import { PathWorkspaceRegistry } from './path-workspace-registry.ts';
 import type { SessionRecord, WorkspaceInfo } from './chat-store.ts';
 
 import { buildSystemPrompt } from './system-prompt.ts';
@@ -157,8 +158,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const allowShell = !restrictedMode && (options.allowShell ?? process.env['HARNESS_SHELL'] !== 'off');
   const toolSelection = resolveToolSelection(options, process.env);
 
-  const registry = new WorkspaceRegistry(dataDir);
-  const store = new SessionStore(dataDir);
+  const registry = new PathWorkspaceRegistry(dataDir);
+  const store = new SessionStore(dataDir, path => registry.rootWorkspaceId(path));
   const hasInitialConfig = options.provider !== undefined || options.mode === 'demo' || process.env['HARNESS_MODE'] === 'demo' || options.model !== undefined || options.models !== undefined
     || ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'HARNESS_MODEL', 'HARNESS_MODELS'].some((name) => Boolean(process.env[name]));
   const useDeepSeek = process.env['OPENAI_API_KEY'] === undefined && Boolean(process.env['DEEPSEEK_API_KEY']);
@@ -175,10 +176,10 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const status = await registry.status(w.id);
     if (!status.available) return {...w, unavailable:true, unavailableReason:status.reason};
     if (!allowShell) return w;
-    const root = knownRoot ?? (await listTrees(w.path).catch(() => []))[0]?.path;
+    const context = await checkoutContext(w.path).catch(() => undefined);
+    const root = w.projectRoot ?? knownRoot ?? context?.projectRoot;
     if (!root) return w;
-    await registry.rememberProject(w.path, root);
-    return {...w, projectRoot:root, projectName:basename(root)};
+    return {...w, projectRoot:root, projectName:basename(root), ...(context ? {checkoutRoot:context.checkoutRoot, branch:context.branch ?? serverText('server.detachedHead')} : {})};
   }
   const skillManager = new SkillManager();
   let settingsSaving = false;
@@ -200,10 +201,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
   // Retain ownership until both execution and any side-effect review have settled.
   const runWorkspaces = new Map<string, string | undefined>();
+  const runExecutionPaths = new Map<string, string | undefined>();
+  async function executionKey(session:SessionRecord):Promise<string|undefined>{
+    const workspace=executionWorkspace(session);if(!workspace)return undefined;
+    const path=await realpath(workspace.path).catch(()=>resolve(workspace.path));
+    return process.platform==='win32'?path.toLowerCase():path;
+  }
   async function readRecovery(id: string, runId: string): Promise<SessionRecord> {
     const saved = JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8'));
     const session = saved?.session;
     if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw localizedError('server.snapshot');
+    if (session.cwd !== undefined && (typeof session.cwd !== 'string' || !isAbsolute(session.cwd))) throw localizedError('server.snapshotCwd');
     if (!session.messages.every(validRecoveryMessage)) throw localizedError('server.snapshotMessages');
     if (session.compaction !== undefined) projectContext(session.messages, session.compaction);
     // Older text-only assistant records did not always persist an empty call list.
@@ -221,12 +229,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (configuredWorkspace === undefined) await mkdir(defaultWorkspace, { recursive: true });
       await registry.load(parseWorkspaceList(process.env['HARNESS_WORKSPACES'], defaultWorkspace));
       for (const id of activeSessions.blockedSessionIds) {
-        let owner = (await store.get(id).catch(() => undefined))?.workspaceId;
-        if (!owner) {
-          const preview = await readRecovery(id, activeSessions.getBlocked(id)!.runId).catch(() => undefined);
-          if (preview) { recoveryPreviews.set(id, preview); owner = preview.workspaceId; }
-        }
-        runWorkspaces.set(id, owner);
+        const main = await store.get(id).catch(() => undefined);
+        const preview = await readRecovery(id, activeSessions.getBlocked(id)!.runId).catch(() => undefined);
+        if (!main && preview) recoveryPreviews.set(id, preview);
+        const session = main ?? preview;
+        const conflictingSnapshot = main && preview && (main.workspaceId !== preview.workspaceId || main.cwd !== preview.cwd);
+        runWorkspaces.set(id, session?.workspaceId);
+        runExecutionPaths.set(id, session && !conflictingSnapshot ? await executionKey(session) : undefined);
       }
     })(),
     settings.load(),
@@ -244,10 +253,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   let model = options.model ?? process.env['HARNESS_MODEL'] ?? 'deepseek-chat';
   let models = parseModelList(options.models ?? process.env['HARNESS_MODELS'], model);
   const isKnownModel = (candidate: string): boolean => candidate !== '' && (models.includes(candidate) || (options.provider === undefined && settings.resolve(candidate) !== undefined));
-  function startConflict(session: SessionRecord) {
+  function executionWorkspace(session: SessionRecord): WorkspaceInfo | undefined {
+    return registry.execution(session.workspaceId, session.cwd);
+  }
+  function startConflict(session: SessionRecord, key: string | undefined) {
     if (removingTree) return errorPayload(localizedError('server.removing'));
     if (session.archivedAt) return errorPayload(localizedError('server.archived'));
-    if (!registry.get(session.workspaceId)) return errorPayload(localizedError('server.workspaceNotFound'));
+    if (!executionWorkspace(session)) return errorPayload(localizedError('server.workspaceNotFound'));
     if (settingsSaving) return errorPayload(localizedError('server.saving'));
     const code = activeSessions.startConflictCode(session.id);
     if (code) {
@@ -257,10 +269,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
     if (!isKnownModel(session.model ?? model)) return errorPayload(localizedError(models.length ? 'server.removedModel' : 'server.noModel'));
     for (const [id, owner] of runWorkspaces) {
-      if (owner !== undefined && owner !== session.workspaceId) continue;
+      const other=runExecutionPaths.get(id);
+      if (other !== undefined && key !== undefined && other !== key) continue;
       if (activeSessions.has(id)) return errorPayload(localizedError('server.busyWorkspace'));
       const blocked = activeSessions.getBlocked(id);
-      if (blocked && (owner === undefined || blocked.needsEffectReview !== false)) return { ...errorPayload(localizedError('server.blockedOwner', { id })), blockedSessionId: id };
+      if (blocked && (owner === undefined || other === undefined || blocked.needsEffectReview !== false)) return { ...errorPayload(localizedError('server.blockedOwner', { id })), blockedSessionId: id };
     }
     return null;
   }
@@ -324,7 +337,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   }
 
   const contextBudgetFor = async (session: SessionRecord) => {
-    const workspace = registry.get(session.workspaceId);
+    const workspace = executionWorkspace(session);
     if (!workspace) return null;
     const selected = options.provider === undefined ? settings.resolve(session.model ?? model) : undefined;
     try {
@@ -620,10 +633,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         removingTree = true;
         try {
           const inside = (p:string) => { const r=relative(target.path,p); return r === '' || (!r.startsWith('..'+sep) && r !== '..' && !isAbsolute(r)); };
-          if ([...runWorkspaces.values()].some(id=>!id || !registry.get(id) || inside(registry.get(id)!.path))) throw localizedError('server.pendingRuns');
-          await registry.rememberProject(target.path, trees[0]!.path);
+          if ([...runExecutionPaths.values()].some(cwd=>!cwd || inside(cwd))) throw localizedError('server.pendingRuns');
           const affected = registry.list().filter(w => inside(w.path));
-          await registry.retireCheckouts(inside, () => removeTree(workspace.path,target.path,body['force'] === true,checkoutId));
+          await removeTree(workspace.path,target.path,body['force'] === true,checkoutId);
           for (const w of affected) toolsByWorkspace.delete(w.id);
           sendJson(response,200,{ok:true}); return;
         } finally { removingTree=false; }
@@ -634,13 +646,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (request.method === 'GET') {
         await ready;
         const workspaces = await Promise.all(registry.list().map(w => describeWorkspace(w)));
-        const history = await Promise.all(registry.historyRoots().map(async w => {
-          const pool = dirname(w.path);
-          const inferred = pool.endsWith('-worktrees') ? pool.slice(0,-'-worktrees'.length) : undefined;
-          const projectRoot = w.projectRoot ?? workspaces.find(root => root.path === inferred)?.path;
-          return {...w, unavailable:true, unavailableReason:(await registry.status(w.id)).reason, projectRoot, projectName:projectRoot ? basename(projectRoot) : w.name};
-        }));
-        sendJson(response, 200, { workspaces: [...workspaces,...history] });
+        response.setHeader('cache-control', 'no-store');
+        const known = new Set(workspaces.map(w=>w.id));
+        const sessions = await store.list(undefined, () => {});
+        const orphans = [...new Set(sessions.map(s=>s.workspaceId))].filter(id=>!known.has(id) && !registry.isHidden(id)).map(id=>({id,name:serverText('server.unlinkedHistory', { id }),path:'',unavailable:true,unavailableReason:'unregistered'}));
+        sendJson(response, 200, { workspaces: [...workspaces,...orphans] });
         return;
       }
       if (request.method === 'POST') {
@@ -673,7 +683,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       const sessions = await store.list(id);
       const pendingRecovery = [...runWorkspaces].some(([sessionId, owner]) =>
-        (owner === undefined || owner === id) && (activeSessions.has(sessionId) || activeSessions.getBlocked(sessionId)));
+        (owner === undefined || registry.projectId(owner) === registry.projectId(id) || runExecutionPaths.get(sessionId) === undefined) && (activeSessions.has(sessionId) || activeSessions.getBlocked(sessionId)));
       if (pendingRecovery || sessions.some((session) => activeSessions.has(session.id) || activeSessions.getBlocked(session.id))) {
         sendError(response, 409, localizedError('server.projectBusy'));
         return;
@@ -696,12 +706,13 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           return;
         }
         const unreadable: string[] = [];
-        const sessions = await store.list(all ? undefined : workspaceId, id => unreadable.push(id));
+        const sessions = await store.list(undefined, id => unreadable.push(id));
         for (const preview of recoveryPreviews.values()) {
-          if ((all || preview.workspaceId === workspaceId) && !sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
+          if (!sessions.some(s => s.id === preview.id)) sessions.push(toMeta(preview));
         }
         const archived = url.searchParams.get('includeArchived') === 'true';
-        const visible = sessions.filter(s => (!all || registry.get(s.workspaceId) || registry.historyRoots().some(w=>w.id===s.workspaceId)) && (archived || !s.archivedAt));
+        const visible = sessions.map(session => ({ ...session, executionWorkspaceId: registry.execution(session.workspaceId, session.cwd)?.id ?? session.workspaceId }))
+          .filter(s => (all ? !registry.isHidden(s.executionWorkspaceId) : s.executionWorkspaceId === workspaceId || s.workspaceId === workspaceId) && (archived || !s.archivedAt));
         sendJson(response, 200, { unreadable, sessions: visible.map((session) => ({ ...session, running: activeSessions.has(session.id) })) });
         return;
       }
@@ -721,7 +732,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (!['default', 'low', 'medium', 'high'].includes(String(thinking))) {
           sendError(response, 400, localizedError('server.invalidEffort')); return;
         }
-        const record = await store.create(workspaceId, title, isKnownModel(requestedModel) ? requestedModel : model);
+        const cwd = registry.get(workspaceId)!.path;
+        const record = await store.create(registry.projectId(workspaceId)!, title, isKnownModel(requestedModel) ? requestedModel : model, cwd);
         if (thinking !== 'default') { record.thinking = String(thinking); await store.save(record); }
         sendJson(response, 200, { session: toMeta(record) });
         return;
@@ -746,11 +758,12 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           await withSessionWrite(id, async () => {
             const snapshot = await readRecovery(id, runId);
             const main = await store.get(id).catch(() => undefined);
-            if ([main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
+            if ((main && main.cwd !== snapshot.cwd) || [main?.workspaceId, runWorkspaces.get(id)].some(owner => owner !== undefined && owner !== snapshot.workspaceId)) {
               throw localizedError('server.snapshotWorkspace');
             }
             await store.save(snapshot, false);
             runWorkspaces.set(id, snapshot.workspaceId);
+            runExecutionPaths.set(id,await executionKey(snapshot));
           });
         }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }))
         : activeSessions.acknowledgeUnknown(id, runId));
@@ -759,7 +772,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         return;
       }
       recoveryPreviews.delete(id);
-      if (!activeSessions.has(id) && !activeSessions.getBlocked(id)) runWorkspaces.delete(id);
+      if (!activeSessions.has(id) && !activeSessions.getBlocked(id)) { runWorkspaces.delete(id); runExecutionPaths.delete(id); }
       sendJson(response, 200, { ok: true });
       return;
     }
@@ -849,16 +862,17 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const active = activeSessions.get(id);
         const snapshot = {
           session: toMeta(record),
-          workspace: registry.get(record.workspaceId) ?? null,
+          workspace: executionWorkspace(record) ?? null,
           messages: active ? record.messages.slice(0, liveViews.get(id)?.baseCount) : record.messages,
           runs: record.runs ?? [],
           blockedRun: activeSessions.getBlocked(id) ?? null,
-          startConflict: startConflict(record),
+          startConflict: startConflict(record, await executionKey(record)),
           activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
         };
         const historyRevision = createHash('sha256')
           .update(JSON.stringify([snapshot.messages, snapshot.runs, record.model])).digest('hex');
-        const workspaceUnavailable = !await registry.available(record.workspaceId);
+        const execution = executionWorkspace(record);
+        const workspaceUnavailable = !execution || !await registry.available(execution.id);
         sendJson(response, 200, { ...snapshot, workspaceUnavailable, historyRevision, contextBudget: workspaceUnavailable ? null : await contextBudgetFor(record) });
         return;
       }
@@ -973,9 +987,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       sendError(response, 404, localizedError('server.sessionNotFound'));
       return;
     }
-    const conflict = startConflict(initial);
+    const conflict = startConflict(initial, await executionKey(initial));
     if (conflict) { sendJson(response, 409, conflict); return; }
-    const workspace = registry.get(initial.workspaceId);
+    const workspace = executionWorkspace(initial);
     if (workspace === undefined) {
       sendError(response, 409, localizedError('server.workspaceNotFound'));
       return;
@@ -997,11 +1011,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!session) {
         sendError(response, 404, localizedError('server.sessionNotFound')); return;
       }
-      if (!await registry.available(session.workspaceId)) { sendError(response,409,localizedError('server.missingFolder')); return; }
-      const conflict = startConflict(session);
+      const execution = executionWorkspace(session);
+      if (!execution || execution.path !== workspace.path || !await registry.available(execution.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
+      const key = await executionKey(session);
+      // No await between the shared-location check and startRun claiming it.
+      const conflict = startConflict(session, key);
       if (conflict) { sendJson(response, 409, conflict); return; }
       if (body['cancelOnDisconnect'] === true && response.destroyed) return;
-      return startRun(session, workspace, images);
+      return startRun(session, workspace, images, key);
     });
     if (!admission) return;
     const { handle, stopPreview, unsubscribe } = admission;
@@ -1026,7 +1043,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!response.writableEnded && !response.destroyed) response.end();
     }
 
-    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[]) {
+    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[], key: string | undefined) {
     const agent = agentFor(session, workspace, projectContext);
     const modelUsed = session.model ?? model;
     const startedAt = Date.now();
@@ -1069,8 +1086,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     });
 
     // All chat runs can invoke tools. Hold the canonical workspace through persistence, not just SSE.
-    runWorkspaces.set(session.id, workspace.id);
-    const releaseWorkspace = () => { if (!activeSessions.getBlocked(session.id)) runWorkspaces.delete(session.id); };
+    runWorkspaces.set(session.id, session.workspaceId);
+    runExecutionPaths.set(session.id, key);
+    const releaseWorkspace = () => { if (!activeSessions.getBlocked(session.id)) { runWorkspaces.delete(session.id); runExecutionPaths.delete(session.id); } };
     void handle.completion.then(releaseWorkspace, releaseWorkspace);
 
     const preview = { baseCount, startedAt, input: { role: 'user' as const, content: message, ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };

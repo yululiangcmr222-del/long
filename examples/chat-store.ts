@@ -14,7 +14,7 @@ import { serverText, localizedError } from './server-locale.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { checkoutIdentity, inGitDirectory } from './worktrees.ts';
+import { checkoutIdentity, checkoutProjectRoot, inGitDirectory, listTrees } from './worktrees.ts';
 import type { Message, Usage } from '@long/ai';
 
 export interface WorkspaceInfo {
@@ -27,6 +27,8 @@ export interface WorkspaceInfo {
 }
 
 export interface SessionMeta {
+  /** Explicit execution directory for root-owned sessions; absent on legacy sessions. */
+  cwd?: string;
   id: string;
   workspaceId: string;
   title: string;
@@ -150,6 +152,10 @@ export class WorkspaceRegistry {
   private readonly identities = new Map<string,string>();
   private readonly projects = new Map<string,string>();
   private changes: Promise<unknown> = Promise.resolve();
+  private legacySource: string | undefined;
+  private migration: {fromVersion: number; backup: string} | undefined;
+  private migrating = false;
+  private readonly migrationPending = new Set<string>();
 
   private change<T>(action: () => Promise<T>): Promise<T> {
     const next = this.changes.catch(() => undefined).then(async () => {
@@ -168,12 +174,19 @@ export class WorkspaceRegistry {
   /** Load saved roots plus the given defaults (duplicates collapse by real path). */
   async load(defaultPaths: readonly string[]): Promise<void> {
     const saved = await this.readSaved();
+    if (this.legacySource !== undefined && this.indexPath) {
+      const backup = `${this.indexPath}.v0-${randomUUID()}.bak`;
+      await writeFile(backup, this.legacySource, {encoding:'utf8', mode:0o600, flag:'wx'});
+      this.migration = {fromVersion:0, backup};
+      this.migrating = true;
+    }
     for (const path of new Set(saved)) {
       try {
         // A saved path alone cannot prove which checkout owned its sessions.
         const id = this.currentId(path);
         if (!this.identities.has(id) && (this.projects.has(path) || await inGitDirectory(path))) {
           this.retired.set(id, {id, path, name:basename(path), projectRoot:this.projects.get(path)});
+          if (this.migrating) this.migrationPending.add(id);
           continue;
         }
         await this.add(path, { persist: false });
@@ -182,6 +195,11 @@ export class WorkspaceRegistry {
         this.unavailable.add(path);
         console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error));
       }
+    }
+    // Retry only explicitly recorded legacy migration candidates, never ordinary retired records.
+    for (const id of this.migrationPending) {
+      try { await this.recoverLegacy(id); }
+      catch (error) { console.warn(`旧工作区迁移待重试：${id}`, error instanceof Error ? error.message : String(error)); }
     }
     // Defaults fill gaps only. Compare directory locations, never infer ownership from them.
     const recorded = new Set([...saved, ...[...this.hidden.values(), ...this.retired.values()].map(w => w.path)]);
@@ -193,6 +211,7 @@ export class WorkspaceRegistry {
       try { await this.add(key, { persist: false }); known.add(key); }
       catch (error) { console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error)); }
     }
+    this.migrating = false;
     await this.persist();
   }
 
@@ -244,11 +263,22 @@ export class WorkspaceRegistry {
     });
   }
 
+  async rootWorkspaceId(path: string): Promise<string | undefined> {
+    const canonical = await realpath(path).catch(() => resolve(path));
+    const matches = [...this.roots.values()].filter(w => workspaceId(w.path) === workspaceId(canonical));
+    if (matches.length === 1) return matches[0]!.id;
+    if (matches.length) return undefined;
+    const history = this.historyRoots().filter(w => workspaceId(w.path) === workspaceId(canonical));
+    return history.length === 1 ? history[0]!.id : undefined;
+  }
+
+  isHidden(id: string): boolean { return this.hidden.has(id); }
+
   get(id: string): WorkspaceInfo | undefined {
     return this.roots.get(id);
   }
 
-  async status(id: string): Promise<{ available: boolean; reason?: 'missing-directory' | 'identity-mismatch' | 'identity-unreadable' | 'retired' | 'unregistered' }> {
+  async status(id: string): Promise<{ available: boolean; reason?: 'missing-directory' | 'identity-mismatch' | 'identity-unreadable' | 'retired' | 'unregistered'; canRecoverLegacy?: boolean; recoveryError?: string }> {
     const w = this.get(id) ?? this.historyRoots().find(root => root.id === id);
     if (!w) return { available: false, reason: 'unregistered' };
     try {
@@ -257,7 +287,10 @@ export class WorkspaceRegistry {
       const code = (error as NodeJS.ErrnoException).code;
       return { available: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing-directory' : 'identity-unreadable' };
     }
-    if (!this.get(id)) return { available: false, reason: 'retired' };
+    if (!this.get(id)) {
+      try { await this.validateLegacyRecovery(id); return { available:false, reason:'retired', canRecoverLegacy:true }; }
+      catch (error) { return { available:false, reason:'retired', canRecoverLegacy:false, recoveryError:error instanceof Error ? error.message : String(error) }; }
+    }
     const expected = this.identities.get(id);
     if (!expected) return { available: true };
     try {
@@ -271,6 +304,57 @@ export class WorkspaceRegistry {
 
   async available(id: string): Promise<boolean> {
     return (await this.status(id)).available;
+  }
+
+  private async validateLegacyRecovery(id: string) {
+      const old = this.retired.get(id);
+      if (!old) throw new Error('此工作区不是待恢复的历史工作区。');
+      const path = await realpath(old.path);
+      if (!(await stat(path)).isDirectory()) throw new Error('原工作目录不存在。');
+      if (workspaceId(path) !== workspaceId(old.path)) throw new Error('目录实际位置已变化，不能恢复原绑定。');
+      if (id !== workspaceId(path) || [...this.retired.values()].some(w => w.id !== id && workspaceId(w.path) === workspaceId(path))) {
+        throw new Error('此目录存在多代历史身份，不能自动恢复原绑定。');
+      }
+      if ([...this.roots.values(), ...this.hidden.values()].some(w => workspaceId(w.path) === workspaceId(path))) {
+        throw new Error('此目录已关联其他工作区，不能覆盖现有绑定。');
+      }
+      const expected = this.identities.get(id);
+      if (expected && await checkoutIdentity(path).catch(() => undefined) !== expected) throw new Error('工作树身份已变化，不能恢复原绑定。');
+      const actualProject = await checkoutProjectRoot(path);
+      // Without project metadata, require a checkout root (never adopt an ancestor).
+      const recordedProject = old.projectRoot ? await realpath(old.projectRoot) : this.migrationPending.has(id) ? actualProject : await realpath((await listTrees(path))[0]!.path);
+      if (workspaceId(actualProject) !== workspaceId(recordedProject)) throw new Error('实际所属仓库与历史项目不一致，不能恢复。');
+      // Read-only eligibility must not create marker files.
+      const marker = await checkoutIdentity(path).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !expected) return undefined;
+        throw error;
+      });
+      return {old, path, expected, marker};
+  }
+
+  /** Explicit user confirmation is required: a path alone cannot prove ownership. */
+  async recoverLegacy(id: string): Promise<WorkspaceInfo> {
+    return this.change(async () => {
+      const {old, path, expected} = await this.validateLegacyRecovery(id);
+      const identity = await checkoutIdentity(path, true);
+      if (!identity) throw new Error('无法识别原 Git 工作区，请选择有效的仓库目录。');
+      const workspace = { ...old, path };
+      const previousProject = this.projects.get(path);
+      const pendingMigration = this.migrationPending.delete(id);
+      this.retired.delete(id);
+      this.roots.set(id, workspace);
+      if (identity) this.identities.set(id, identity);
+      if (old.projectRoot) this.projects.set(path, old.projectRoot);
+      try { await this.persist(); }
+      catch (error) {
+        this.retired.set(id, old);
+        if (pendingMigration) this.migrationPending.add(id);
+        if (!expected) this.identities.delete(id);
+        if (previousProject === undefined) this.projects.delete(path); else this.projects.set(path, previousProject);
+        throw error;
+      }
+      return workspace;
+    });
   }
 
   /** Register a directory (must exist). Returns the existing entry when known. */
@@ -337,11 +421,21 @@ export class WorkspaceRegistry {
   private async readSaved(): Promise<string[]> {
     if (this.indexPath === undefined) return [];
     let parsed: unknown;
+    let source: string;
     try {
-      parsed = JSON.parse(await readFile(this.indexPath, 'utf8'));
+      source = await readFile(this.indexPath, 'utf8');
+      parsed = JSON.parse(source);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw localizedError('server.workspaceIndexRead', {}, error);
+    }
+    if (Array.isArray(parsed)) this.legacySource = source;
+    else {
+      const envelope = asRecord(parsed);
+      if (envelope?.['schemaVersion'] !== 1) throw localizedError('server.workspaceSchema');
+      const migration = asRecord(envelope['migration']);
+      if (migration?.['fromVersion'] === 0 && typeof migration['backup'] === 'string') this.migration = {fromVersion:0, backup:migration['backup']};
+      parsed = envelope['workspaces'];
     }
     if (!Array.isArray(parsed)) throw localizedError('server.workspaceIndexArray');
     return parsed.flatMap((entry, index) => {
@@ -350,6 +444,9 @@ export class WorkspaceRegistry {
       const project = asRecord(entry)?.['projectRoot'];
       const retiredId = asRecord(entry)?.['retiredId'];
       if (typeof retiredId === 'string') {
+        if (asRecord(entry)?.['migrationPending'] === true) this.migrationPending.add(retiredId);
+        const identity = asRecord(entry)?.['checkoutIdentity'];
+        if (typeof identity === 'string') this.identities.set(retiredId, identity);
         this.retired.set(retiredId,{path,id:retiredId,name:basename(path),...(typeof project === 'string' ? {projectRoot:project} : {})});
         return [];
       }
@@ -367,14 +464,14 @@ export class WorkspaceRegistry {
   }
 
   private async persist(): Promise<void> {
-    if (this.indexPath === undefined) return;
+    if (this.indexPath === undefined || this.migrating) return;
     await mkdir(join(this.indexPath, '..'), { recursive: true });
     const temporary = `${this.indexPath}.${randomUUID()}.tmp`;
     try {
       const ownership = (id: string) => this.identities.has(id) ? {ownerId:id, checkoutIdentity:this.identities.get(id)} : {};
       const active = [...new Set([...this.list().map(w => w.path), ...this.unavailable])].map(path => this.projects.has(path) || this.identities.has(this.currentId(path)) ? {path, projectRoot:this.projects.get(path), ...ownership(this.currentId(path))} : path);
-      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot}));
-      await writeFile(temporary, JSON.stringify([...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))], null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot,...ownership(id),...(this.migrationPending.has(id) ? {migrationPending:true} : {})}));
+      await writeFile(temporary, JSON.stringify({schemaVersion:1, migration:this.migration, workspaces:[...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))]}, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporary, this.indexPath);
     } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   }
@@ -384,7 +481,10 @@ export class WorkspaceRegistry {
 export class SessionStore {
   private readonly directory: string;
 
-  constructor(dataDir: string) {
+  private readonly resolveRootOwner?: (path: string) => Promise<string | undefined>;
+
+  constructor(dataDir: string, resolveRootOwner?: (path: string) => Promise<string | undefined>) {
+    this.resolveRootOwner = resolveRootOwner;
     this.directory = join(dataDir, 'sessions');
   }
 
@@ -406,11 +506,12 @@ export class SessionStore {
     return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  async create(workspaceIdValue: string, title = '新对话', model?: string): Promise<SessionRecord> {
+  async create(workspaceIdValue: string, title = '新对话', model?: string, cwd?: string): Promise<SessionRecord> {
     const now = new Date().toISOString();
     const record: SessionRecord = {
       id: randomUUID(),
       workspaceId: workspaceIdValue,
+      ...(cwd !== undefined ? { cwd } : {}),
       title,
       ...(model !== undefined ? { model } : {}),
       createdAt: now,
@@ -498,12 +599,14 @@ export class SessionStore {
         ? record.workspaceId
         : (record.workspaceId === undefined || record.workspaceId === '') &&
           typeof record.projectRoot === 'string' && isAbsolute(record.projectRoot)
-          ? workspaceId(record.projectRoot) : undefined;
+          ? this.resolveRootOwner ? await this.resolveRootOwner(record.projectRoot) : workspaceId(record.projectRoot) : undefined;
       if (record.id !== id || !owner) throw new Error('Invalid session identity.');
+      if (record.cwd !== undefined && (typeof record.cwd !== 'string' || !isAbsolute(record.cwd))) throw new Error('Invalid session execution directory.');
       if (record.messages !== undefined && !Array.isArray(record.messages)) throw new Error('Invalid session messages.');
       return {
         id: record.id,
         workspaceId: owner,
+        ...(record.cwd !== undefined ? {cwd:record.cwd} : {}),
         title: typeof record.title === 'string' && record.title !== '' ? record.title : '新对话',
         ...(typeof record.model === 'string' && record.model !== '' ? { model: record.model } : {}),
         ...(typeof record.thinking === 'string' ? { thinking: record.thinking } : {}),
@@ -526,6 +629,7 @@ export function toMeta(record: SessionRecord): SessionMeta {
   return {
     id: record.id,
     workspaceId: record.workspaceId,
+    ...(record.cwd !== undefined ? {cwd:record.cwd} : {}),
     title: record.title,
     ...(record.model !== undefined ? { model: record.model } : {}),
     ...(record.thinking !== undefined ? { thinking: record.thinking } : {}),

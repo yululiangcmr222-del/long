@@ -1161,7 +1161,11 @@ input, textarea, [contenteditable]:not([contenteditable="false"]) { caret-color:
 .topbar { padding: 6px 20px; min-height: 48px; background: var(--surface); gap: 10px; }
 .brand-text { flex: 1; }
 .brand-text h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.breadcrumb { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
+.breadcrumb { font-size: 12px; color: var(--muted); margin-bottom: 4px; overflow-wrap: anywhere; }
+#checkout-selector { align-self: flex-start; margin-bottom: 6px; }
+#checkout-selector[hidden] { display: none; }
+#workspace-history-notice { line-height: 1.6; }
+#workspace-history-notice .button { margin: 6px 0; }
 .breadcrumb span { margin: 0 8px; opacity: .5; }
 .brand-text p { font-size: 10px; }
 .messages { min-height: 0; scroll-behavior: auto; overflow-anchor: none; padding-top: clamp(16px, 3vw, 32px); padding-bottom: 24px; }

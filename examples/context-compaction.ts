@@ -104,7 +104,7 @@ export function compactingProvider(provider: LLMProvider, options: {
         const key = request.extra?.['max_completion_tokens'] !== undefined ? 'max_completion_tokens' : 'max_tokens';
         const configured = request.extra?.[key] ?? request.maxOutputTokens;
         const limit = Math.floor(Math.min(typeof configured === 'number' ? configured : 8192, 8192, window / 4, remaining));
-        const timeoutMs = Math.min(90_000, deadline - Date.now());
+        const timeoutMs = Math.min(150_000, deadline - Date.now());
         if (timeoutMs <= 0) throw localizedError('server.compactionTimeout');
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(localizedError('server.summaryTimeout')), timeoutMs);
