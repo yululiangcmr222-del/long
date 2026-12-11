@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from './i18n.js';
 export function outlineLabel(text, limit = 64) {
   // shortcut: heuristic redaction only; review screenshots before sharing them.
   const label = text
@@ -31,12 +32,12 @@ export function createConversationOutline(container, scroll) {
   toggle.type = 'button';
   toggle.className = 'button ghost outline-toggle';
   toggle.setAttribute('aria-controls', 'conversation-outline');
-  toggle.title = '悬停查看对话导航';
+  toggle.title = t('activity.outlineHint');
   main.append(toggle);
   const railHint = document.createElement('div');
   railHint.id = 'outline-rail-hint';
   railHint.className = 'outline-rail-hint';
-  railHint.textContent = '点击定位 · 拖动浏览';
+  railHint.textContent = t('activity.rail');
   toggle.setAttribute('aria-describedby', railHint.id);
   main.append(railHint);
   // Keep the hover rail clear of native and overlay scrollbars.
@@ -52,17 +53,17 @@ export function createConversationOutline(container, scroll) {
   };
   const panel = document.createElement('nav');
   panel.id = 'conversation-outline';
-  panel.setAttribute('aria-label', '对话导航');
+  panel.setAttribute('aria-label', t('activity.outline'));
   const heading = document.createElement('div');
   heading.className = 'outline-heading';
   const title = document.createElement('span');
-  title.textContent = '对话导航';
+  title.textContent = t('activity.outline');
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'button ghost outline-close';
   close.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-  close.title = '收起对话导航';
-  close.setAttribute('aria-label', '收起对话导航');
+  close.title = t('activity.closeOutline');
+  close.setAttribute('aria-label', close.title);
   heading.append(title, close);
   const list = document.createElement('div');
   list.className = 'outline-list';
@@ -113,9 +114,9 @@ export function createConversationOutline(container, scroll) {
     toggle.hidden = !available;
     panel.hidden = !available || !open;
     toggle.setAttribute('aria-expanded', String(available && open));
-    const label = '对话导航：点击定位，拖动浏览';
+    const label = t('activity.outlineLabel');
     toggle.setAttribute('aria-label', label);
-    toggle.title = '点击或拖动快速定位 · 悬停查看对话导航';
+    toggle.title = t('activity.outlineTitle');
   };
   const cancelClose = () => { clearTimeout(closeTimer); closeTimer = 0; };
   const show = () => { cancelClose(); open = true; display(); revealActive(); };
@@ -203,7 +204,7 @@ export function createConversationOutline(container, scroll) {
         existing.button.querySelector('.outline-label').textContent = item.label;
         existing.button.querySelector('.outline-marker').textContent = item.user ? String(turn) : 'A';
         existing.button.title = item.label;
-        existing.button.setAttribute('aria-label', item.user ? `第 ${turn} 轮：${item.label}` : item.label);
+        existing.button.setAttribute('aria-label', item.user ? t('activity.turn', { turn, label: item.label }) : item.label);
         previous.delete(item.target);
         return existing;
       }
@@ -219,7 +220,7 @@ export function createConversationOutline(container, scroll) {
       label.textContent = item.label;
       button.append(marker, label);
       button.title = item.label;
-      button.setAttribute('aria-label', item.user ? `第 ${turn} 轮：${item.label}` : item.label);
+      button.setAttribute('aria-label', item.user ? t('activity.turn', { turn, label: item.label }) : item.label);
       button.addEventListener('click', () => {
         scroll.pause();
         const top = item.target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 16;
@@ -249,6 +250,15 @@ export function createConversationOutline(container, scroll) {
   new MutationObserver(() => {
     if (!timer) timer = setTimeout(() => { timer = 0; rebuild(); }, 400);
   }).observe(container, { childList: true, subtree: true, characterData: true });
+  onLocaleChange(() => {
+    railHint.textContent = t('activity.rail');
+    panel.setAttribute('aria-label', t('activity.outline'));
+    title.textContent = t('activity.outline');
+    close.title = t('activity.closeOutline');
+    close.setAttribute('aria-label', close.title);
+    rebuild();
+    display();
+  });
   rebuild();
   display();
 }

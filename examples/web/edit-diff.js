@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 export function renderEditDiff(content) {
   let diff;
   try { diff = JSON.parse(content).diff; } catch { return null; }
@@ -17,9 +18,9 @@ export function renderEditDiff(content) {
   const view = element('div', 'edit-diff');
   view.setAttribute('tabindex', '0');
   view.setAttribute('role', 'region');
-  view.setAttribute('aria-label', '文件修改对比');
+  view.setAttribute('aria-label', t('activity.diff'));
   const grid = element('div', 'edit-diff-grid');
-  grid.append(element('div', 'edit-diff-heading', '修改前'), element('div', 'edit-diff-heading', '修改后'));
+  grid.append(element('div', 'edit-diff-heading', t('activity.before')), element('div', 'edit-diff-heading', t('activity.after')));
   for (const row of diff.rows) {
     if (row.kind === 'gap') { grid.append(element('div', 'edit-diff-gap', row.oldText)); continue; }
     for (const side of ['old', 'new']) {
@@ -32,9 +33,9 @@ export function renderEditDiff(content) {
       grid.append(cell);
     }
   }
-  if (diff.eof && diff.eof.before !== diff.eof.after) grid.append(element('div', 'edit-diff-gap', diff.eof.after ? '已添加文件末尾换行' : '已移除文件末尾换行'));
-  if (!diff.rows.length && !diff.truncated && !diff.eof) grid.append(element('div', 'edit-diff-gap', '无文本变化'));
-  if (diff.truncated) grid.append(element('div', 'edit-diff-gap', '差异已达展示上限，部分内容未展示；文件编辑结果不受影响。'));
+  if (diff.eof && diff.eof.before !== diff.eof.after) grid.append(element('div', 'edit-diff-gap', t(diff.eof.after ? 'activity.newlineAdded' : 'activity.newlineRemoved')));
+  if (!diff.rows.length && !diff.truncated && !diff.eof) grid.append(element('div', 'edit-diff-gap', t('activity.unchanged')));
+  if (diff.truncated) grid.append(element('div', 'edit-diff-gap', t('activity.truncated')));
   view.append(grid);
   return view;
 }

@@ -1,3 +1,4 @@
+import { t } from '../examples/web/i18n.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -50,13 +51,13 @@ function setup() {
   const question = new Element(); question.className = 'bubble'; question.textContent = 'Question';
   container.targets = [question];
   const context = vm.createContext({
-    document, matchMedia: () => ({ matches: false }),
+    t, onLocaleChange: () => {}, document, matchMedia: () => ({ matches: false }),
     ResizeObserver: class { observe() {} },
     MutationObserver: class { constructor(callback: () => void) { mutations.push(callback); } observe() {} },
     setTimeout: (callback: () => void) => { timers.set(++id, callback); return id; },
     clearTimeout: (key: number) => timers.delete(key), requestAnimationFrame: (callback: () => void) => { callback(); return 1; },
   });
-  const source = readFileSync(new URL('../examples/web/conversation-outline.js', import.meta.url), 'utf8').replaceAll('export function', 'function');
+  const source = readFileSync(new URL('../examples/web/conversation-outline.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export function', 'function');
   vm.runInContext(source, context);
   let paused = 0;
   context.createConversationOutline(container, { pause() { paused++; } });

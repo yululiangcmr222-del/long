@@ -1492,7 +1492,7 @@ async function send(text) {
   setBusy(true);
   const sessionId = state.sessionId;
 
-  view.progress.phase = '正在连接';
+  view.progress.phase = 'connecting';
   view.lastActivity = performance.now();
   paintProgress(view);
   if (creatingSession) {

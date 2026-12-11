@@ -1,6 +1,8 @@
+import { activityResource } from './activity.js';
 import { settingsResource } from './settings.js';
 export default {
   ...settingsResource(1),
+  ...activityResource(1),
   'tools.steps_one': '{{count}} model call', 'tools.steps_other': '{{count}} model calls',
   'tools.calls_one': '{{count}} tool call', 'tools.calls_other': '{{count}} tool calls',
   'tools.failures_one': '{{count}} failure', 'tools.failures_other': '{{count}} failures',

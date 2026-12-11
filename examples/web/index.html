@@ -11,14 +11,14 @@
   </head>
   <body>
     <div class="app">
-      <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="关闭导航" hidden></button>
-      <aside id="sidebar" class="sidebar" aria-label="工作区与会话">
+      <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="关闭导航" data-i18n-label="settings.closeNav" hidden></button>
+      <aside id="sidebar" class="sidebar" aria-label="工作区与会话" data-i18n-label="settings.side">
         <div class="sidebar-head">
-          <div class="workspace-brand"><img class="brand-mark" src="/dragon.svg" alt="中国龙标识" /><strong>Long</strong><button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="关闭导航"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+          <div class="workspace-brand"><img class="brand-mark" src="/dragon.svg" alt="中国龙标识" data-i18n-alt="settings.logo" /><strong>Long</strong><button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="关闭导航" data-i18n-label="settings.closeNav"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
           <button id="new-session" class="button sidebar-new" type="button"><span data-i18n="nav.new">新会话</span><kbd>Alt N</kbd></button>
-          <label class="session-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" /><kbd>Ctrl K</kbd></label>
+          <label class="session-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" data-i18n-placeholder="nav.search" data-i18n-label="nav.search" /><kbd>Ctrl K</kbd></label>
         </div>
-        <div class="section-label history-label"><span data-i18n="nav.workspaces">工作区</span><button id="workspace-toggle" class="icon-button" type="button" aria-label="添加项目目录" title="添加项目目录"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 13v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l3 4h3M19 2v8m-4-4h8"/></svg></button><span id="session-count" hidden>0</span></div>
+        <div class="section-label history-label"><span data-i18n="nav.workspaces">工作区</span><button id="workspace-toggle" class="icon-button" type="button" aria-label="添加项目目录" title="添加项目目录" data-i18n-label="settings.addDir" data-i18n-title="settings.addDir"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 13v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l3 4h3M19 2v8m-4-4h8"/></svg></button><span id="session-count" hidden>0</span></div>
         <div class="sidebar-history">
           <ul id="session-list" class="session-list"></ul>
           <button id="archived-sessions" type="button" aria-pressed="false" aria-controls="session-list"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM9 13h6"/></svg><span id="archive-label" data-i18n="nav.archived">已归档</span><span aria-hidden="true">·</span><span id="archive-count">0</span><span class="archive-chevron" aria-hidden="true">›</span></button>
@@ -28,38 +28,38 @@
           <button id="model-settings-open" class="button ghost" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--bg)"/><circle cx="15" cy="17" r="3" fill="var(--bg)"/></svg><span data-i18n="nav.settings">设置</span></button>
           <span id="runtime-safety" class="runtime-safety" hidden></span>
         </div>
-        <div id="sidebar-resize" class="sidebar-resize" role="separator" tabindex="0" aria-label="调整侧边栏宽度" aria-orientation="vertical" aria-controls="sidebar" aria-valuemin="220" aria-valuemax="420" aria-valuenow="250" title="拖动调整宽度，双击复原；方向键微调"></div>
+        <div id="sidebar-resize" class="sidebar-resize" role="separator" tabindex="0" aria-label="调整侧边栏宽度" aria-orientation="vertical" aria-controls="sidebar" aria-valuemin="220" aria-valuemax="420" aria-valuenow="250" title="拖动调整宽度，双击复原；方向键微调" data-i18n-title="settings.resizeHelp" data-i18n-label="settings.resize"></div>
       </aside>
       <section class="main">
         <header class="topbar">
-          <button id="sidebar-toggle" class="icon-button mobile-only" type="button" aria-label="打开导航" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <button id="sidebar-toggle" class="icon-button mobile-only" type="button" aria-label="打开导航" data-i18n-label="settings.openNav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           <div class="brand-text"><div id="current-project" class="breadcrumb"></div><h1 id="session-title" data-i18n="nav.new">新会话</h1></div>
-          <button id="context-budget" class="button ghost context-budget" type="button" aria-expanded="false" aria-controls="session-overview" aria-label="会话信息" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5 19V13M12 19V5M19 19V9"/></svg></button>
+          <button id="context-budget" class="button ghost context-budget" type="button" aria-expanded="false" aria-controls="session-overview" aria-label="会话信息" data-i18n-label="settings.info" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5 19V13M12 19V5M19 19V9"/></svg></button>
         </header>
-        <section id="session-overview" class="session-overview" aria-label="会话信息" hidden></section>
-        <main id="messages" class="messages" aria-live="polite" aria-label="对话内容">
+        <section id="session-overview" class="session-overview" aria-label="会话信息" data-i18n-label="settings.info" hidden></section>
+        <main id="messages" class="messages" aria-live="polite" aria-label="对话内容" data-i18n-label="settings.conversation">
           <section id="empty" class="empty">
-            <img class="welcome-mark" src="/dragon.svg" alt="Long 中国龙" />
+            <img class="welcome-mark" src="/dragon.svg" alt="Long 中国龙" data-i18n-alt="settings.welcomeLogo" />
             <div class="welcome-copy"><h2>Long</h2><p data-i18n="chat.welcome">今天，我们一起完成什么？</p></div>
           </section>
         </main>
         <div class="jump-wrap"><button id="jump-bottom" class="button ghost" type="button" hidden data-i18n="chat.latest">↓ 回到最新消息</button></div>
         <form id="composer" class="composer" autocomplete="off">
           <details id="home-workspace-menu" class="home-workspace row-menu">
-            <summary aria-label="选择任务工作目录"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7h7l2 2h9v11H3Z"/><path d="M3 7V4h7l2 3"/></svg><span id="home-workspace-name" data-i18n="nav.folder">选择目录</span><span aria-hidden="true">⌄</span></summary>
+            <summary aria-label="选择任务工作目录" data-i18n-label="settings.pickFolder"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7h7l2 2h9v11H3Z"/><path d="M3 7V4h7l2 3"/></svg><span id="home-workspace-name" data-i18n="nav.folder">选择目录</span><span aria-hidden="true">⌄</span></summary>
             <div class="home-workspace-panel">
-              <input id="home-workspace-search" type="search" placeholder="筛选项目…" aria-label="筛选工作目录" />
-              <div id="home-workspace-list" class="home-workspace-list" aria-label="工作目录列表"></div>
+              <input id="home-workspace-search" type="search" placeholder="筛选项目…" aria-label="筛选工作目录" data-i18n-placeholder="nav.filter" data-i18n-label="settings.filterFolder" />
+              <div id="home-workspace-list" class="home-workspace-list" aria-label="工作目录列表" data-i18n-label="settings.folderList"></div>
             </div>
           </details>
           <section id="steering-queue" class="steering-queue" aria-label="Queued steering" aria-live="polite" hidden></section>
           <p id="workspace-history-notice" role="status" hidden data-i18n="settings.historyNotice">原工作目录已不存在。对话记录已保留，请在可用工作区新建会话。</p>
-          <div id="image-previews" class="image-previews" role="group" aria-label="待发送图片"></div>
+          <div id="image-previews" class="image-previews" role="group" aria-label="待发送图片" data-i18n-label="settings.pendingImages"></div>
           <div id="composer-inner" class="composer-inner">
-            <div id="file-mentions" class="file-mentions" aria-label="选择工作区文件" hidden></div>
+            <div id="file-mentions" class="file-mentions" aria-label="选择工作区文件" data-i18n-label="settings.pickFile" hidden></div>
             <input id="image-input" type="file" multiple hidden />
-            <textarea id="input" name="message" rows="2" placeholder="输入消息…" title="Enter 发送，Shift + Enter 换行" aria-label="消息输入框"></textarea>
-            <div class="composer-toolbar"><div class="composer-options"><button id="attach-image" class="icon-button attachment-trigger" type="button" title="添加文件（单文件 20 MiB，图片 5 MiB）" aria-label="添加文件"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L6 21M3 16l4-4 4 4"/></svg></button><select id="model-select" class="model-select" aria-label="选择模型" title="选择模型"></select><select id="thinking-select" class="model-select" aria-label="推理强度" title="仅适用于支持 reasoning_effort 的接口"><option value="default">Default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div><div class="send-actions"><button id="send" class="button primary" type="submit" aria-label="发送消息" title="发送消息" data-i18n="chat.send">发送 ↑</button><button id="stop" class="button danger" type="button" aria-label="停止生成" title="停止生成" hidden><span aria-hidden="true"></span></button></div></div>
+            <textarea id="input" name="message" rows="2" placeholder="输入消息…" title="Enter 发送，Shift + Enter 换行" aria-label="消息输入框" data-i18n-label="chat.message" data-i18n-title="chat.keys" data-i18n-placeholder="chat.input"></textarea>
+            <div class="composer-toolbar"><div class="composer-options"><button id="attach-image" class="icon-button attachment-trigger" type="button" title="添加文件（单文件 20 MiB，图片 5 MiB）" aria-label="添加文件" data-i18n-label="settings.attach" data-i18n-title="settings.attachLimit"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L6 21M3 16l4-4 4 4"/></svg></button><select id="model-select" class="model-select" aria-label="选择模型" title="选择模型" data-i18n-label="settings.pickModel" data-i18n-title="settings.pickModel"></select><select id="thinking-select" class="model-select" aria-label="推理强度" title="仅适用于支持 reasoning_effort 的接口" data-i18n-title="settings.effortHelp" data-i18n-label="settings.effort"><option value="default">Default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div><div class="send-actions"><button id="send" class="button primary" type="submit" aria-label="发送消息" title="发送消息" data-i18n-title="chat.sendHint" data-i18n-label="chat.sendHint" data-i18n="chat.send">发送 ↑</button><button id="stop" class="button danger" type="button" aria-label="停止生成" title="停止生成" data-i18n-title="chat.stop" data-i18n-label="chat.stop" hidden><span aria-hidden="true"></span></button></div></div>
           </div>
           <button id="restore-session" class="button ghost" type="button" hidden data-i18n="settings.resumeChat">恢复会话以继续聊天</button>
           <div class="composer-foot"><span id="status" role="status" data-i18n="chat.ready">就绪</span></div>
@@ -67,28 +67,28 @@
       </section>
     </div>
     <dialog id="folder-dialog" class="folder-dialog" aria-labelledby="folder-title">
-      <div class="folder-header"><div><h2 id="folder-title" data-i18n="settings.addProject">添加项目</h2></div><button id="folder-close" class="icon-button" type="button" aria-label="关闭文件夹选择器"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+      <div class="folder-header"><div><h2 id="folder-title" data-i18n="settings.addProject">添加项目</h2></div><button id="folder-close" class="icon-button" type="button" aria-label="关闭文件夹选择器" data-i18n-label="settings.closeFolder"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
       <div class="folder-body">
-        <nav class="folder-places" aria-label="快捷位置"><h3 data-i18n="settings.places">快捷位置</h3><div id="folder-shortcuts" class="folder-shortcuts"></div></nav>
+        <nav class="folder-places" aria-label="快捷位置" data-i18n-label="settings.places"><h3 data-i18n="settings.places">快捷位置</h3><div id="folder-shortcuts" class="folder-shortcuts"></div></nav>
         <div class="folder-browser">
-          <form id="workspace-form" class="folder-address"><label class="visually-hidden" for="workspace-path" data-i18n="settings.path">目录路径</label><input id="workspace-path" spellcheck="false" placeholder="输入或粘贴文件夹路径" /><button class="button ghost" type="submit" data-i18n="settings.go">前往</button></form>
+          <form id="workspace-form" class="folder-address"><label class="visually-hidden" for="workspace-path" data-i18n="settings.path">目录路径</label><input id="workspace-path" spellcheck="false" placeholder="输入或粘贴文件夹路径" data-i18n-placeholder="settings.pathHint" /><button class="button ghost" type="submit" data-i18n="settings.go">前往</button></form>
           <div class="folder-location"><button id="folder-up" class="button ghost" type="button" data-i18n="settings.up">↑ 上一级</button></div>
-          <div id="folder-list" class="folder-list" aria-label="子文件夹"></div>
+          <div id="folder-list" class="folder-list" aria-label="子文件夹" data-i18n-label="settings.children"></div>
           <p id="folder-error" class="folder-error" role="status"></p>
         </div>
       </div>
       <div class="folder-footer"><div class="folder-selection"><span data-i18n="settings.selected">当前选择</span><strong id="folder-current"></strong></div><button id="folder-select" class="button primary" type="button" data-i18n="settings.addThis">添加此项目</button></div>
     </dialog>
     <dialog id="model-settings-dialog" class="folder-dialog" aria-labelledby="model-settings-title">
-      <header class="settings-header"><h2 id="model-settings-title" data-i18n="nav.settings">设置</h2><nav aria-label="设置分类"><button id="skills-model-tab" type="button" aria-current="page" aria-controls="model-settings-form" data-i18n="settings.models">模型</button><button id="skills-settings-open" type="button" aria-controls="skills-dialog" data-i18n="settings.skills">技能</button></nav><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭设置"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
-      <section id="skills-dialog" aria-label="技能设置" hidden>
+      <header class="settings-header"><h2 id="model-settings-title" data-i18n="nav.settings">设置</h2><nav aria-label="设置分类" data-i18n-label="settings.categories"><button id="skills-model-tab" type="button" aria-current="page" aria-controls="model-settings-form" data-i18n="settings.models">模型</button><button id="skills-settings-open" type="button" aria-controls="skills-dialog" data-i18n="settings.skills">技能</button></nav><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭设置" data-i18n-label="settings.close"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+      <section id="skills-dialog" aria-label="技能设置" data-i18n-label="settings.skillTab" hidden>
       <div class="skills-layout">
         <aside class="skills-sidebar"><label class="skills-scope-label" for="skills-scope" data-i18n="settings.scope">技能范围</label><select id="skills-scope"><option value="global" data-i18n="settings.global">全局</option><option value="project" data-i18n="settings.project">当前项目</option></select><div class="skills-list-heading" data-i18n="settings.installed">已安装 <span id="skills-count">0</span></div><div id="skills-list"></div><button id="skills-add" class="button ghost" type="button" data-i18n="settings.add">＋ 添加技能</button></aside>
         <main class="skills-main">
           <section id="skills-add-panel"><div class="skills-heading"><h3 data-i18n="settings.addTitle">添加技能</h3><a href="https://skills.sh" target="_blank" rel="noreferrer">skills.sh ↗</a></div><p id="skills-root" class="skills-path"></p>
-            <div class="skills-install-tabs" aria-label="安装方式"><button id="skills-search-tab" type="button" aria-pressed="true" data-i18n="settings.searchSkills">搜索技能</button><button id="skills-repo-tab" type="button" aria-pressed="false" data-i18n="settings.github">从 GitHub 安装</button></div>
-            <div id="skills-search-panel"><form id="skills-search-form" class="skills-input-row"><input id="skills-query" aria-label="搜索技能" placeholder="搜索技能，例如 superpowers" /><button id="skills-search" class="button primary" type="submit" data-i18n="settings.search">搜索</button></form><div id="skills-results"><p class="skills-empty" data-i18n="settings.searchHelp">搜索社区技能，选择后安装到当前范围。</p></div></div>
-            <div id="skills-repo-panel" hidden><form id="skills-install-form" class="skills-input-row"><input id="skills-source" aria-label="GitHub 仓库" placeholder="owner/repository" /><button id="skills-install" class="button primary" type="submit" data-i18n="settings.installAll">安装整包</button></form><p class="settings-note" data-i18n="settings.repoHelp">例如 obra/superpowers。安装仓库 skills/ 下的全部技能，不执行安装脚本。</p></div>
+            <div class="skills-install-tabs" aria-label="安装方式" data-i18n-label="settings.method"><button id="skills-search-tab" type="button" aria-pressed="true" data-i18n="settings.searchSkills">搜索技能</button><button id="skills-repo-tab" type="button" aria-pressed="false" data-i18n="settings.github">从 GitHub 安装</button></div>
+            <div id="skills-search-panel"><form id="skills-search-form" class="skills-input-row"><input id="skills-query" aria-label="搜索技能" placeholder="搜索技能，例如 superpowers" data-i18n-label="settings.searchSkills" data-i18n-placeholder="settings.query" /><button id="skills-search" class="button primary" type="submit" data-i18n="settings.search">搜索</button></form><div id="skills-results"><p class="skills-empty" data-i18n="settings.searchHelp">搜索社区技能，选择后安装到当前范围。</p></div></div>
+            <div id="skills-repo-panel" hidden><form id="skills-install-form" class="skills-input-row"><input id="skills-source" aria-label="GitHub 仓库" data-i18n-label="settings.repository" placeholder="owner/repository" /><button id="skills-install" class="button primary" type="submit" data-i18n="settings.installAll">安装整包</button></form><p class="settings-note" data-i18n="settings.repoHelp">例如 obra/superpowers。安装仓库 skills/ 下的全部技能，不执行安装脚本。</p></div>
           </section>
           <section id="skills-detail-panel" hidden><div class="skills-heading"><h3 id="skills-detail-title"></h3><button id="skills-toggle" class="button ghost" type="button" data-i18n="settings.disable">停用</button></div><p id="skills-detail-source" class="skills-path"></p><p id="skills-detail-description" class="settings-note"></p><pre id="skills-content"></pre><div id="skills-packages"></div></section>
         </main>
@@ -97,23 +97,23 @@
       </section>
       <form id="model-settings-form" class="model-settings-form">
         <div class="settings-layout">
-        <nav class="settings-nav" aria-label="服务商与模型"><button id="settings-default-open" class="settings-provider-entry" type="button" data-i18n="settings.defaultModel">默认模型</button><div id="settings-provider-list"></div><button id="provider-add" class="button ghost" type="button" data-i18n="settings.addProvider">＋ 添加服务商</button></nav>
+        <nav class="settings-nav" aria-label="服务商与模型" data-i18n-label="settings.providers"><button id="settings-default-open" class="settings-provider-entry" type="button" data-i18n="settings.defaultModel">默认模型</button><div id="settings-provider-list"></div><button id="provider-add" class="button ghost" type="button" data-i18n="settings.addProvider">＋ 添加服务商</button></nav>
         <div class="settings-body">
         <div class="settings-columns">
         <p id="settings-empty" class="settings-note" hidden data-i18n="settings.empty">尚未配置模型连接。点击“＋ 添加服务商”添加自己的服务地址、API Key 和模型；Long 不提供内置模型服务。</p>
         <section id="settings-provider-panel" class="settings-section"><div class="settings-section-heading"><div><h3 data-i18n="settings.connection">服务连接</h3><p data-i18n="settings.connectionHelp">选择服务商，填写地址和凭证</p></div><button id="provider-delete" class="button danger settings-delete" type="button" data-i18n="settings.deleteProvider">删除服务商</button></div>
         <label data-i18n="settings.displayName">显示名称<input id="settings-provider-name" required /></label>
         <label data-i18n="settings.endpoint">接口地址 · Base URL<input id="settings-base-url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
-        <label>API Key<input id="settings-api-key" type="password" autocomplete="new-password" placeholder="留空保留现有密钥" /></label>
+        <label>API Key<input id="settings-api-key" type="password" autocomplete="new-password" placeholder="留空保留现有密钥" data-i18n-placeholder="settings.keepKey" /></label>
         <details class="settings-advanced"><summary data-i18n="settings.advanced">高级连接选项</summary>
-        <label data-i18n="settings.envKey">密钥环境变量<input id="settings-key-env" placeholder="例如 OPENAI_API_KEY" spellcheck="false" /></label>
-        <label class="settings-inline"><input id="settings-clear-key" type="checkbox" / data-i18n="settings.clearKey">清除已保存的密钥（本地服务可无需密钥）</label>
+        <label data-i18n="settings.envKey">密钥环境变量<input id="settings-key-env" placeholder="例如 OPENAI_API_KEY" data-i18n-placeholder="settings.envExample" spellcheck="false" /></label>
+        <label class="settings-inline" data-i18n="settings.clearKey"><input id="settings-clear-key" type="checkbox" />清除已保存的密钥（本地服务可无需密钥）</label>
         <label data-i18n="settings.providerId">服务商 ID<input id="settings-provider-id" required pattern="[A-Za-z0-9_-]+" /></label></details>
         <div class="settings-actions"><button id="model-add" class="button ghost" type="button" data-i18n="settings.addModel">＋ 手动添加模型</button><button id="models-discover" class="button ghost" type="button" data-i18n="settings.discover">保存配置并获取模型 →</button></div><p class="settings-note" data-i18n="settings.discoverHelp">此操作会先保存当前全部配置，再访问该服务。返回的模型自动填入模型列表，导入结果需再次保存。</p></section>
         <section id="settings-model-panel" class="settings-section" hidden><div class="settings-section-heading"><div><h3 data-i18n="settings.models">模型</h3><p data-i18n="settings.modelHelp">从获取的列表选择，或手动填写模型 ID</p></div></div>
-        <label data-i18n="settings.modelId">模型 ID<input id="settings-model-id" required placeholder="填写服务商提供的真实模型 ID" spellcheck="false" /></label>
+        <label data-i18n="settings.modelId">模型 ID<input id="settings-model-id" required placeholder="填写服务商提供的真实模型 ID" data-i18n-placeholder="settings.modelPlaceholder" spellcheck="false" /></label>
         <label data-i18n="settings.modelName">模型显示名称<input id="settings-model-name" /></label>
-        <details class="settings-advanced"><summary data-i18n="settings.advancedModel">高级参数 · 输出限制与推理</summary><div class="settings-grid"><label data-i18n="settings.context">上下文窗口（元数据）<input id="settings-context" type="number" min="1" placeholder="未指定" /></label><label data-i18n="settings.maxTokens">最大输出 Token<input id="settings-output" type="number" min="1" placeholder="服务端默认" /></label><label>Temperature<input id="settings-temperature" type="number" min="0" max="2" step="0.05" placeholder="不发送" /></label><label data-i18n="settings.effort">推理强度<select id="settings-effort"><option value="" data-i18n="settings.omit">不发送</option><option>low</option><option>medium</option><option>high</option></select></label></div>
+        <details class="settings-advanced"><summary data-i18n="settings.advancedModel">高级参数 · 输出限制与推理</summary><div class="settings-grid"><label data-i18n="settings.context">上下文窗口（元数据）<input id="settings-context" type="number" min="1" placeholder="未指定" data-i18n-placeholder="settings.unspecified" /></label><label data-i18n="settings.maxTokens">最大输出 Token<input id="settings-output" type="number" min="1" placeholder="服务端默认" data-i18n-placeholder="settings.defaultValue" /></label><label>Temperature<input id="settings-temperature" type="number" min="0" max="2" step="0.05" placeholder="不发送" data-i18n-placeholder="settings.omit" /></label><label data-i18n="settings.effort">推理强度<select id="settings-effort"><option value="" data-i18n="settings.omit">不发送</option><option>low</option><option>medium</option><option>high</option></select></label></div>
         <label data-i18n="settings.limitField">输出上限字段<select id="settings-token-param"><option>max_tokens</option><option>max_completion_tokens</option></select></label>
         </details><div class="settings-actions"><button id="model-delete" class="button danger settings-delete" type="button" data-i18n="settings.deleteModel">删除当前模型</button></div></section>
         </div>
@@ -126,16 +126,16 @@
         <div class="folder-footer"><button id="model-settings-save" class="button primary" type="submit" data-i18n="settings.save">保存并关闭</button></div></div>
       </form>
     </dialog>
-    <dialog id="image-preview-dialog" aria-label="图片预览">
-      <button type="button" autofocus aria-label="关闭图片预览"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
-      <img alt="用户发送的图片" />
+    <dialog id="image-preview-dialog" aria-label="图片预览" data-i18n-label="settings.preview">
+      <button type="button" autofocus aria-label="关闭图片预览" data-i18n-label="settings.closePreview"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+      <img alt="用户发送的图片" data-i18n-alt="settings.image" />
     </dialog>
     <script type="module" src="/app.js"></script>
   <dialog id="worktree-dialog" class="folder-dialog" aria-labelledby="worktree-title">
-    <header class="settings-header"><h2 id="worktree-title" data-i18n="settings.worktrees">Git 工作区</h2><button type="button" class="icon-button" aria-label="关闭工作区窗口" onclick="this.closest('dialog').close()">×</button></header>
-    <div class="worktree-toolbar"><input id="worktree-search" type="search" placeholder="搜索分支或目录…" aria-label="搜索分支或目录" /><p id="worktree-feedback" role="status" aria-live="polite"></p></div>
-    <div id="worktree-options" aria-label="Git 工作区列表"></div>
-    <form id="worktree-form"><div class="worktree-create"><input id="worktree-branch" name="branch" placeholder="已有或新分支名" aria-label="已有或新分支名" required /><button class="button primary" data-i18n="settings.createTree">创建工作区</button></div></form>
+    <header class="settings-header"><h2 id="worktree-title" data-i18n="settings.worktrees">Git 工作区</h2><button type="button" class="icon-button" aria-label="关闭工作区窗口" data-i18n-label="settings.closeTrees" onclick="this.closest('dialog').close()">×</button></header>
+    <div class="worktree-toolbar"><input id="worktree-search" type="search" placeholder="搜索分支或目录…" aria-label="搜索分支或目录" data-i18n-placeholder="settings.searchTrees" data-i18n-label="settings.searchTreesLabel" /><p id="worktree-feedback" role="status" aria-live="polite"></p></div>
+    <div id="worktree-options" aria-label="Git 工作区列表" data-i18n-label="settings.treeList"></div>
+    <form id="worktree-form"><div class="worktree-create"><input id="worktree-branch" name="branch" placeholder="已有或新分支名" aria-label="已有或新分支名" data-i18n-placeholder="settings.branch" data-i18n-label="settings.branch" required /><button class="button primary" data-i18n="settings.createTree">创建工作区</button></div></form>
   </dialog>
 </body>
 </html>

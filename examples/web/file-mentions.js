@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { fileIcon } from './file-icons.js';
 
 export function mentionAt(text, caret) {
@@ -26,7 +27,7 @@ export function bindFileMentions(input, panel, workspaceId, api) {
     const ticket = ++version;
     if (!token || !workspace) { close(); return; }
     panel.hidden = false;
-    panel.textContent = '正在加载文件…';
+    panel.textContent = t('activity.filesLoading');
     try {
       const data = await api(`/api/workspace-files?${new URLSearchParams({ workspaceId: workspace, path: token.path, query: token.query })}`);
       if (ticket !== version || workspace !== workspaceId()) return;
@@ -59,8 +60,8 @@ export function bindFileMentions(input, panel, workspaceId, api) {
         });
         panel.append(button);
       }
-      if (!data.entries.length) panel.textContent = '没有匹配文件';
-      if (data.truncated) panel.append(document.createTextNode('仅显示前 200 项，请继续输入筛选'));
+      if (!data.entries.length) panel.textContent = t('activity.filesEmpty');
+      if (data.truncated) panel.append(document.createTextNode(t('activity.filesLimit')));
       mark();
     } catch (error) {
       if (ticket === version) panel.textContent = error.message;
