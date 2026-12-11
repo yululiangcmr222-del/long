@@ -21,6 +21,14 @@ try {
   } }));
   await page.goto(process.env.LONG_LOCALE_URL || 'http://127.0.0.1:52505');
   await page.selectOption('#ui-locale', 'zh-CN');
+  assert.deepEqual(await page.locator('#ui-locale option').allTextContents(), ['中文', '英文']);
+  await page.selectOption('#ui-locale', 'en');
+  assert.deepEqual(await page.locator('#ui-locale option').allTextContents(), ['Chinese', 'English']);
+  assert.equal(await page.locator('#ui-locale').getAttribute('aria-label'), 'Interface language');
+  await page.reload();
+  assert.equal(await page.locator('#ui-locale').inputValue(), 'en');
+  assert.deepEqual(await page.locator('#ui-locale option').allTextContents(), ['Chinese', 'English']);
+  await page.selectOption('#ui-locale', 'zh-CN');
   await page.click('#model-settings-open');
   await page.locator('#settings-api-key:not([disabled])').waitFor();
   await page.fill('#settings-api-key', 'unsaved-draft');

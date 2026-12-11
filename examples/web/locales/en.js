@@ -3,6 +3,7 @@ import { overviewResource } from './overview.js';
 import { activityResource } from './activity.js';
 import { settingsResource } from './settings.js';
 export default {
+  'language.label': 'Interface language', 'language.chinese': 'Chinese', 'language.english': 'English',
   ...settingsResource(1),
   ...activityResource(1),
   ...overviewResource(1),
