@@ -1,6 +1,8 @@
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createChatServer } from '../examples/chat-server.ts';
@@ -36,7 +38,17 @@ app.whenReady().then(async () => {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  window = new BrowserWindow({ width: 1200, height: 800, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  window = new BrowserWindow({ width: 1200, height: 800, webPreferences: { preload: fileURLToPath(new URL('./locale-preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const localePath = join(app.getPath('userData'), 'ui-locale.txt');
+  ipcMain.on('long:ui-locale', (event, value) => {
+    let result = null;
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || !event.senderFrame.url.startsWith(origin + '/')) { event.returnValue = null; return; }
+    try {
+      if (value === undefined) result = readFileSync(localePath, 'utf8');
+      else if (value === 'en' || value === 'zh-CN') writeFileSync(localePath, value, 'utf8');
+    } catch { /* Missing file or blocked persistence: keep the in-memory preference. */ }
+    event.returnValue = result;
+  });
   window.webContents.session.webRequest.onBeforeSendHeaders((details, done) => {
     if (new URL(details.url).origin !== origin) return done({ cancel: true });
     details.requestHeaders['X-Long-Client'] = token;

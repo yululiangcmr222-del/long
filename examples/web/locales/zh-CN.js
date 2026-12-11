@@ -1,4 +1,5 @@
 export default {
+  "chat.generatingStep": "生成中… 第 {{step}} 步",
   "nav.noMatches": "没有找到匹配的会话",
   "nav.noArchived": "暂无已归档会话",
   "nav.firstChat": "还没有会话，开始一个新任务吧",

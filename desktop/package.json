@@ -16,7 +16,7 @@
     "appId": "io.longharness.desktop",
     "productName": "Long",
     "directories": { "output": "../dist/desktop" },
-    "files": ["dist/main.mjs"],
+    "files": ["dist/main.mjs", "dist/locale-preload.cjs"],
     "extraResources": [{ "from": "../examples/web", "to": "web", "filter": ["*.js", "*.css", "*.svg", "*.html", "icons/**/*", "locales/*.js", "vendor/i18next.*"] }],
     "win": { "target": "nsis" },
     "mac": { "target": "dmg" }

@@ -3,6 +3,7 @@ import en from './locales/en.js';
 import zh from './locales/zh-CN.js';
 
 const storageKey = 'long.ui.locale';
+/** @param {{getItem(key: string): string|null, setItem(key: string, value: string): void}} [storage] @param {Record<string, Record<string, string>>} [messages] */
 export function createLocale(storage, messages = { en, 'zh-CN': zh }) {
   let lng = 'zh-CN';
   try { if (storage?.getItem(storageKey) === 'en') lng = 'en'; } catch { /* Blocked storage. */ }
@@ -27,5 +28,5 @@ export function createLocale(storage, messages = { en, 'zh-CN': zh }) {
   };
 }
 let storage;
-try { storage = globalThis.window?.localStorage; } catch { /* Storage may be blocked. */ }
+try { storage = globalThis.window?.longLocale ?? globalThis.window?.localStorage; } catch { /* Storage may be blocked. */ }
 export const { getLocale, setLocale, onLocaleChange, t } = createLocale(storage);

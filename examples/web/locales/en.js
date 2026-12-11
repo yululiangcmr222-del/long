@@ -1,4 +1,5 @@
 export default {
+  "chat.generatingStep": "Generating… Step {{step}}",
   "nav.noMatches": "No matching chats",
   "nav.noArchived": "No archived chats",
   "nav.firstChat": "Start a new chat to get going",

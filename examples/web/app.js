@@ -152,12 +152,17 @@ let pendingImages = [];
 let readingImages = false;
 let attachmentGeneration = 0;
 
+let currentStatus = { key: 'chat.ready', options: {} };
+function setStatusKey(key, options = {}) {
+  currentStatus = { key, options };
+  dom.status.textContent = t(key, options);
+}
 const languageSelect = document.getElementById('ui-locale');
 function refreshLocale() {
   languageSelect.value = getLocale();
   applyChatLocale(document, { getLocale, t }, state.busy);
   if (!state.sessionId && !state.loadingSession) dom.sessionTitle.textContent = t('nav.new');
-  if (['就绪', 'Ready', '生成中…', 'Generating…'].includes(dom.status.textContent)) dom.status.textContent = t(state.busy ? 'chat.busy' : 'chat.ready');
+  if (currentStatus) dom.status.textContent = t(currentStatus.key, currentStatus.options);
 }
 refreshLocale();
 onLocaleChange(() => { refreshLocale(); renderSessionList(); });
@@ -1283,10 +1288,11 @@ function setBusy(busy) {
   }
   dom.stop.hidden = !busy || state.loadingSession;
   dom.send.hidden = false;
-  dom.status.textContent = t(busy ? 'chat.busy' : 'chat.ready');
+  setStatusKey(busy ? 'chat.busy' : 'chat.ready');
 }
 
 function showStatus(text, isError) {
+  currentStatus = null;
   dom.status.textContent = text;
   dom.status.classList.toggle('error', isError === true);
 }
@@ -1522,7 +1528,7 @@ async function send(text) {
     state.controller = null;
     setBusy(false);
     dom.status.classList.remove('error');
-    dom.status.textContent = t(view.aborted ? 'chat.stopped' : 'chat.ready');
+    setStatusKey(view.aborted ? 'chat.stopped' : 'chat.ready');
     void refreshSessions();
     dom.input.focus();
     try {
@@ -1639,7 +1645,7 @@ function clearConversation() {
   dom.empty.hidden = false;
   dom.sessionTitle.textContent = t('nav.new');
   dom.jumpBottom.hidden = true;
-  dom.status.textContent = t('chat.ready');
+  setStatusKey('chat.ready');
   dom.status.classList.remove('error');
 }
 
@@ -2068,7 +2074,7 @@ function handleEvent(event, view) {
   switch (event.type) {
     case 'step-start': {
       if (event.step > 1 && view.text !== '' && !view.text.endsWith('\n')) view.text += '\n\n';
-      dom.status.textContent = `生成中… 第 ${event.step} 步`;
+      setStatusKey('chat.generatingStep', { step: event.step });
       break;
     }
     case 'text-delta': {
