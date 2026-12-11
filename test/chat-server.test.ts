@@ -79,7 +79,7 @@ test('ordinary retired historical owner can send without checkout recovery',asyn
  }finally{await server.close();}
 });
 
-test('simultaneous starts through different historical IDs share one execution lock', async () => {
+test('simultaneous starts through different historical workspace IDs may share an execution directory', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'alias-lock-')); temporaryDirs.push(dir);
   const cwd = realpathSync.native(dir);
   await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{path:cwd,retiredId:'first'}, {path:cwd,ownerId:'second'}]));
@@ -92,7 +92,7 @@ test('simultaneous starts through different historical IDs share one execution l
   server.provider.stream = async function* () { await gate; yield* textTurn('done'); };
   try {
     const responses = await Promise.all(sessions.map(s => api(server.baseUrl, 'POST', '/api/chat', {sessionId:s.id,message:'hold'})));
-    assert.deepEqual(responses.map(r => r.status).sort(), [200,409]);
+    assert.deepEqual(responses.map(r => r.status), [200, 200]);
     release(); await Promise.all(responses.map(r => r.text()));
   } finally { release(); await server.close(); }
 });
@@ -291,7 +291,7 @@ test('model requests include goal-completeness guidance unless the system prompt
   }
 });
 
-test('chat admission excludes another session in the same workspace until completion', async () => {
+test('chat admission allows independent sessions in the same workspace while rejecting duplicate starts', async () => {
   const server = await startServer();
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -309,9 +309,13 @@ test('chat admission excludes another session in the same workspace until comple
     const first = await chat(a, 'hold');
     assert.equal(first.status, 200);
     const status = async (id: string) => (await (await fetch(`${server.baseUrl}/api/sessions/${id}`)).json()).startConflict;
-    const conflict = await chat(b, 'conflict');
+    const conflict = await chat(a, 'duplicate');
     assert.equal(conflict.status, 409);
-    assert.deepEqual(await status(b), await conflict.json());
+    assert.deepEqual(await status(a), await conflict.json());
+    assert.equal(await status(b), null);
+    const peer = await chat(b, 'parallel');
+    assert.equal(peer.status, 200);
+    await peer.text();
     assert.equal(await status(c), null);
     const other = await chat(c, 'independent');
     assert.equal(other.status, 200);

@@ -103,7 +103,6 @@ const messages = {
  blocked: ['会话需先恢复保存或核查副作用。', 'Retry saving the chat or review its side effects first.'],
  removedModel: ['此会话的模型已被移除，请先选择其他模型。', 'This chat’s model was removed. Select another model first.'],
  noModel: ['尚未配置模型，请打开模型设置并添加连接。', 'No model is configured. Open model settings and add a connection.'],
- busyWorkspace: ['此工作区已有会话正在运行，请等待运行结束后重试。', 'A chat is running in this workspace. Wait for it to finish.'],
  missingFolder: ['工作目录已不存在或已更换。', 'The working folder no longer exists or has changed.'],
  invalidWorkspace: ['无效工作区。', 'Invalid workspace.'],
  chooseProject: ['请选择有效项目。', 'Select a valid project.'],

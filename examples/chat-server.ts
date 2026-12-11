@@ -271,7 +271,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     for (const [id, owner] of runWorkspaces) {
       const other=runExecutionPaths.get(id);
       if (other !== undefined && key !== undefined && other !== key) continue;
-      if (activeSessions.has(id)) return errorPayload(localizedError('server.busyWorkspace'));
       const blocked = activeSessions.getBlocked(id);
       if (blocked && (owner === undefined || other === undefined || blocked.needsEffectReview !== false)) return { ...errorPayload(localizedError('server.blockedOwner', { id })), blockedSessionId: id };
     }
