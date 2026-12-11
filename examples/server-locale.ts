@@ -13,9 +13,8 @@ export function serverText(key: string, options: Record<string, unknown> = {}): 
   return String((contexts.getStore() === 'en' ? en : zh).t(key, options));
 }
 
-/** Application error whose rendered text can be retranslated by key and options. */
+/** Render application-owned parameters once, retaining external Error messages. */
 function renderOption(value: unknown): unknown {
-  if (value instanceof LocalizedError) return serverText(value.localeKey, renderOptions(value.localeOptions));
   if (value instanceof Error) return value.message;
   if (Array.isArray(value)) return value.map(renderOption).join('; ');
   if (value && typeof value === 'object') {
@@ -42,25 +41,7 @@ export function localizedError(key: string, options: Record<string, unknown> = {
   return new LocalizedError(key, options, cause);
 }
 
-function serializeOption(value: unknown): unknown {
-  if (value instanceof LocalizedError) return { errorKey: value.localeKey, errorOptions: serializeOptions(value.localeOptions) };
-  if (value instanceof Error) return value.message;
-  if (Array.isArray(value)) return value.map(serializeOption);
-  if (value && typeof value === 'object') {
-    const issue = value as { messageKey?: unknown; messageOptions?: Record<string, unknown> };
-    if (typeof issue.messageKey === 'string') return { errorKey: issue.messageKey, errorOptions: serializeOptions(issue.messageOptions ?? {}) };
-    return serializeOptions(value as Record<string, unknown>);
-  }
-  return value;
-}
-function serializeOptions(options: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(options).map(([key, value]) => [key, serializeOption(value)]));
-}
-
-/** JSON error body: rendered text for display plus semantic metadata for in-place retranslation. */
+/** Dynamic errors retain the language used when created, including in history. */
 export function errorPayload(error: unknown): { error: string; errorKey?: string; errorOptions?: Record<string, unknown> } {
-  if (error instanceof LocalizedError) {
-    return { error: serverText(error.localeKey, renderOptions(error.localeOptions)), errorKey: error.localeKey, errorOptions: serializeOptions(error.localeOptions) };
-  }
   return { error: error instanceof Error ? error.message : String(error) };
 }

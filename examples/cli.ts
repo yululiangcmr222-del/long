@@ -5,40 +5,41 @@ import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
 import type { Server } from 'node:http';
 import { createChatServer, type ChatServerInfo } from './chat-server.ts';
-import { loadEnvFile } from './env.ts';
 
+import { apiError, errorMessage, resolveErrorOptions } from './web/error-locale.js';
+import { shellCardContent, codeCardContent } from './web/shell-card.js';
+import { cliText as t, cliLanguage, cliTranslate } from './cli-locale.ts';
 import { cliBanner } from './cli-banner.ts';
 
 const menu = [
-  { value: '/status', label: '查看当前运行配置' },
-  { value: '/sessions', label: '恢复项目会话' }, { value: '/model', label: '切换模型' },
-  { value: '/history', label: '回看当前对话' }, { value: '/new', label: '开始新对话' },
-  { value: '/exit', label: '退出 Long' },
+  { value: '/status', label: t('status') },
+  { value: '/sessions', label: t('sessions') }, { value: '/model', label: t('model') },
+  { value: '/history', label: t('history') }, { value: '/new', label: t('new') },
+  { value: '/exit', label: t('exit') },
 ];
 const commands = '/help · /status · /new · /sessions · /resume ID · /model [ID] · /history · /exit';
-const usage = 'Usage: npm run cli -- [--workspace PATH | --session ID] ["prompt"]';
+const usage = t('usage', { command: 'npm run cli -- [--workspace PATH | --session ID] ["prompt"]' });
 const safe = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-const report = (error: unknown) => console.error(safe(error instanceof Error ? error.message : String(error)));
+const report = (error: unknown) => console.error(safe(errorMessage(error, cliTranslate)));
 
 async function main() {
   if (process.argv.length === 3 && process.argv[2] === 'acp') return (await import('./acp.ts')).runAcp();
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, workspace: { type: 'string' }, session: { type: 'string' },
   } });
-  if (values.help) { console.log(usage, '\nNo prompt: start interactive Long.\n' + commands); return; }
+  if (values.help) { console.log([usage, t('interactiveHelp'), commands].join('\n')); return; }
   if (values.session === '' || values.workspace === '' || (values.workspace && values.session)) throw new Error(usage);
-  loadEnvFile();
   const port = Number(process.env['PORT'] ?? 3210);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(t('invalidPort'));
   const base = `http://127.0.0.1:${port}/api/`;
   const ui = !positionals.length && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY
     ? await import('./cli-ui.ts') : undefined;
   const output = process.stderr;
   async function request(route: string, body?: unknown, method = 'POST') {
-    const response = await fetch(base + route, { redirect: 'error', ...(body === undefined ? {} : {
-      method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    const response = await fetch(base + route, { redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
+      method, body: JSON.stringify(body),
     }) });
-    if (!response.ok) throw new Error((await response.json()).error ?? `HTTP ${response.status}`);
+    if (!response.ok) throw apiError(await response.json(), `HTTP ${response.status}`);
     return response;
   }
   let owned: Server | undefined;
@@ -57,18 +58,18 @@ async function main() {
     let workspace: { id: string; path: string };
     async function resume(id: string) {
       const snapshot = await (await request(`sessions/${encodeURIComponent(id)}`)).json();
-      if (!snapshot.workspace) throw new Error('Workspace unavailable');
+      if (!snapshot.workspace) throw new Error(t('unavailable'));
       workspace = snapshot.workspace;
       sessionId = id;
       model = snapshot.session.model ?? info.model;
-      console.error(safe(`Workspace: ${workspace.path}\nSession: ${id}`));
+      console.error(safe(`${t('workspacePath', { path: workspace.path })}\n${t('sessionId', { id })}`));
       const last = snapshot.messages.findLast((m: { role: string }) => m.role === 'assistant' && 'content' in m);
-      if (!positionals.length && typeof last?.content === 'string') console.error('Last reply:', safe(last.content.slice(-500)));
+      if (!positionals.length && typeof last?.content === 'string') console.error(safe(t('lastReply', { text: last.content.slice(-500) })));
     }
     if (values.session) await resume(values.session);
     else {
       ({ workspace } = await (await request('workspaces', { path: resolve(values.workspace ?? '.') })).json());
-      if (!ui) console.error('Workspace:', safe(workspace.path));
+      if (!ui) console.error(safe(t('workspacePath', { path: workspace.path })));
     }
     let runId: string | undefined;
     let interrupted = false;
@@ -85,12 +86,12 @@ async function main() {
         if (!sessionId) {
           const { session } = await (await request('sessions', { workspaceId: workspace.id, title: message.slice(0, 60), model })).json();
           sessionId = session.id;
-          if (!ui) console.error(`Session: ${sessionId}`);
+          if (!ui) console.error(safe(t('sessionId', { id: sessionId })));
         }
-        if (interrupted) throw new Error('Cancelled');
-        if (ui) ui.log.step('Long 正在处理任务 · Ctrl+C 中断', { output });
+        if (interrupted) throw new Error(t('cancelled'));
+        if (ui) ui.log.step(t('working'), { output });
         const response = await request('chat', { sessionId, message });
-        if (!response.body) throw new Error('Missing chat stream');
+        if (!response.body) throw new Error(t('missingStream'));
         const lines = createInterface({ input: Readable.fromWeb(response.body as ReadableStream<Uint8Array>), crlfDelay: Infinity });
         let done = false;
         for await (const line of lines) {
@@ -102,31 +103,39 @@ async function main() {
             let args: Record<string, unknown> = {};
             try { args = JSON.parse(e.call.rawArguments); } catch { /* Show raw input if incomplete. */ }
             const summary = `${e.call.name} ${args['path'] ?? args['command'] ?? e.call.rawArguments}`;
-            if (ui) ui.tool(`● ${summary}`); else console.error(safe(`\n[tool] ${summary.slice(0, 240)}`));
+            if (ui) ui.tool(`● ${summary}`); else console.error(`\n${safe(t('toolLine', { text: summary.slice(0, 240) }))}`);
           }
           if (e.type === 'tool-result') {
-            const summary = `${e.result.isError ? '错误' : '完成'} · ${e.result.content}`;
-            if (ui) ui.tool(`└ ${summary}`); else console.error(safe(`[result] ${summary.slice(0, 240)}`));
+            const result = e.result;
+            const failure = result.failure;
+            let content = result.displayContent ?? result.content;
+            if (failure) content = failure.key ? cliTranslate(failure.key, resolveErrorOptions(failure.options, cliTranslate)) : failure.reason;
+            else if (result.diagnostic) content = result.content;
+            else if (result.outputPreview && !result.displayContent) content = `${result.outputPreview.head}\n${cliTranslate('feedback.outputOmitted', { count: result.outputPreview.omitted })}\n${result.outputPreview.tail}`;
+            else if (result.call.name === 'bash') content = shellCardContent(content, cliTranslate);
+            else if (result.call.name === 'run_js') content = codeCardContent(content, cliTranslate);
+            const summary = `${t(result.isError ? 'failed' : 'done')} · ${content}`;
+            if (ui) ui.tool(`└ ${summary}`); else console.error(safe(t('resultLine', { text: summary.slice(0, 240) })));
           }
-          if (e.type === 'error') report(e.detail);
+          if (e.type === 'error') report(e.detailKey ? cliTranslate(e.detailKey, resolveErrorOptions(e.detailOptions, cliTranslate)) : e.detail);
           if (e.type === 'done') {
             done = true;
-            if (e.result.error || e.result.aborted) throw new Error(e.result.error ?? 'Run cancelled');
+            if (e.result.error || e.result.aborted) throw apiError(e.result, t('runCancelled'));
           }
         }
-        if (!done) throw new Error('Stream ended before completion; inspect the session before retrying.');
+        if (!done) throw new Error(t('incomplete'));
         if (!ui) process.stdout.write('\n');
-        if (ui) ui.log.info(`本轮结束 · ${((Date.now() - started) / 1000).toFixed(1)} s`, { output });
+        if (ui) ui.log.info(t('elapsed', { seconds: ((Date.now() - started) / 1000).toFixed(1) }), { output });
       } finally { ui?.finish(); process.off('SIGINT', cancel); runId = undefined; }
     }
     if (positionals.length) { await turn(positionals.join(' ')); return; }
-    const status = () => safe(`项目  ${workspace.path}\n模型  ${model} · ${info.mode}\n工具  ${info.tools.join(', ')}（无需逐次审批）`);
-    if (ui) { console.error(cliBanner(!process.env['NO_COLOR'] && output.hasColors())); ui.note(status(), '当前工作区', { output }); }
+    const status = () => safe(t('summary', { path: workspace.path, model, mode: info.mode, tools: info.tools.join(', ') }));
+    if (ui) { console.error(cliBanner(!process.env['NO_COLOR'] && output.hasColors())); ui.note(status(), t('workspace'), { output }); }
     else console.error(status(), '\n' + commands);
     async function* inputs() {
       if (ui) {
         while (true) {
-          const input = await ui.text({ message: safe(`› ${model}`), placeholder: '描述任务 · / 命令菜单', output });
+          const input = await ui.text({ message: safe(`› ${model}`), placeholder: t('placeholder'), output });
           if (ui.isCancel(input)) return;
           yield input;
         }
@@ -139,39 +148,39 @@ async function main() {
         let line = input.trim();
         try {
           if (ui && (line === '/' || line === '/help')) {
-            const command = await ui.select({ message: '会话操作', options: menu, output });
+            const command = await ui.select({ message: t('actions'), options: menu, output });
             if (ui.isCancel(command)) continue;
             line = command;
           }
           if (line === '/exit') break;
           if (line === '/status') console.error(status());
           else if (line === '/help') console.error(commands);
-          else if (line === '/new') { sessionId = undefined; model = info.model; console.error('New conversation.'); }
+          else if (line === '/new') { sessionId = undefined; model = info.model; console.error(t('newChat')); }
           else if (line === '/history') {
             const messages = sessionId ? (await (await request(`sessions/${encodeURIComponent(sessionId)}`)).json()).messages : [];
-            if (!messages.length) console.error('暂无对话记录');
+            if (!messages.length) console.error(t('empty'));
             for (const m of messages) if (['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content) console.error(safe(`${m.role} › ${m.content}`));
           } else if (line === '/model' || line.startsWith('/model ')) {
             const { models }: { models: string[] } = await (await request('models')).json();
             let next = line.slice(6).trim();
             if (!next && ui && models.length) {
-              const choice = await ui.select({ message: '选择模型', initialValue: model, options: models.map(value => ({ value, label: safe(value) })), output });
+              const choice = await ui.select({ message: t('chooseModel'), initialValue: model, options: models.map(value => ({ value, label: safe(value) })), output });
               if (ui.isCancel(choice)) continue;
               next = choice;
             }
-            if (!next) console.error(safe(`Current: ${model}\n${models.join('\n')}`));
+            if (!next) console.error(safe(`${t('currentModel', { model })}\n${models.join('\n')}`));
             else {
-              if (!models.includes(next)) throw new Error(`Unknown model: ${next}`);
+              if (!models.includes(next)) throw new Error(t('unknownModel', { model: next }));
               if (sessionId) await request(`sessions/${encodeURIComponent(sessionId)}`, { model: next }, 'PATCH');
               model = next;
-              console.error('Model:', safe(model));
+              console.error(safe(t('selectedModel', { model })));
             }
           }
           else if (line === '/sessions') {
             const { sessions } = await (await request(`sessions?workspaceId=${encodeURIComponent(workspace!.id)}`)).json();
-            if (!sessions.length) console.error('暂无历史会话');
+            if (!sessions.length) console.error(t('emptySessions'));
             else if (ui) {
-              const selected = await ui.select<string>({ message: '恢复会话', output, options: sessions.map((s: { id: string; title: string }) => ({ value: s.id, label: safe(s.title), hint: safe(s.id) })) });
+              const selected = await ui.select<string>({ message: t('resume'), output, options: sessions.map((s: { id: string; title: string }) => ({ value: s.id, label: safe(s.title), hint: safe(s.id) })) });
               if (!ui.isCancel(selected)) await resume(selected);
             } else for (const s of sessions) console.error(safe(`${s.id}  ${s.title}`));
           } else if (line.startsWith('/resume ')) await resume(line.slice(8).trim());
@@ -179,7 +188,7 @@ async function main() {
           else if (line) await turn(line);
         } catch (error) { report(error); }
     }
-    ui?.outro('已退出 Long', { output });
+    ui?.outro(t('exited'), { output });
   } finally { ui?.outro(); owned?.close(); }
 }
 main().catch(error => { report(error); process.exitCode = 1; });

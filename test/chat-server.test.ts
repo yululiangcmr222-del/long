@@ -348,11 +348,19 @@ test('session list isolates a corrupt file, but workspace removal requires a com
   } finally { await server.close(); }
 });
 
+test('CLI help follows the selected locale without changing command names', async () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const { stdout } = await promisify(execFile)(process.execPath, ['examples/cli.ts', '--help'], { env: { ...process.env, LONG_LOCALE: locale } });
+    assert.match(stdout, locale === 'en' ? /Usage:/ : /用法：/);
+    assert.ok(stdout.includes('/resume ID'));
+  }
+});
+
 test('CLI streams an answer and continues the same session', async () => {
   const server = await startServer();
   try {
     const run = (...args: string[]) => promisify(execFile)(process.execPath, ['examples/cli.ts', ...args], {
-      env: { ...process.env, PORT: new URL(server.baseUrl).port },
+      env: { ...process.env, LONG_LOCALE: 'en', PORT: new URL(server.baseUrl).port },
     });
     const first = await run('--workspace', server.dataDir, 'hello');
     assert.equal(first.stdout.trim(), 'echo: hello');
@@ -366,7 +374,7 @@ test('interactive CLI accepts multiple prompts, reviews history and switches ses
   const server = await startServer({ models: ['test-model', 'second-model'] });
   try {
     const run = promisify(execFile)(process.execPath, ['examples/cli.ts', '--workspace', server.dataDir], {
-      env: { ...process.env, PORT: new URL(server.baseUrl).port },
+      env: { ...process.env, LONG_LOCALE: 'en', PORT: new URL(server.baseUrl).port },
     });
     run.child.stdin!.end('first\n/model second-model\nsecond\n/history\n/sessions\n/exit\n');
     const { stdout, stderr } = await run;
@@ -703,6 +711,42 @@ describe('chat server: chat', () => {
     } finally {
       await server.close();
     }
+  });
+
+  test('bash timeout notice survives SSE, reopening history and locale changes', async () => {
+    const { createLocale } = await import('../examples/web/i18n.js');
+    const { runErrorNotice } = await import('../examples/web/error-locale.js');
+    const provider = new MockProvider([toolCallTurn([{ id: 'delay', name: 'bash', arguments: { command: 'printf raw-out; printf raw-err >&2; sleep 4', timeoutMs: 1500 } }])]);
+    const server = await startServer({ provider, restrictedMode: false });
+    try {
+      const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+      const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+      const response = await fetch(`${server.baseUrl}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-long-locale': 'en' }, body: JSON.stringify({ sessionId: session.id, message: 'timeout test' }) });
+      const events = parseEvents(await response.text());
+      const locale = createLocale();
+      locale.setLocale('en');
+      const english = 'Run failed: Tool “bash” timed out or was interrupted. Check what ran before continuing.';
+      assert.equal(`Run failed: ${events.find(e => e.type === 'error')?.detail}`, english);
+      assert.equal(runErrorNotice(events.find(e => e.type === 'done')?.result, locale.t), english);
+      const { runs, messages } = await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json();
+      const { shellCardContent } = await import('../examples/web/shell-card.js');
+      const liveTool = events.find(e => e.type === 'tool-result')?.result as unknown as { content: string };
+      const savedTool = messages.find((m: {role: string}) => m.role === 'tool');
+      for (const tool of [liveTool, savedTool]) {
+        for (const language of ['zh-CN', 'en']) {
+          locale.setLocale(language);
+          const shell = JSON.parse(shellCardContent(tool.content, locale.t));
+          assert.equal(shell.stdout, 'raw-out');
+          assert.equal(shell.stderr, 'raw-err');
+          assert.match(shell.warning, /Command timed out/);
+          assert.equal(shell.warningParts, undefined);
+        }
+      }
+      const notice = () => runErrorNotice(runs[0], locale.t);
+      assert.equal(notice(), english);
+      locale.setLocale('zh-CN');
+      assert.equal(notice(), '运行出错：Tool “bash” timed out or was interrupted. Check what ran before continuing.');
+    } finally { await server.close(); }
   });
 
   test('persists first-request failures without an assistant message', async () => {

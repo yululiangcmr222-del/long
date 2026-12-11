@@ -7,6 +7,7 @@
  */
 
 import { renderMarkdown } from './markdown.js';
+import { shellCardContent, codeCardContent } from './shell-card.js';
 import { renderEditDiff } from './edit-diff.js';
 import { updateMarkdown } from './update-markdown.js';
 import { initSidebarResize } from './sidebar-resize.js';
@@ -21,7 +22,7 @@ import { describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindSkillSettings } from './skill-settings.js';
 import { getLocale, setLocale, onLocaleChange, t } from './i18n.js';
 import { bindTranslatedText, bindRenderedText, bindTranslatedAttribute, bindRenderedAttribute, refreshTranslatedText } from './tool-locale.js';
-import { apiError, errorMessage, resolveErrorOptions } from './error-locale.js';
+import { apiError, errorMessage, resolveErrorOptions, runErrorNotice } from './error-locale.js';
 import { bindTemplateLocale } from './static-locale.js';
 import { applyChatLocale, updateSendLabel } from './chat-locale.js';
 import { bindModelSettings } from './model-settings.js';
@@ -686,9 +687,11 @@ function showBlockedRun(sessionId, blockedRun) {
   if (!blockedRun) return;
   const view = appendSystemNotice();
   const unknown = blockedRun.reason === 'outcome-unknown';
-  showNotice(view, (unknown
+  const hint = blockedRun.toolHint;
+  const renderHint = () => typeof hint === 'string' ? hint : t(hint.phase === 'requested' ? 'feedback.batchRequested' : 'feedback.batchReturned', { step: hint.step, batch: hint.batch });
+  showNotice(view, () => (unknown
     ? t('feedback.reviewWarning')
-    : t('feedback.saveWarning')) + (blockedRun.toolHint ? t('feedback.lastTool', { hint: blockedRun.toolHint }) : ''), true);
+    : t('feedback.saveWarning')) + (hint ? t('feedback.lastTool', { hint: renderHint() }) : ''), true);
   const action = blockedRun.recoveryAction;
   if (action !== 'acknowledge' && action !== 'retry-save') return;
   const review = action === 'acknowledge';
@@ -1469,7 +1472,7 @@ async function addFiles(files) {
     readingImages = true;
     renderImagePreviews();
     try {
-      if (!file.size || file.size > 20 * 1024 * 1024) throw new Error(t('feedback.fileSize'));
+      if (!file.size || file.size > 20 * 1024 * 1024) throw apiError({ errorKey: 'feedback.fileSize' });
       showStatus(() => t('feedback.uploading', { name: file.name }));
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1495,10 +1498,10 @@ async function addImages(files) {
   renderImagePreviews();
   try {
     const added = [];
-    if (pendingImages.length + files.length > 4) throw new Error(t('feedback.imageCount'));
+    if (pendingImages.length + files.length > 4) throw apiError({ errorKey: 'feedback.imageCount' });
     for (const file of files) {
       if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
-        throw new Error(t('feedback.imageSize'));
+        throw apiError({ errorKey: 'feedback.imageSize' });
       }
       added.push(await new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1520,14 +1523,14 @@ function renderSteeringQueue() {
   if (panel.hidden) return;
   const heading = document.createElement('div');
   heading.className = 'steering-heading';
-  heading.textContent = `Queued · ${steeringQueue.length}`;
+  bindTranslatedText(heading, 'feedback.queuedCount', { count: steeringQueue.length });
   panel.append(heading);
   for (const item of steeringQueue) {
     const row = document.createElement('div');
     row.className = 'steering-item';
     const badge = document.createElement('span');
     badge.className = 'steering-badge';
-    badge.textContent = 'steer';
+    bindTranslatedText(badge, 'chat.steer');
     const text = document.createElement('span');
     text.textContent = item.content;
     row.append(badge, text);
@@ -1544,7 +1547,7 @@ async function sendSteering(content) {
   const item = { content };
   try {
     const runId = state.activeRunId;
-    if (!runId) throw new Error(t('feedback.connecting'));
+    if (!runId) throw apiError({ errorKey: 'feedback.connecting' });
     steeringQueue.push(item);
     renderSteeringQueue();
     await api('/api/runs/steer', { method: 'POST', body: JSON.stringify({ sessionId, runId, content }) });
@@ -1713,7 +1716,7 @@ async function* streamChat(message, signal, images, sessionId) {
     error.rejected = true;
     throw error;
   }
-  if (!response.body) throw new Error(t('feedback.noStream'));
+  if (!response.body) throw apiError({ errorKey: 'feedback.noStream' });
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -2017,6 +2020,10 @@ function renderHistory(messages, runs = [], model = '', preserveScroll = false) 
         updateToolCard(entry, {
           isError: message.isError === true,
           content: message.content,
+          diagnostic: message.diagnostic,
+          failure: message.failure,
+          outputPreview: message.outputPreview,
+          displayContent: message.displayContent,
           durationMs: 0,
         });
       }
@@ -2133,7 +2140,7 @@ function renderStats(view, stats) {
   );
   view.stats.hidden = view.stats.children.length === 0;
   view.steps = stats.steps;
-  if (typeof stats.error === 'string' && stats.error) showNotice(view, t('feedback.runError', { error: stats.error }), true);
+  if (typeof stats.error === 'string' && stats.error) showNotice(view, runErrorNotice(stats), true);
   paintToolTrace(view, stats.durationMs);
 }
 
@@ -2320,10 +2327,23 @@ function updateToolCard(entry, result) {
   entry.status.dataset.state = result.isError ? 'error' : 'ok';
   bindTranslatedText(entry.status, `tools.${result.isError ? 'error' : 'done'}${result.durationMs ? 'Timed' : ''}`, { duration: formatDuration(result.durationMs || 0) });
   entry.output.hidden = false;
-  const content = String(result.content ?? '');
+  const content = String(result.displayContent ?? result.content ?? '');
   const diff = !result.isError && entry.call.name === 'edit' ? renderEditDiff(content) : null;
   entry.args.hidden = Boolean(diff);
-  if (diff) entry.output.replaceChildren(diff);
+  const diagnostic = result.diagnostic;
+  if (result.isError && (diagnostic?.kind === 'timeout' || diagnostic?.kind === 'cancelTimeout') && Number.isFinite(diagnostic.milliseconds)) {
+    entry.output.textContent = content;
+  } else if (result.failure) {
+    const failure = result.failure;
+    bindRenderedText(entry.output, () => t('feedback.toolFailed', { tool: entry.call.name, reason: failure.key ? t(failure.key, resolveErrorOptions(failure.options)) : failure.reason }));
+  } else if (result.outputPreview && !result.displayContent) {
+    const preview = result.outputPreview;
+    bindRenderedText(entry.output, () => `${preview.head}\n${t('feedback.outputOmitted', { count: preview.omitted })}\n${preview.tail}`);
+  } else if (entry.call.name === 'bash') {
+    entry.output.textContent = shellCardContent(content);
+  } else if (entry.call.name === 'run_js') {
+    entry.output.textContent = codeCardContent(content);
+  } else if (diff) entry.output.replaceChildren(diff);
   else if (entry.call.name === 'edit') {
     const text = document.createElement('pre');
     text.textContent = content;
@@ -2365,7 +2385,7 @@ function applyResult(view, result) {
   paintToolTrace(view, result.durationMs);
   if (result.aborted) view.aborted = true;
   if (typeof result.error === 'string' && result.error !== '') {
-    showNotice(view, t('feedback.runError', { error: result.error }), true);
+    showNotice(view, runErrorNotice(result), true);
   }
   if (result.usage) renderStats(view, result);
   if (result.finishReason === 'max-steps') {

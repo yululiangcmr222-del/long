@@ -1,5 +1,5 @@
 type Span = { start: number; end: number; text: string };
-type Row = { oldLine: number | null; newLine: number | null; oldText: string | null; newText: string | null; kind: 'context' | 'change' | 'gap' };
+type Row = { unchangedLines?: number; oldLine: number | null; newLine: number | null; oldText: string | null; newText: string | null; kind: 'context' | 'change' | 'gap' };
 
 /** Use validated edit offsets, not a quadratic whole-file comparison. */
 export function buildEditDiff(original: string, spans: readonly Span[]) {
@@ -41,7 +41,7 @@ export function buildEditDiff(original: string, spans: readonly Span[]) {
     return result;
   };
   for (const group of groups) {
-    if (group.first > previousEnd && !add({ oldLine: null, newLine: null, oldText: `${group.first - previousEnd} 行未改动`, newText: null, kind: 'gap' })) break;
+    if (group.first > previousEnd && !add({ oldLine: null, newLine: null, oldText: null, unchangedLines: group.first - previousEnd, newText: null, kind: 'gap' })) break;
     const start = starts[group.first]!, end = starts[group.last] ?? original.length;
     const before = original.slice(start, end);
     let after = before;
@@ -56,7 +56,7 @@ export function buildEditDiff(original: string, spans: readonly Span[]) {
       oldText: oldIndex === null ? null : oldLines[oldIndex]!,
       newText: newIndex === null ? null : newLines[newIndex]!, kind,
     });
-    const gap = (count: number) => add({ oldLine: null, newLine: null, oldText: `${count} 行未改动`, newText: null, kind: 'gap' });
+    const gap = (count: number) => add({ oldLine: null, newLine: null, oldText: null, unchangedLines: count, newText: null, kind: 'gap' });
     if (prefix > 3) gap(prefix - 3);
     for (let i = Math.max(0, prefix - 3); i < prefix && !truncated; i++) emit(i, i, 'context');
     const oldCount = oldLines.length - prefix - suffix, newCount = newLines.length - prefix - suffix;

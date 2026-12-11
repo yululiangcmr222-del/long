@@ -30,6 +30,18 @@ after(() => {
   rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+test('write limit renders byte counts in the execution language', async () => {
+  const tools = new ToolRegistry(createAtomicTools({ workspace, maxWriteBytes: 2 }));
+  const { createLocale } = await import('../examples/web/i18n.js');
+  const locale = createLocale();
+  for (const language of ['zh-CN', 'en']) {
+    locale.setLocale(language);
+    const result = await tools.execute(call('write', { path: 'limit.txt', content: 'abc' }), { ...context, translate: locale.t });
+    assert.equal(result.failure, undefined);
+    assert.match(result.content, language === 'en' ? /Content size \(3 bytes\)/ : /内容 3 字节/);
+  }
+});
+
 test('compact model views preserve file text and shell diagnostics', async () => {
   const body = 'quotes " and \\ slash\n第二行';
   writeFileSync(join(workspace, 'model-view.txt'), body);

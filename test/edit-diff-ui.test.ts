@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { bindTranslatedText } from '../examples/web/tool-locale.js';
+import { bindTranslatedText, bindRenderedText, refreshTranslatedText } from '../examples/web/tool-locale.js';
 import { runInNewContext } from 'node:vm';
 import { renderEditDiff } from '../examples/web/edit-diff.js';
 
@@ -14,6 +14,7 @@ class Element {
   attributes: Record<string, string> = {};
   append(...children: Element[]) { this.children.push(...children); }
   setAttribute(key: string, value: string) { this.attributes[key] = value; }
+  removeAttribute(key: string) { delete this.attributes[key]; }
 }
 const payload = JSON.stringify({ diff: { truncated: true, rows: [
   { kind: 'change', oldLine: 4, newLine: 4, oldText: '<script>old</script>', newText: '<img onerror=bad>' },
@@ -47,12 +48,40 @@ test('old, malformed and untrusted diff structures fall back to original output'
     assert.equal(renderEditDiff(content), null);
   }
 });
-test('shared tool-result renderer replaces successful edit JSON and retains failed/old results', () => {
+test('actual tool card retranslates structured long output and history failures', async () => {
+  const { setLocale, t } = await import('../examples/web/i18n.js');
+  const { shellCardContent, codeCardContent } = await import('../examples/web/shell-card.js');
+  const { resolveErrorOptions } = await import('../examples/web/error-locale.js');
+  const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
+  const block = source.slice(source.indexOf('function updateToolCard('), source.indexOf('function recordFileChange('));
+  const output = new Element();
+  const status = new Element();
+  const entry = { status, output, args: { hidden: false }, call: { name: 'bash' }, view: {} };
+  const context = { entry, t, resolveErrorOptions, shellCardContent, codeCardContent, bindRenderedText, bindTranslatedText, formatDuration: () => '', recordFileChange() {} };
+  const root = { querySelectorAll(selector: string) { return selector === '[data-locale-render]' ? [output] : []; } };
+  try {
+    for (const result of [
+      { content: 'broken JSON', outputPreview: { head: 'broken', tail: '', omitted: 1 }, displayContent: JSON.stringify({ stdout: 'raw', warningParts: [{ key: 'timeout' }] }) },
+      { content: 'old language', isError: true, failure: { key: 'feedback.emptyCommand', options: {} } },
+    ]) {
+      setLocale('en');
+      runInNewContext(`${block}; updateToolCard(entry, result);`, { ...context, result });
+      assert.match(output.textContent, /Command timed out|command cannot be empty/);
+      setLocale('zh-CN');
+      refreshTranslatedText(root);
+      assert.match(output.textContent, result.displayContent ? /Command timed out/ : /command 不能为空/);
+      if (result.displayContent) assert.equal(JSON.parse(output.textContent).stdout, 'raw');
+    }
+  } finally { setLocale('zh-CN'); }
+});
+
+test('shared tool-result renderer replaces successful edit JSON and retains failed/old results', async () => {
   const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
   const block = source.slice(source.indexOf('function updateToolCard('), source.indexOf('function recordFileChange('));
   const makeEntry = (name = 'edit') => ({ status: { dataset: {}, removeAttribute() {}, textContent: '' }, output: { hidden: true, textContent: '', replaceChildren(...nodes: unknown[]) { this.nodes = nodes; }, nodes: [] as unknown[] }, args: { hidden: false }, call: { name }, view: {} });
   const diff = {};
-  const context = { bindTranslatedText, formatDuration: () => '', renderEditDiff: (content: string) => content === payload ? diff : null, document: { createElement: (tag: string) => new Element(tag) }, recordFileChange() {} };
+  const { shellCardContent } = await import('../examples/web/shell-card.js');
+  const context = { shellCardContent, bindRenderedText: (node: Element, render: () => string) => { node.textContent = render(); }, bindTranslatedText, formatDuration: () => '', renderEditDiff: (content: string) => content === payload ? diff : null, document: { createElement: (tag: string) => new Element(tag) }, recordFileChange() {} };
   for (const [name, isError, content, expected] of [['edit', false, payload, true], ['edit', true, payload, false], ['bash', false, payload, false], ['edit', false, '{}', false]] as const) {
     const entry = makeEntry(name);
     runInNewContext(`${block}; updateToolCard(entry, result);`, { ...context, entry, result: { isError, content } });

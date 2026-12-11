@@ -26,6 +26,47 @@ const addTool = defineTool({
   execute: (args: { a: number; b: number }) => ({ sum: args.a + args.b }),
 });
 
+test('registry renders diagnostics once and preserves external reasons', async () => {
+  const registry = new ToolRegistry([addTool]);
+  const { createLocale } = await import('../examples/web/i18n.js');
+  const locale = createLocale();
+  for (const language of ['en', 'zh-CN']) {
+    locale.setLocale(language);
+    const result = await registry.execute(makeCall('add', {}), { ...context, translate: locale.t });
+    assert.match(result.content, language === 'en' ? /required/ : /必填/);
+    assert.equal(result.failure, undefined);
+  }
+  const unknown = await registry.execute(makeCall('missing', {}), context);
+  assert.match(unknown.content, /Unknown tool/);
+  const external = new ToolRegistry([{ ...addTool, execute() { throw new Error('code 不能为空。'); } }]);
+  locale.setLocale('en');
+  assert.match((await external.execute(makeCall('add', { a: 1, b: 2 }), { ...context, translate: locale.t })).content, /code 不能为空。/);
+});
+
+test('translation failure cannot skip outcome checks or reject tool results', async () => {
+  const registry = new ToolRegistry([{ ...addTool, execute: () => 'x'.repeat(100), outcomeUnknown: () => true }], { maxResultChars: 20 });
+  const result = await registry.execute(makeCall('add', { a: 1, b: 2 }), { ...context, translate() { throw Error('translator failed'); } });
+  assert.equal(result.outcomeUnknown, true);
+  assert.equal(result.isError, true);
+  assert.match(result.content, /truncated/);
+});
+
+test('serialization failure still evaluates uncertain side effects', async () => {
+  const value = { toJSON() { throw Error('json'); }, toString() { throw Error('string'); } };
+  const registry = new ToolRegistry([{ ...addTool, execute: () => value, outcomeUnknown: () => true }]);
+  const result = await registry.execute(makeCall('add', { a: 1, b: 2 }), context);
+  assert.equal(result.outcomeUnknown, true);
+  assert.equal(result.isError, true);
+});
+
+test('tool input errors do not duplicate large parameters into result metadata', async () => {
+  const { ToolInputError } = await import('@long/agent-core');
+  const registry = new ToolRegistry([{ ...addTool, execute() { throw new ToolInputError('short', 'feedback.editMissing', { location: 'x'.repeat(200000) }); } }], { maxResultChars: 100 });
+  const result = await registry.execute(makeCall('add', { a: 1, b: 2 }), context);
+  assert.equal(result.failure, undefined);
+  assert.ok(result.content.length < 200);
+});
+
 describe('validateToolArguments', () => {
   test('accepts valid arguments', () => {
     assert.deepEqual(validateToolArguments(addTool.parameters, { a: 1, b: 2 }), []);

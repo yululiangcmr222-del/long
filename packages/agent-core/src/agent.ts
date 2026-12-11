@@ -1,3 +1,4 @@
+import { tryTranslate } from './translation.ts';
 import { HarnessError, errorMessage, isAbortError } from '@long/ai';
 import type { LLMProvider } from '@long/ai';
 import type { ToolDefinition, ToolResult } from './tools.ts';
@@ -24,6 +25,7 @@ export interface AgentOptions {
   toolTimeoutMs?: number;
   /** Run tool calls concurrently. Default `true`. */
   parallelToolCalls?: boolean | 'read-only';
+  translate?: (key: string, options?: Record<string, unknown>) => string;
   /** Provider specific request fields, e.g. `{ top_p: 0.9 }`. */
   extra?: JsonObject;
 }
@@ -85,6 +87,16 @@ export interface RunOptions {
  * fresh conversation, or `push()` to seed messages (system prompt, few-shot
  * examples, a restored session).
  */
+export class RunDiagnostic extends HarnessError {
+  readonly localeKey: string;
+  readonly localeOptions: Record<string, string>;
+  constructor(message: string, key: string, options: Record<string, string> = {}) {
+    super(message);
+    this.localeKey = key;
+    this.localeOptions = options;
+  }
+}
+
 export class Agent {
   private readonly provider: LLMProvider;
   private readonly model: string;
@@ -97,6 +109,7 @@ export class Agent {
   private readonly parallelToolCalls: boolean | 'read-only';
   private readonly extra: JsonObject | undefined;
   private readonly conversation: Message[] = [];
+  private readonly translate: AgentOptions['translate'];
   private running = false;
   private unsafeOutcome = false;
 
@@ -104,6 +117,7 @@ export class Agent {
   get outcomeUnknown(): boolean { return this.unsafeOutcome; }
 
   constructor(options: AgentOptions) {
+    this.translate = options.translate;
     this.provider = options.provider;
     this.model = options.model;
     this.registry = isToolRegistry(options.tools)
@@ -267,7 +281,7 @@ export class Agent {
       if (turnError !== undefined) {
         if (summarizing && !signal?.aborted) {
           finishReason = 'error';
-          error = new HarnessError(`阶段总结失败：${errorMessage(turnError)}`);
+          error = new RunDiagnostic(`阶段总结失败：${errorMessage(turnError)}`, 'feedback.summaryFailed', { reason: errorMessage(turnError) });
           yield { type: 'error', step, error };
         } else if (isAbortError(turnError) || signal?.aborted) {
           aborted = true;
@@ -371,7 +385,7 @@ export class Agent {
         finishReason = 'error';
         const uncertain = results.find((result) => result.outcomeUnknown);
         const detail = uncertain ? `工具「${uncertain.call.name}」超时或中断` : '工具超时或中断';
-        error = new HarnessError(`${detail}，请核查后继续。`);
+        error = new RunDiagnostic(`${detail}，请核查后继续。`, uncertain ? 'feedback.toolInterrupted' : 'feedback.unknownToolInterrupted', uncertain ? { tool: uncertain.call.name } : {});
         yield { type: 'error', step, error };
         yield stepFinish('error');
         break;
@@ -486,8 +500,8 @@ export class Agent {
       // Allow process tools to finish their 5s cleanup before abandoning an uncooperative tool.
       cancelTimer ??= setTimeout(() => {
         this.unsafeOutcome = true;
-        resolveCancellation({ call, content: `Tool "${call.name}" did not settle within 10000ms of cancellation. Execution outcome is unknown; side effects may still be running.`,
-          isError: true, outcomeUnknown: true, durationMs: Date.now() - startedAt });
+        resolveCancellation({ call, content: tryTranslate(this.translate, 'feedback.toolCancelDetail', { tool: call.name, milliseconds: 10000 }) ?? `Tool "${call.name}" did not settle within 10000ms of cancellation. Execution outcome is unknown; side effects may still be running.`,
+          diagnostic: { kind: 'cancelTimeout', milliseconds: 10000 }, isError: true, outcomeUnknown: true, durationMs: Date.now() - startedAt });
       }, 10000);
     };
     if (signal !== undefined) {
@@ -503,13 +517,13 @@ export class Agent {
         this.unsafeOutcome = true;
         const message = `Tool "${call.name}" timed out after ${timeoutMs}ms. Execution outcome is unknown; side effects may still be running.`;
         controller.abort(new Error(message));
-        resolve({ call, content: message, isError: true, outcomeUnknown: true, durationMs: timeoutMs });
+        resolve({ call, content: tryTranslate(this.translate, 'feedback.toolTimeoutDetail', { tool: call.name, milliseconds: timeoutMs }) ?? message, diagnostic: { kind: 'timeout', milliseconds: timeoutMs }, isError: true, outcomeUnknown: true, durationMs: timeoutMs });
       }, timeoutMs);
     });
 
     try {
       const execution = this.registry
-        .execute(call, { toolCallId: call.id, signal: controller.signal, messages: history })
+        .execute(call, { toolCallId: call.id, signal: controller.signal, messages: history, ...(this.translate && { translate: this.translate }) })
         .catch((caught: unknown): ToolResult => ({
           // The registry already converts tool failures; this is a last resort
           // so one broken tool can never take down the whole run.
@@ -536,6 +550,10 @@ function toolMessage(result: ToolResult): Message {
     toolCallId: result.call.id,
     toolName: result.call.name,
     content: result.content,
+    ...(result.displayContent && { displayContent: result.displayContent }),
+    ...(result.outputPreview && { outputPreview: result.outputPreview }),
+    ...(result.failure && { failure: result.failure }),
+    ...(result.diagnostic && { diagnostic: result.diagnostic }),
     ...(result.modelContent !== undefined ? { modelContent: result.modelContent } : {}),
     isError: result.isError,
   };

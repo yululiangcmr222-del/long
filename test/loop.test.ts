@@ -334,12 +334,15 @@ describe('Agent: tool calling', () => {
       toolCallTurn([{ id: 'call_slow', name: 'slow', arguments: {} }]),
       textTurn('gave up'),
     ]);
-    const agent = new Agent({ provider, model: 'mock-1', tools: [stubborn], toolTimeoutMs: 20 });
+    const agent = new Agent({ provider, model: 'mock-1', tools: [stubborn], toolTimeoutMs: 20, translate() { throw Error('translator failed'); } });
     const result = await agent.runToCompletion('go');
     const toolMessage = asTool(result.messages[2]);
     assert.equal(toolMessage.isError, true);
     assert.match(toolMessage.content, /timed out after 20ms/);
+    assert.deepEqual(toolMessage.diagnostic, { kind: 'timeout', milliseconds: 20 });
     assert.match(String(result.error), /工具「slow」超时或中断/);
+    assert.equal((result.error as { localeKey?: string }).localeKey, 'feedback.toolInterrupted');
+    assert.deepEqual((result.error as { localeOptions?: unknown }).localeOptions, { tool: 'slow' });
     assert.match(String(result.error), /请核查后继续/);
     assert.equal(result.finishReason, 'error');
     assert.equal(provider.callCount, 1);

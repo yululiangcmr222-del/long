@@ -14,7 +14,7 @@ test('unknown outcome requires confirmation; save failure only retries persisten
   const context = vm.createContext({ t, bindTranslatedText(element: { textContent: string }, key: string) { element.textContent = t(key); },
     state: { busy: false, sessionId: 's' },
     appendSystemNotice: () => ({ article: { append() { buttons++; } } }),
-    showNotice: (_: unknown, text: string) => notices.push(text),
+    showNotice: (_: unknown, text: () => string) => notices.push(text()),
     document: { createElement: () => ({ addEventListener(_: string, fn: () => Promise<void>) { click = fn; } }) },
     confirm: () => confirmed,
     api: async (path: string, options: any) => requests.push({ path, body: JSON.parse(options.body) }),

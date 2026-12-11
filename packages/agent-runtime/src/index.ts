@@ -3,11 +3,21 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, unlink
 import { join } from 'node:path';
 import type { Agent, AgentEvent, RunResult } from '@long/agent-core';
 
+type ToolHint = string | { phase: 'requested' | 'returned'; step: number; batch: string };
+
+function readToolHint(value: unknown): ToolHint | undefined {
+  if (typeof value === 'string') return value.slice(0, 1024); // Legacy journals
+  if (!value || typeof value !== 'object') return undefined;
+  const { phase, step, batch } = value as Record<string, unknown>;
+  if ((phase === 'requested' || phase === 'returned') && typeof step === 'number' && Number.isSafeInteger(step) && typeof batch === 'string') return { phase, step, batch: batch.slice(0, 900) };
+  return undefined;
+}
+
 interface BlockedRun {
   runId: string;
   reason: 'save-failed' | 'outcome-unknown';
   /** Last tool batch observed, not proof of external effects. Never includes command text or output. */
-  toolHint?: string;
+  toolHint?: ToolHint;
   /** False only when execution settled and just persistence failed. */
   needsEffectReview?: boolean;
 }
@@ -92,11 +102,12 @@ export class AgentRuntime {
           hasSnapshot = (error as NodeJS.ErrnoException).code !== 'ENOENT';
         }
       }
-      this.blocked.set(record.sessionId, { runId: record.runId, ...(record.reason === 'save-failed' && record.needsEffectReview === false ? { needsEffectReview: false } : {}), ...(typeof record.toolHint === 'string' ? { toolHint: record.toolHint.slice(0, 1024) } : {}), reason: record.reason === 'save-failed' || hasSnapshot ? 'save-failed' : 'outcome-unknown' });
+      const toolHint = readToolHint(record.toolHint);
+      this.blocked.set(record.sessionId, { runId: record.runId, ...(record.reason === 'save-failed' && record.needsEffectReview === false ? { needsEffectReview: false } : {}), ...(toolHint && { toolHint }), reason: record.reason === 'save-failed' || hasSnapshot ? 'save-failed' : 'outcome-unknown' });
     }
   }
 
-  private record(sessionId: string, runId: string, reason: string, toolHint?: string, needsEffectReview?: boolean): void {
+  private record(sessionId: string, runId: string, reason: string, toolHint?: ToolHint, needsEffectReview?: boolean): void {
     if (!this.journalDirectory) return;
     if (!/^[a-zA-Z0-9-]+$/.test(sessionId)) throw new Error('Invalid session id.');
     const target = join(this.journalDirectory, `${sessionId}.json`);
@@ -192,7 +203,7 @@ export class AgentRuntime {
       let result: RunResult | undefined;
       let toolStep = 0;
       let batch = '';
-      let toolHint: string | undefined;
+      let toolHint: ToolHint | undefined;
       const checkpoint = () => {
         // Diagnostic only: the mandatory pre-run safety latch is already on disk.
         try { this.record(options.sessionId, runId, 'running', toolHint); } catch { /* retain previous checkpoint */ }
@@ -209,11 +220,11 @@ export class AgentRuntime {
                   const target = ['write', 'edit', 'delete'].includes(call.name) ? args['path'] : undefined;
                   return call.name.slice(0, 80) + (typeof target === 'string' ? ` (${target.slice(0, 160)})` : '');
                 }).join(', ').slice(0, 900);
-                toolHint = `第 ${toolStep} 步已请求：${batch}。未记录整批返回，不代表未执行。`;
+                toolHint = { phase: 'requested', step: toolStep, batch };
                 checkpoint();
               }
             } else if (event.type === 'step-finish' && batch && toolStep === event.step) {
-              toolHint = `第 ${toolStep} 步已返回：${batch}。返回不代表副作用成功或已撤销。`;
+              toolHint = { phase: 'returned', step: toolStep, batch };
               checkpoint();
             }
             if (event.type === 'done') {

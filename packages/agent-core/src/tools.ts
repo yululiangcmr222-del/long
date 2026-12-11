@@ -1,10 +1,13 @@
+import { tryTranslate } from './translation.ts';
 import { errorMessage } from '@long/ai';
-import type { JsonObject, Message, ToolCall, ToolSpec } from '@long/ai';
+import type { JsonObject, Message, ToolCall, ToolMessage, ToolSpec } from '@long/ai';
 
 /** Runtime information handed to a tool implementation. */
 export interface ToolContext {
   /** Id of the tool call being executed. */
   readonly toolCallId: string;
+  /** Host translator, evaluated in the current execution context. */
+  readonly translate?: (key: string, options?: Record<string, unknown>) => string;
   /** Aborted when the run is aborted or the per-tool timeout fires. */
   readonly signal: AbortSignal;
   /** Conversation history as of this tool batch (read-only snapshot). */
@@ -44,10 +47,24 @@ export function defineTool<A extends JsonObject = JsonObject>(definition: ToolDe
   return definition;
 }
 
+export class ToolInputError extends Error {
+  readonly key: string;
+  readonly options: Record<string, string | number>;
+  constructor(message: string, key: string, options: Record<string, string | number> = {}) {
+    super(message);
+    this.key = key;
+    this.options = options;
+  }
+}
+
 export interface ToolResult {
   call: ToolCall;
   content: string;
   modelContent?: string;
+  diagnostic?: NonNullable<ToolMessage['diagnostic']>;
+  failure?: NonNullable<ToolMessage['failure']>;
+  outputPreview?: NonNullable<ToolMessage['outputPreview']>;
+  displayContent?: string;
   outcomeUnknown?: boolean;
   isError: boolean;
   durationMs: number;
@@ -57,6 +74,8 @@ export interface ValidationIssue {
   /** JSON pointer-like path, e.g. `query.limit`. */
   path: string;
   message: string;
+  errorKey?: string;
+  errorOptions?: Record<string, unknown>;
 }
 
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -79,12 +98,12 @@ function validateNode(schema: JsonObject, value: unknown, path: string, issues: 
   const location = path === '' ? '(root)' : path;
 
   if (Array.isArray(schema['enum']) && !schema['enum'].some((candidate) => jsonEqual(candidate, value))) {
-    issues.push({ path: location, message: `must be one of ${JSON.stringify(schema['enum'])}` });
+    issues.push({ path: location, message: `must be one of ${JSON.stringify(schema['enum'])}`, errorKey: 'feedback.validationEnum', errorOptions: { path: location, values: JSON.stringify(schema['enum']) } });
     return;
   }
 
   if ('const' in schema && !jsonEqual(schema['const'], value)) {
-    issues.push({ path: location, message: `must equal ${JSON.stringify(schema['const'])}` });
+    issues.push({ path: location, message: `must equal ${JSON.stringify(schema['const'])}`, errorKey: 'feedback.validationConst', errorOptions: { path: location, value: JSON.stringify(schema['const']) } });
     return;
   }
 
@@ -92,7 +111,7 @@ function validateNode(schema: JsonObject, value: unknown, path: string, issues: 
   if (typeof type === 'string' || Array.isArray(type)) {
     const allowed = Array.isArray(type) ? type.filter((entry): entry is string => typeof entry === 'string') : [type];
     if (allowed.length > 0 && !allowed.some((candidate) => matchesType(candidate, value))) {
-      issues.push({ path: location, message: `must be ${allowed.join(' or ')}, received ${describeType(value)}` });
+      issues.push({ path: location, message: `must be ${allowed.join(' or ')}, received ${describeType(value)}`, errorKey: 'feedback.validationType', errorOptions: { path: location, allowed: allowed.join(' / '), received: describeType(value) } });
       return;
     }
   }
@@ -100,22 +119,22 @@ function validateNode(schema: JsonObject, value: unknown, path: string, issues: 
   if (typeof value === 'number') {
     const minimum = schema['minimum'];
     if (typeof minimum === 'number' && value < minimum) {
-      issues.push({ path: location, message: `must be >= ${minimum}` });
+      issues.push({ path: location, message: `must be >= ${minimum}`, errorKey: 'feedback.validationMinimum', errorOptions: { path: location, limit: minimum } });
     }
     const maximum = schema['maximum'];
     if (typeof maximum === 'number' && value > maximum) {
-      issues.push({ path: location, message: `must be <= ${maximum}` });
+      issues.push({ path: location, message: `must be <= ${maximum}`, errorKey: 'feedback.validationMaximum', errorOptions: { path: location, limit: maximum } });
     }
   }
 
   if (typeof value === 'string') {
     const minLength = schema['minLength'];
     if (typeof minLength === 'number' && value.length < minLength) {
-      issues.push({ path: location, message: `must be at least ${minLength} characters` });
+      issues.push({ path: location, message: `must be at least ${minLength} characters`, errorKey: 'feedback.validationMinLength', errorOptions: { path: location, limit: minLength } });
     }
     const maxLength = schema['maxLength'];
     if (typeof maxLength === 'number' && value.length > maxLength) {
-      issues.push({ path: location, message: `must be at most ${maxLength} characters` });
+      issues.push({ path: location, message: `must be at most ${maxLength} characters`, errorKey: 'feedback.validationMaxLength', errorOptions: { path: location, limit: maxLength } });
     }
   }
 
@@ -137,7 +156,7 @@ function validateNode(schema: JsonObject, value: unknown, path: string, issues: 
 
     for (const name of required) {
       if (!(name in value)) {
-        issues.push({ path: joinPath(path, name), message: 'is required' });
+        issues.push({ path: joinPath(path, name), message: 'is required', errorKey: 'feedback.validationRequired', errorOptions: { path: joinPath(path, name) } });
       }
     }
 
@@ -147,7 +166,7 @@ function validateNode(schema: JsonObject, value: unknown, path: string, issues: 
       if (isJsonObject(propertySchema)) {
         validateNode(propertySchema, entry, joinPath(path, name), issues);
       } else if (additional === false) {
-        issues.push({ path: joinPath(path, name), message: 'is not an allowed property' });
+        issues.push({ path: joinPath(path, name), message: 'is not an allowed property', errorKey: 'feedback.validationAdditional', errorOptions: { path: joinPath(path, name) } });
       } else if (isJsonObject(additional)) {
         validateNode(additional, entry, joinPath(path, name), issues);
       }
@@ -264,39 +283,47 @@ export class ToolRegistry {
     const startedAt = Date.now();
     const finish = (content: string, isError: boolean): ToolResult => ({
       call,
-      content: this.truncate(content),
+      content: this.truncate(content, context.translate),
       isError,
       durationMs: Date.now() - startedAt,
     });
 
-    if (context.signal?.aborted) return finish('Not executed: the run was aborted.', true);
+    const failure = (content: string, key: string, options: Record<string, unknown> = {}): ToolResult => finish(tryTranslate(context.translate, key, options) ?? content, true);
+    if (context.signal?.aborted) return failure('Not executed: the run was aborted.', 'feedback.notExecuted');
 
+    if (call.argumentDiagnostic) return failure(call.argumentError ?? '', call.argumentDiagnostic.errorKey, call.argumentDiagnostic.errorOptions);
     const tool = this.tools.get(call.name);
     if (tool === undefined) {
       const available = this.names();
-      return finish(
+      return failure(
         `Unknown tool "${call.name}". Available tools: ${available.length > 0 ? available.join(', ') : '(none)'}.`,
-        true,
+        'feedback.unknownTool', { tool: call.name, available: available.join(', ') },
       );
     }
 
-    if (call.argumentError !== undefined) return finish(`Invalid arguments: ${call.argumentError}`, true);
+    if (call.argumentError !== undefined) return failure(`Invalid arguments: ${call.argumentError}`, 'feedback.argumentParse', { reason: call.argumentError });
 
     const issues = validateToolArguments(tool.parameters, call.arguments);
     if (issues.length > 0) {
-      return finish(`Invalid arguments for tool "${call.name}": ${formatIssues(issues)}.`, true);
+      return failure(`Invalid arguments for tool "${call.name}": ${formatIssues(issues)}.`, 'feedback.invalidArguments', { tool: call.name, issues: issues.slice(0, 20).map(issue => (issue.errorKey && tryTranslate(context.translate, issue.errorKey, issue.errorOptions)) || `${issue.path} ${issue.message}`).join('; ') + (issues.length > 20 ? '; …' : '') });
     }
 
     let value: unknown;
     try {
       value = await tool.execute(call.arguments, context);
     } catch (error) {
-      return finish(`Tool "${call.name}" failed: ${errorMessage(error)}`, true);
+      const reason = (error instanceof ToolInputError && tryTranslate(context.translate, error.key, error.options)) || errorMessage(error);
+      return finish(tryTranslate(context.translate, 'feedback.toolFailed', { tool: call.name, reason }) ?? `Tool "${call.name}" failed: ${reason}`, true);
     }
     let content: string;
+    let serializationFailed = false;
     try { content = renderToolResult(value); }
-    catch { content = 'Tool execution completed, but its result could not be serialized. Do not repeat the operation solely because its output is unavailable.'; }
+    catch {
+      serializationFailed = true;
+      content = 'Tool execution completed, but its result could not be serialized. Do not repeat the operation solely because its output is unavailable.';
+    }
     const result = finish(content, false);
+    if (serializationFailed && context.translate) result.content = this.truncate(tryTranslate(context.translate, 'feedback.serializationFailed') ?? content, context.translate);
     try { if (tool.outcomeUnknown?.(value)) result.outcomeUnknown = true; }
     catch { result.outcomeUnknown = true; }
     if (result.outcomeUnknown) result.isError = true;
@@ -311,11 +338,12 @@ export class ToolRegistry {
     return result;
   }
 
-  private truncate(content: string): string {
+  private truncate(content: string, translate?: ToolContext['translate']): string {
     if (content.length <= this.maxResultChars) return content;
     const head = Math.ceil(this.maxResultChars / 2);
     const tail = this.maxResultChars - head;
-    return `${content.slice(0, head)}\n[truncated: ${content.length - this.maxResultChars} characters omitted]\n${content.slice(content.length - tail)}`;
+    const marker = tryTranslate(translate, 'feedback.outputOmitted', { count: content.length - this.maxResultChars }) ?? `[truncated: ${content.length - this.maxResultChars} characters omitted]`;
+    return `${content.slice(0, head)}\n${marker}\n${content.slice(content.length - tail)}`;
   }
 }
 

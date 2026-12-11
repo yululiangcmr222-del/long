@@ -1,5 +1,6 @@
 import React, { createElement as h, useState } from 'react';
 import { Box, Text, Static, render, useInput } from 'ink';
+import { cliText as t } from './cli-locale.ts';
 import TextInput from 'ink-text-input';
 import { marked, type Token } from 'marked';
 
@@ -76,8 +77,8 @@ export function App() {
     status ? h(Text, { color: 'magenta' }, status) : null,
     h(Box, { borderStyle: 'single', borderColor: 'gray', borderLeft: false, borderRight: false, flexDirection: 'column', paddingX: 1 },
       choices.length ? choices.map((c, i) => h(Text, { key: c.value, color: i === selection ? 'cyan' : undefined }, `${i === selection ? '❯' : ' '} ${clean(c.label ?? c.value)}`)) :
-        h(Box, null, h(Text, { color: 'magenta' }, '❯ '), h(TextInput, { value: draft, focus: Boolean(pending), placeholder: pending ? '输入任务，或 / 打开命令菜单' : '正在运行…', onChange: (v: string) => { draft = v; refresh(); }, onSubmit: (v: string) => { if (!pending || !v.trim()) return; history.push(v); historyIndex = history.length; submit(v); } }))),
-    h(Text, { dimColor: true }, '↑↓ 历史 / 选择 · Esc 中断 · Ctrl+O 工具详情 · Ctrl+C 退出'));
+        h(Box, null, h(Text, { color: 'magenta' }, '❯ '), h(TextInput, { value: draft, focus: Boolean(pending), placeholder: t(pending ? 'input' : 'running'), onChange: (v: string) => { draft = v; refresh(); }, onSubmit: (v: string) => { if (!pending || !v.trim()) return; history.push(v); historyIndex = history.length; submit(v); } }))),
+    h(Text, { dimColor: true }, t('keys')));
 }
 function start() { instance ??= render(h(App), { exitOnCtrlC: false, patchConsole: true }); }
 export function text(_options: unknown): Promise<string | typeof cancelled> {

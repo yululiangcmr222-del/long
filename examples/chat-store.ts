@@ -65,6 +65,8 @@ export interface RunStats {
   finishReason: string;
   aborted?: boolean;
   error?: string;
+  errorKey?: string;
+  errorOptions?: Record<string, unknown>;
   /** ISO timestamp of the run. */
   at: string;
 }
@@ -119,6 +121,10 @@ function parseRunStats(value: unknown): RunStats[] {
     };
     if (candidate['aborted'] === true) normalized.aborted = true;
     if (typeof candidate['error'] === 'string') normalized.error = candidate['error'];
+    if (normalized.error && typeof candidate['errorKey'] === 'string') {
+      normalized.errorKey = candidate['errorKey'];
+      normalized.errorOptions = asRecord(candidate['errorOptions']) ?? {};
+    }
     stats.push(normalized);
   }
   return stats;
@@ -308,22 +314,22 @@ export class WorkspaceRegistry {
 
   private async validateLegacyRecovery(id: string) {
       const old = this.retired.get(id);
-      if (!old) throw new Error('此工作区不是待恢复的历史工作区。');
+      if (!old) throw localizedError('server.notRecoverable');
       const path = await realpath(old.path);
-      if (!(await stat(path)).isDirectory()) throw new Error('原工作目录不存在。');
-      if (workspaceId(path) !== workspaceId(old.path)) throw new Error('目录实际位置已变化，不能恢复原绑定。');
+      if (!(await stat(path)).isDirectory()) throw localizedError('server.originalMissing');
+      if (workspaceId(path) !== workspaceId(old.path)) throw localizedError('server.locationChanged');
       if (id !== workspaceId(path) || [...this.retired.values()].some(w => w.id !== id && workspaceId(w.path) === workspaceId(path))) {
-        throw new Error('此目录存在多代历史身份，不能自动恢复原绑定。');
+        throw localizedError('server.multipleIdentities');
       }
       if ([...this.roots.values(), ...this.hidden.values()].some(w => workspaceId(w.path) === workspaceId(path))) {
-        throw new Error('此目录已关联其他工作区，不能覆盖现有绑定。');
+        throw localizedError('server.alreadyBound');
       }
       const expected = this.identities.get(id);
-      if (expected && await checkoutIdentity(path).catch(() => undefined) !== expected) throw new Error('工作树身份已变化，不能恢复原绑定。');
+      if (expected && await checkoutIdentity(path).catch(() => undefined) !== expected) throw localizedError('server.identityChanged');
       const actualProject = await checkoutProjectRoot(path);
       // Without project metadata, require a checkout root (never adopt an ancestor).
       const recordedProject = old.projectRoot ? await realpath(old.projectRoot) : this.migrationPending.has(id) ? actualProject : await realpath((await listTrees(path))[0]!.path);
-      if (workspaceId(actualProject) !== workspaceId(recordedProject)) throw new Error('实际所属仓库与历史项目不一致，不能恢复。');
+      if (workspaceId(actualProject) !== workspaceId(recordedProject)) throw localizedError('server.projectChanged');
       // Read-only eligibility must not create marker files.
       const marker = await checkoutIdentity(path).catch(error => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !expected) return undefined;
@@ -337,7 +343,7 @@ export class WorkspaceRegistry {
     return this.change(async () => {
       const {old, path, expected} = await this.validateLegacyRecovery(id);
       const identity = await checkoutIdentity(path, true);
-      if (!identity) throw new Error('无法识别原 Git 工作区，请选择有效的仓库目录。');
+      if (!identity) throw localizedError('server.gitUnknown');
       const workspace = { ...old, path };
       const previousProject = this.projects.get(path);
       const pendingMigration = this.migrationPending.delete(id);
@@ -530,7 +536,7 @@ export class SessionStore {
   }
 
   async save(record: SessionRecord, touch = true): Promise<void> {
-    if (!SESSION_ID.test(record.id)) throw new Error('Invalid session id.');
+    if (!SESSION_ID.test(record.id)) throw localizedError('server.invalidSessionId');
     if (touch) record.updatedAt = new Date().toISOString();
     record.messageCount = record.messages.length;
     const contents = JSON.stringify(record, null, 2);
@@ -590,7 +596,7 @@ export class SessionStore {
     if (!SESSION_ID.test(id)) return undefined;
     try {
       const parsed: unknown = JSON.parse(await readFile(join(this.directory, `${id}.json`), 'utf8'));
-      if (parsed === null || typeof parsed !== 'object') throw new Error('Invalid session record.');
+      if (parsed === null || typeof parsed !== 'object') throw localizedError('server.invalidSessionRecord');
       const record = parsed as Partial<SessionRecord> & { projectRoot?: unknown };
       // Legacy sessions may identify their project without an explicit checkout.
       // Only an explicit absolute project root is evidence of ownership; never
@@ -600,9 +606,9 @@ export class SessionStore {
         : (record.workspaceId === undefined || record.workspaceId === '') &&
           typeof record.projectRoot === 'string' && isAbsolute(record.projectRoot)
           ? this.resolveRootOwner ? await this.resolveRootOwner(record.projectRoot) : workspaceId(record.projectRoot) : undefined;
-      if (record.id !== id || !owner) throw new Error('Invalid session identity.');
-      if (record.cwd !== undefined && (typeof record.cwd !== 'string' || !isAbsolute(record.cwd))) throw new Error('Invalid session execution directory.');
-      if (record.messages !== undefined && !Array.isArray(record.messages)) throw new Error('Invalid session messages.');
+      if (record.id !== id || !owner) throw localizedError('server.invalidSessionIdentity');
+      if (record.cwd !== undefined && (typeof record.cwd !== 'string' || !isAbsolute(record.cwd))) throw localizedError('server.invalidSessionCwd');
+      if (record.messages !== undefined && !Array.isArray(record.messages)) throw localizedError('server.invalidSessionMessages');
       return {
         id: record.id,
         workspaceId: owner,

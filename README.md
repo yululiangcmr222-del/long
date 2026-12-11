@@ -8,6 +8,8 @@
 [![Node.js 22.18+](https://img.shields.io/badge/Node.js-22.18%2B-green.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/Built_with-TypeScript-3178C6.svg)](https://www.typescriptlang.org/)
 
+Contributor rules: [Internationalization and structured diagnostics](docs/i18n.md) · [Agent development rules](AGENTS.md).
+
 Long is a TypeScript coding agent that runs on your machine. Open a project in the web or desktop client, connect an OpenAI-compatible model, and follow its file edits and Bash commands as they happen. Conversations stay in local storage between runs; the model receives the conversation context and tool results it needs to respond.
 
 Recent progress: [Development progress and real-world project case studies (中文)](docs/progress-and-practice.md) — verified examples of human-reviewed development, with validation limits stated.

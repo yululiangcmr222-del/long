@@ -12,13 +12,19 @@ test('steering queue renders plain text, counts entries and hides when empty', a
     replaceChildren() { this.children = []; },
   });
   const panel = element();
-  const context = { document: { getElementById: () => panel, createElement: element } };
+  const { createLocale } = await import('../examples/web/i18n.js');
+  const locale = createLocale();
+  locale.setLocale('en');
+  const context = { bindTranslatedText(node: { textContent: string }, key: string, options: Record<string, unknown>) { node.textContent = String(locale.t(key, options)); }, document: { getElementById: () => panel, createElement: element } };
   runInNewContext(block + '\nrenderSteeringQueue();', context);
   assert.equal(panel.hidden, true);
   runInNewContext('steeringQueue.push({ content: "<b>hello</b>" }, { content: "hello" }); renderSteeringQueue();', context);
   assert.equal(panel.hidden, false);
   assert.equal(panel.children[0].textContent, 'Queued · 2');
   assert.equal(panel.children[1].children[1].textContent, '<b>hello</b>');
+  locale.setLocale('zh-CN');
+  runInNewContext('renderSteeringQueue();', context);
+  assert.equal(panel.children[0].textContent, '待处理 · 2');
   runInNewContext('steeringQueue = []; renderSteeringQueue();', context);
   assert.equal(panel.hidden, true);
   assert.equal(panel.children.length, 0);

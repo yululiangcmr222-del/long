@@ -15,7 +15,7 @@
 import { spawn } from 'node:child_process';
 import { killProcessTree, watchProcessClose } from './process-control.ts';
 import type { ToolDefinition } from '@long/agent-core';
-import { defineTool } from '@long/agent-core';
+import { defineTool, ToolInputError, tryTranslate } from '@long/agent-core';
 
 export interface CodeRunOptions {
   cwd: string;
@@ -36,6 +36,7 @@ export interface CodeRunResult {
   aborted?: boolean;
   outcomeUnknown?: boolean;
   durationMs: number;
+  errorKey?: string;
 }
 
 export interface CodeToolOptions {
@@ -108,7 +109,7 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
     let timedOut = false;
     let aborted = false;
     const closing = watchProcessClose(child, () => finish(child.exitCode, {
-      ok: false, outcomeUnknown: true,
+      ok: false, outcomeUnknown: true, errorKey: 'feedback.codeCleanup',
       error: { name: 'CleanupTimeout', message: 'Process cleanup could not be confirmed within 5000ms; background work may remain.' },
     }));
     const onAbort = () => { aborted = true; killProcessTree(child.pid); closing.arm(); };
@@ -234,7 +235,7 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
       additionalProperties: false,
     },
     execute: async (args: { code: string; description?: string; timeoutMs?: number }, context) => {
-      if (args.code.trim() === '') throw new Error('code 不能为空。');
+      if (args.code.trim() === '') throw new ToolInputError('code 不能为空。', 'feedback.emptyCode');
       const result = await runCode(args.code, {
         cwd,
         timeoutMs: Math.min(120_000, Math.max(100, args.timeoutMs ?? timeoutMs)),
@@ -243,6 +244,10 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
       });
       if (result.timedOut && !result.outcomeUnknown) {
         return { ok: false, timedOut: true, durationMs: result.durationMs, stderr: result.stderr, logs: result.logs };
+      }
+      if (result.errorKey === 'feedback.codeCleanup') {
+        if (context.translate && result.error) result.error.message = tryTranslate(context.translate, result.errorKey) ?? result.error.message;
+        delete result.errorKey;
       }
       return result;
     },

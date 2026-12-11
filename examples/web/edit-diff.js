@@ -16,9 +16,9 @@ export function renderEditDiff(content) {
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const translated = (className, key) => {
+  const translated = (className, key, options = {}) => {
     const node = element('div', className);
-    bindTranslatedText(node, key);
+    bindTranslatedText(node, key, options);
     return node;
   };
   const view = element('div', 'edit-diff');
@@ -28,7 +28,7 @@ export function renderEditDiff(content) {
   const grid = element('div', 'edit-diff-grid');
   grid.append(translated('edit-diff-heading', 'activity.before'), translated('edit-diff-heading', 'activity.after'));
   for (const row of diff.rows) {
-    if (row.kind === 'gap') { grid.append(element('div', 'edit-diff-gap', row.oldText)); continue; }
+    if (row.kind === 'gap') { grid.append(Number.isSafeInteger(row.unchangedLines) ? translated('edit-diff-gap', 'feedback.unchangedLines', { lines: row.unchangedLines }) : element('div', 'edit-diff-gap', row.oldText)); continue; }
     for (const side of ['old', 'new']) {
       const number = row[`${side}Line`], code = row[`${side}Text`];
       const changed = row.kind === 'change' && number !== null;

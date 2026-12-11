@@ -99,8 +99,7 @@ test('hard kill after a real tool write leaves a reviewable run without replay',
       const restarted = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       const { blockedRun } = await (await fetch(restarted + '/api/sessions/' + session.id)).json();
       assert.equal(blockedRun.reason, 'outcome-unknown');
-      assert.match(blockedRun.toolHint, /已返回：write \(effects\.txt\)/);
-      assert.doesNotMatch(blockedRun.toolHint, /once/);
+      assert.deepEqual(blockedRun.toolHint, { phase: 'returned', step: 1, batch: 'write (effects.txt)' });
       assert.equal((await post(restarted + '/api/chat', { sessionId: session.id, message: 'again' })).status, 409);
       const { session: sibling } = await (await post(restarted + '/api/sessions', { workspaceId: workspaces[0].id })).json();
       const refused = await post(restarted + '/api/chat', { sessionId: sibling.id, message: 'hello' });

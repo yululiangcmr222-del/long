@@ -35,7 +35,7 @@ import {
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ToolDefinition } from '@long/agent-core';
 import { createCodeTool } from './code-tool.ts';
-import { defineTool } from '@long/agent-core';
+import { defineTool, ToolInputError, tryTranslate } from '@long/agent-core';
 import { buildEditDiff } from './edit-diff.ts';
 
 export interface AtomicToolOptions {
@@ -65,7 +65,7 @@ export interface AtomicToolOptions {
 }
 
 /** Thrown when a path would escape the workspace. */
-export class UnsafePathError extends Error {
+export class UnsafePathError extends ToolInputError {
   override name = 'UnsafePathError';
 }
 
@@ -196,14 +196,15 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
       execute: async (args: { path: string; offset?: number; limit?: number }) => {
         const filePath = await safePath(args.path);
         const info = await stat(filePath);
-        if (!info.isFile()) throw new Error(`不是文件：${args.path}`);
+        if (!info.isFile()) throw new ToolInputError(`不是文件：${args.path}`, 'feedback.notFile', { path: args.path });
         if (info.size > maxReadBytes) {
-          throw new Error(
+          throw new ToolInputError(
             `文件 ${info.size} 字节，超过单次读取上限 ${maxReadBytes}；offset/limit 不会绕过文件大小限制，请用 bash 定向读取。`,
+            'feedback.readLimit', { bytes: info.size, limit: maxReadBytes },
           );
         }
         const buffer = await readFile(filePath);
-        if (buffer.includes(0)) throw new Error('这是二进制文件，read 只读取文本。');
+        if (buffer.includes(0)) throw new ToolInputError('这是二进制文件，read 只读取文本。', 'feedback.binaryFile');
 
         const lines = buffer.toString('utf8').split(/\r?\n/);
         const offset = Math.max(1, args.offset ?? 1);
@@ -238,7 +239,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
       execute: async (args: { path: string; content: string; mode?: 'overwrite' | 'append' }) => {
         const bytes = Buffer.byteLength(args.content, 'utf8');
         if (bytes > maxWriteBytes) {
-          throw new Error(`内容 ${bytes} 字节，超过单次写入上限 ${maxWriteBytes}。`);
+          throw new ToolInputError(`内容 ${bytes} 字节，超过单次写入上限 ${maxWriteBytes}。`, 'feedback.writeLimit', { bytes, limit: maxWriteBytes });
         }
         const filePath = await safePath(args.path);
         const mode = args.mode ?? 'overwrite';
@@ -285,15 +286,15 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
       execute: async (args: { path: string; oldText?: string; newText?: string; all?: boolean; edits?: { oldText: string; newText: string; all?: boolean }[] }) => {
         const filePath = await safePath(args.path);
         const info = await stat(filePath);
-        if (!info.isFile()) throw new Error(`不是文件：${args.path}`);
-        if (info.size > maxReadBytes) throw new Error(`文件 ${info.size} 字节，超过编辑上限 ${maxReadBytes}。`);
+        if (!info.isFile()) throw new ToolInputError(`不是文件：${args.path}`, 'feedback.notFile', { path: args.path });
+        if (info.size > maxReadBytes) throw new ToolInputError(`文件 ${info.size} 字节，超过编辑上限 ${maxReadBytes}。`, 'feedback.editLimit', { bytes: info.size, limit: maxReadBytes });
 
         const original = await readFile(filePath, 'utf8');
         if (args.edits !== undefined && (args.oldText !== undefined || args.newText !== undefined || args.all !== undefined)) {
-          throw new Error('edits 与 oldText/newText/all 不能混用。');
+          throw new ToolInputError('edits 与 oldText/newText/all 不能混用。', 'feedback.mixedEdits');
         }
         const edits = args.edits ?? [{ oldText: args.oldText ?? '', newText: args.newText, all: args.all }];
-        if (edits.length === 0) throw new Error('edits 不能为空。');
+        if (edits.length === 0) throw new ToolInputError('edits 不能为空。', 'feedback.emptyEdits');
         const normalized = original.replace(/\r\n/g, '\n');
         // Map normalized UTF-16 offsets back to the original, preserving untouched bytes.
         const offsets = new Uint32Array(normalized.length + 1);
@@ -307,10 +308,10 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         let occurrences = 0;
         for (const [editIndex, edit] of edits.entries()) {
           const location = `${args.path}: edits[${editIndex}]`;
-          if (!edit.oldText || typeof edit.newText !== 'string') throw new Error(`${location} 必须提供非空 oldText 和 newText。`);
+          if (!edit.oldText || typeof edit.newText !== 'string') throw new ToolInputError(`${location} 必须提供非空 oldText 和 newText。`, 'feedback.editFields', { location });
           const oldText = edit.oldText.replace(/\r\n/g, '\n');
           const count = countOccurrences(normalized, oldText);
-          if (count === 0) throw new Error(`${location} 未找到要替换的文本，请先 read 确认内容。`);
+          if (count === 0) throw new ToolInputError(`${location} 未找到要替换的文本，请先 read 确认内容。`, 'feedback.editMissing', { location });
           if (count > 1 && edit.all !== true) {
             const lines: number[] = [];
             let position = normalized.indexOf(oldText);
@@ -322,7 +323,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
               previous = position;
               position = normalized.indexOf(oldText, position + oldText.length);
             }
-            throw new Error(`${location}.oldText 文本出现 ${count} 次，匹配起始行：${lines.join(', ')}${count > lines.length ? '（仅显示前 10 处）' : ''}。请提供更长的上下文以唯一定位；仅当确实需要全部替换时设置 all=true。`);
+            throw new ToolInputError(`${location}.oldText 文本出现 ${count} 次，匹配起始行：${lines.join(', ')}${count > lines.length ? '（仅显示前 10 处）' : ''}。请提供更长的上下文以唯一定位；仅当确实需要全部替换时设置 all=true。`, 'feedback.editAmbiguous', { location, count, lines: lines.join(', '), shown: lines.length });
           }
           occurrences += count;
           let start = normalized.indexOf(oldText);
@@ -338,14 +339,14 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         spans.sort((a, b) => a.start - b.start);
         for (let i = 1; i < spans.length; i++) {
           if (spans[i]!.start < spans[i - 1]!.end) {
-            throw new Error(`${args.path}: edits[${spans[i - 1]!.editIndex}] 与 edits[${spans[i]!.editIndex}] 替换区域重叠，请合并相关编辑。`);
+            throw new ToolInputError(`${args.path}: edits[${spans[i - 1]!.editIndex}] 与 edits[${spans[i]!.editIndex}] 替换区域重叠，请合并相关编辑。`, 'feedback.editOverlap', { path: args.path, first: spans[i - 1]!.editIndex, second: spans[i]!.editIndex });
           }
         }
         let updated = original;
         for (const span of [...spans].reverse()) {
           updated = updated.slice(0, span.start) + span.text + updated.slice(span.end);
         }
-        if (Buffer.byteLength(updated, 'utf8') > maxWriteBytes) throw new Error('编辑结果超过单次写入上限。');
+        if (Buffer.byteLength(updated, 'utf8') > maxWriteBytes) throw new ToolInputError('编辑结果超过单次写入上限。', 'feedback.writeLimit', { bytes: Buffer.byteLength(updated), limit: maxWriteBytes });
         const diff = buildEditDiff(original, spans);
         await writeFile(filePath, updated, 'utf8');
         return {
@@ -425,7 +426,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         const info = await stat(target);
         if (info.isDirectory() && args.recursive !== true) {
           const children = await readdir(target);
-          if (children.length > 0) throw new Error('目录非空；确认后传 recursive=true 才能删除。');
+          if (children.length > 0) throw new ToolInputError('目录非空；确认后传 recursive=true 才能删除。', 'feedback.notEmpty');
         }
         await rm(target, { recursive: args.recursive === true, force: false });
         return { path: display(target), deleted: true, type: info.isDirectory() ? 'dir' : 'file' };
@@ -459,7 +460,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         try {
           regex = new RegExp(args.pattern, args.caseSensitive === true ? '' : 'i');
         } catch (error) {
-          throw new Error(`正则表达式无效：${error instanceof Error ? error.message : String(error)}`);
+          throw new ToolInputError(`正则表达式无效：${error instanceof Error ? error.message : String(error)}`, 'feedback.invalidRegex', { reason: error instanceof Error ? error.message : String(error) });
         }
 
         const searchRoot = await safePath(args.path ?? '.');
@@ -607,10 +608,10 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           additionalProperties: false,
         },
         execute: async (args: { command: string; cwd?: string; timeoutMs?: number }, context) => {
-          if (args.command.trim() === '') throw new Error('command 不能为空。');
+          if (args.command.trim() === '') throw new ToolInputError('command 不能为空。', 'feedback.emptyCommand');
           const cwd = await safePath(args.cwd ?? '.');
           const timeoutMs = args.timeoutMs ?? shellTimeoutMs;
-          return runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal });
+          return runShell(args.command, { cwd, timeoutMs, maxOutputBytes, signal: context.signal, ...(context.translate && { translate: context.translate }) });
         },
       }),
     );
@@ -638,14 +639,14 @@ export async function resolveSafePath(
   restrict = true,
 ): Promise<string> {
   const trimmed = input.trim();
-  if (trimmed === '') throw new UnsafePathError('path 不能为空。');
-  if (trimmed.includes('\0')) throw new UnsafePathError('path 包含非法字符。');
+  if (trimmed === '') throw new UnsafePathError('path 不能为空。', 'feedback.emptyPath');
+  if (trimmed.includes('\0')) throw new UnsafePathError('path 包含非法字符。', 'feedback.invalidPath');
 
   const target = isAbsolute(trimmed) ? resolve(trimmed) : resolve(root, trimmed);
   if (!restrict) return target;
 
   if (!inside(root, target)) {
-    throw new UnsafePathError(`路径超出工作区：${input}（工作区：${root}）`);
+    throw new UnsafePathError(`路径超出工作区：${input}（工作区：${root}）`, 'feedback.outsideWorkspace', { path: input, root });
   }
 
   // A lexical check is not enough: a symlink inside the workspace can point out.
@@ -654,7 +655,7 @@ export async function resolveSafePath(
     try {
       const real = await realpath(probe);
       if (!inside(await realRoot(), real)) {
-        throw new UnsafePathError(`路径经符号链接指向工作区外：${input}`);
+        throw new UnsafePathError(`路径经符号链接指向工作区外：${input}`, 'feedback.outsideSymlink', { path: input });
       }
       return target;
     } catch (error) {
@@ -774,10 +775,10 @@ function parseHttpUrl(input: string): string {
   try {
     parsed = new URL(input);
   } catch {
-    throw new Error(`URL 无效：${input}`);
+    throw new ToolInputError(`URL 无效：${input}`, 'feedback.invalidUrl', { url: input });
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`只支持 http/https，收到 ${parsed.protocol}`);
+    throw new ToolInputError(`只支持 http/https，收到 ${parsed.protocol}`, 'feedback.invalidProtocol', { protocol: parsed.protocol });
   }
   return parsed.toString();
 }
@@ -818,11 +819,11 @@ async function readCapped(
 /** Spawn a non-interactive shell command, capturing bounded output. */
 export function runShell(
   command: string,
-  options: { cwd: string; timeoutMs?: number; maxOutputBytes: number; signal?: AbortSignal },
+  options: { cwd: string; timeoutMs?: number; maxOutputBytes: number; signal?: AbortSignal; translate?: (key: string, options?: Record<string, unknown>) => string },
 ): Promise<ShellResult> {
   options.signal?.throwIfAborted();
   if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 2_147_483_647)) {
-    throw new Error('timeoutMs must be an integer between 1 and 2147483647.');
+    throw new ToolInputError('timeoutMs must be an integer between 1 and 2147483647.', 'feedback.invalidTimeout');
   }
   const bash = resolveBash();
   return new Promise<ShellResult>((resolvePromise, reject) => {
@@ -834,6 +835,7 @@ export function runShell(
     let savedBytes = 0;
     let outputFileTruncated = false;
     let outputError = '';
+    let outputErrorKey = 'save';
     const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
     const previewBytes = Math.max(0, Math.floor(options.maxOutputBytes / 2));
     const child = spawn(bash, ['-c', command], {
@@ -875,7 +877,7 @@ export function runShell(
       stderr = truncateBytes(stderr + decoders.stderr.end(), previewBytes);
       const markGap = (text: string): string => {
         const middle = Math.floor(text.length / 2);
-        return text.slice(0, middle) + '\n[... output omitted ...]\n' + text.slice(middle);
+        return text.slice(0, middle) + '\n' + (tryTranslate(options.translate, 'feedback.shellGap') ?? '[... output omitted ...]') + '\n' + text.slice(middle);
       };
       if (stdoutTruncated) stdout = markGap(stdout);
       if (stderrTruncated) stderr = markGap(stderr);
@@ -883,16 +885,17 @@ export function runShell(
       const truncated = stdoutTruncated || stderrTruncated;
       if (!truncated && !outputError) {
         try { rmSync(directory, { recursive: true, force: true }); }
-        catch (error) { outputError = `Temporary output cleanup failed: ${String(error)}`; }
+        catch (error) { outputError = String(error); outputErrorKey = 'outputCleanup'; }
       }
+      const note = (key: string, fallback: string, params?: Record<string, string | number>) => tryTranslate(options.translate, `feedback.shell_${key}`, params) ?? fallback;
       const warning = [
-        typeof extra?.warning === 'string' ? extra.warning : '',
-        timedOut ? 'Command timed out; termination was requested, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.' : '',
-        aborted ? 'Command aborted; results are incomplete.' : '',
-        exitCode !== 0 ? `Command exited with code ${exitCode}; inspect stderr.` : '',
-        truncated ? 'Output is a head/tail preview; read outputFile for details.' : '',
-        outputFileTruncated ? 'Saved output reached the 16 MiB limit and is also incomplete.' : '',
-        outputError ? `Could not save complete output: ${outputError}` : '',
+        typeof extra?.warning === 'string' ? note('cleanup', extra.warning) : '',
+        timedOut ? note('timeout', 'Command timed out; termination was requested, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.') : '',
+        aborted ? note('aborted', 'Command aborted; results are incomplete.') : '',
+        exitCode !== 0 && exitCode !== null ? note('exit', `Command exited with code ${exitCode}; inspect stderr.`, { code: exitCode }) : '',
+        truncated ? note('preview', 'Output is a head/tail preview; read outputFile for details.') : '',
+        outputFileTruncated ? note('limit', 'Saved output reached the 16 MiB limit and is also incomplete.') : '',
+        outputError ? note(outputErrorKey, `Could not save complete output: ${outputError}`, { reason: outputError }) : '',
       ].filter(Boolean).join(' ');
       resolvePromise({
         ...(truncated || outputError ? { outputFile, outputFileTruncated } : {}),
@@ -922,7 +925,7 @@ export function runShell(
           let offset = 0;
           while (offset < saved.length) {
             const written = writeSync(fd, saved, offset, saved.length - offset);
-            if (written === 0) throw new Error('Output write made no progress');
+            if (written === 0) { outputErrorKey = 'outputStalled'; throw new Error('Output write made no progress'); }
             offset += written;
             savedBytes += written;
           }

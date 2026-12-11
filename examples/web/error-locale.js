@@ -9,6 +9,11 @@ function resolveValue(value, translate) {
 export function resolveErrorOptions(options = {}, translate = t) {
   return Object.fromEntries(Object.entries(options).map(([key, value]) => [key, resolveValue(value, translate)]));
 }
+export function runErrorNotice(result, translate = t) {
+  const error = result.errorKey ? translate(result.errorKey, resolveErrorOptions(result.errorOptions, translate)) : result.error;
+  return translate('feedback.runError', { error });
+}
+
 /** Render an API or external error; structured errors retranslate, external text stays verbatim. */
 export function errorMessage(error, translate = t) {
   const key = error && typeof error === 'object' ? (typeof error.localeKey === 'string' ? error.localeKey : typeof error.messageKey === 'string' ? error.messageKey : null) : null;

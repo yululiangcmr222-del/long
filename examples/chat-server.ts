@@ -34,7 +34,7 @@ import { homedir } from 'node:os';
 import { addTree, CheckoutChanged, checkoutContext, checkoutIdentity, listTrees, removeTree, verifyCheckout } from './worktrees.ts';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Agent } from '@long/agent-core';
+import { Agent, RunDiagnostic } from '@long/agent-core';
 import type { AgentEvent, ToolDefinition } from '@long/agent-core';
 import { MockProvider, OpenAICompatibleProvider, textTurn, toolCallTurn } from '@long/ai';
 import type { ChatRequest, LLMProvider, Message, ProviderEvent } from '@long/ai';
@@ -358,6 +358,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
 
     const selected = options.provider === undefined ? settings.resolve(session.model ?? model) : undefined;
     const agent = new Agent({
+      translate: serverText,
       parallelToolCalls: 'read-only',
       provider: compactingProvider(selected ? connectionFor(selected.provider) : provider, {
         contextWindow: selected?.model.contextWindow,
@@ -1064,7 +1065,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
               messageIndex, model: modelUsed, steps: result.steps, usage: result.usage,
               durationMs: Date.now() - startedAt, finishReason: result.finishReason,
               ...(result.aborted ? { aborted: true } : {}),
-              ...(result.error !== undefined ? { error: errorText(result.error) } : {}), at: new Date().toISOString(),
+              ...(result.error !== undefined ? runErrorPayload(result.error) : {}), at: new Date().toISOString(),
             }];
           }
         }
@@ -1296,12 +1297,13 @@ function toClientEvent(event: AgentEvent, durationMs: number): Record<string, un
         durationMs,
         finishReason,
         aborted,
-        ...(error !== undefined ? { error: error instanceof Error ? error.message : String(error) } : {}),
+        ...(error !== undefined ? runErrorPayload(error) : {}),
       },
     };
   }
   if (event.type === 'error') {
-    return { type: 'error', step: event.step, detail: errorText(event.error) };
+    const payload = runErrorPayload(event.error);
+    return { type: 'error', step: event.step, detail: payload.error, detailKey: payload.errorKey, detailOptions: payload.errorOptions };
   }
   return event;
 }
@@ -1328,6 +1330,10 @@ function lastAssistantIndex(messages: readonly Message[]): number {
     if (messages[index]?.role === 'assistant') return index;
   }
   return -1;
+}
+
+function runErrorPayload(error: unknown) {
+  return errorPayload(error instanceof RunDiagnostic ? localizedError(error.localeKey, error.localeOptions) : error);
 }
 
 function errorText(error: unknown): string {

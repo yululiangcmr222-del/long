@@ -26,6 +26,7 @@ export interface ToolCall {
   arguments: JsonObject;
   rawArguments: string;
   argumentError?: string;
+  argumentDiagnostic?: { errorKey: string; errorOptions?: Record<string, unknown> };
 }
 
 export interface SystemMessage {
@@ -62,6 +63,11 @@ export interface ToolMessage {
   toolCallId: string;
   toolName: string;
   content: string;
+  displayContent?: string;
+  outputPreview?: { head: string; tail: string; omitted: number };
+  failure?: { key: string; options: Record<string, unknown> } | { reason: string };
+  /** App-generated display diagnostic; never inferred from tool output. */
+  diagnostic?: { kind: 'timeout' | 'cancelTimeout'; milliseconds: number };
   /** Compact tool view for model requests; content retains the original UI result. */
   modelContent?: string;
   isError: boolean;

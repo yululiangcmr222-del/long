@@ -132,17 +132,20 @@ export class TurnAssembler {
       };
       if (partial.name === undefined || partial.name === '') {
         call.argumentError = 'The model did not provide a tool name.';
+        call.argumentDiagnostic = { errorKey: 'feedback.missingToolName' };
         return call;
       }
       try {
         const parsed: unknown = JSON.parse(rawArguments);
         if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
           call.argumentError = `Tool arguments must be a JSON object, received ${describeJson(parsed)}.`;
+          call.argumentDiagnostic = { errorKey: 'feedback.argumentObject', errorOptions: { received: describeJson(parsed) } };
           return call;
         }
         call.arguments = parsed as JsonObject;
       } catch (error) {
         call.argumentError = `Tool arguments are not valid JSON (${error instanceof Error ? error.message : String(error)}): ${truncate(rawArguments, 400)}`;
+        call.argumentDiagnostic = { errorKey: 'feedback.argumentJson', errorOptions: { reason: error instanceof Error ? error.message : String(error), arguments: truncate(rawArguments, 400) } };
       }
       return call;
     });
