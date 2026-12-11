@@ -340,7 +340,7 @@ test('shutdown waits for an already accepted workspace write request', async () 
     req.end(JSON.stringify(dir) + '}');
     assert.equal(await response, 200);
     await stop;
-    assert.ok(JSON.parse(await readFile(join(dir, 'workspaces.json'), 'utf8')).includes(await realpath(dir)));
+    assert.ok(JSON.parse(await readFile(join(dir, 'workspaces.json'), 'utf8')).workspaces.includes(await realpath(dir)));
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 

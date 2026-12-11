@@ -149,6 +149,9 @@ export class WorkspaceRegistry {
   private readonly identities = new Map<string,string>();
   private readonly projects = new Map<string,string>();
   private changes: Promise<unknown> = Promise.resolve();
+  private legacySource: string | undefined;
+  private migration: {fromVersion: number; backup: string} | undefined;
+  private migrating = false;
 
   private change<T>(action: () => Promise<T>): Promise<T> {
     const next = this.changes.catch(() => undefined).then(async () => {
@@ -167,12 +170,22 @@ export class WorkspaceRegistry {
   /** Load saved roots plus the given defaults (duplicates collapse by real path). */
   async load(defaultPaths: readonly string[]): Promise<void> {
     const saved = await this.readSaved();
+    if (this.legacySource !== undefined && this.indexPath) {
+      const backup = `${this.indexPath}.v0-${randomUUID()}.bak`;
+      await writeFile(backup, this.legacySource, {encoding:'utf8', mode:0o600, flag:'wx'});
+      this.migration = {fromVersion:0, backup};
+      this.migrating = true;
+    }
     for (const path of new Set(saved)) {
       try {
         // A saved path alone cannot prove which checkout owned its sessions.
         const id = this.currentId(path);
         if (!this.identities.has(id) && (this.projects.has(path) || await inGitDirectory(path))) {
           this.retired.set(id, {id, path, name:basename(path), projectRoot:this.projects.get(path)});
+          if (this.migrating) {
+            try { await this.recoverLegacy(id); }
+            catch (error) { console.warn(`旧工作区保留只读：${path}`, error instanceof Error ? error.message : String(error)); }
+          }
           continue;
         }
         await this.add(path, { persist: false });
@@ -192,6 +205,7 @@ export class WorkspaceRegistry {
       try { await this.add(key, { persist: false }); known.add(key); }
       catch (error) { console.warn(`工作区不可用：${path}`, error instanceof Error ? error.message : String(error)); }
     }
+    this.migrating = false;
     await this.persist();
   }
 
@@ -399,11 +413,21 @@ export class WorkspaceRegistry {
   private async readSaved(): Promise<string[]> {
     if (this.indexPath === undefined) return [];
     let parsed: unknown;
+    let source: string;
     try {
-      parsed = JSON.parse(await readFile(this.indexPath, 'utf8'));
+      source = await readFile(this.indexPath, 'utf8');
+      parsed = JSON.parse(source);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw new Error('无法读取工作区索引；原文件已保留。', { cause: error });
+    }
+    if (Array.isArray(parsed)) this.legacySource = source;
+    else {
+      const envelope = asRecord(parsed);
+      if (envelope?.['schemaVersion'] !== 1) throw new Error('不支持的工作区数据版本；原文件已保留。');
+      const migration = asRecord(envelope['migration']);
+      if (migration?.['fromVersion'] === 0 && typeof migration['backup'] === 'string') this.migration = {fromVersion:0, backup:migration['backup']};
+      parsed = envelope['workspaces'];
     }
     if (!Array.isArray(parsed)) throw new Error('工作区索引不是数组；原文件已保留。');
     return parsed.flatMap((entry, index) => {
@@ -431,14 +455,14 @@ export class WorkspaceRegistry {
   }
 
   private async persist(): Promise<void> {
-    if (this.indexPath === undefined) return;
+    if (this.indexPath === undefined || this.migrating) return;
     await mkdir(join(this.indexPath, '..'), { recursive: true });
     const temporary = `${this.indexPath}.${randomUUID()}.tmp`;
     try {
       const ownership = (id: string) => this.identities.has(id) ? {ownerId:id, checkoutIdentity:this.identities.get(id)} : {};
       const active = [...new Set([...this.list().map(w => w.path), ...this.unavailable])].map(path => this.projects.has(path) || this.identities.has(this.currentId(path)) ? {path, projectRoot:this.projects.get(path), ...ownership(this.currentId(path))} : path);
       const retired = [...this.retired.values()].map(({id,path,projectRoot}) => ({retiredId:id,path,projectRoot,...ownership(id)}));
-      await writeFile(temporary, JSON.stringify([...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))], null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await writeFile(temporary, JSON.stringify({schemaVersion:1, migration:this.migration, workspaces:[...active,...retired,...[...this.hidden.values()].map(w => ({hiddenId:w.id,path:w.path,projectRoot:this.projects.get(w.path),...ownership(w.id)}))]}, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporary, this.indexPath);
     } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   }
