@@ -30,6 +30,29 @@ export class WorkspacePathStore {
   await this.save({...data,...(this.migration?{migration:this.migration}:{})});
   this.data=data;
  }
+ /** Check the remaining visible directories and commit the hide in one mutation. */
+ async hideWorkspace(id: string): Promise<'missing' | 'last' | 'removed'> {
+  return this.change(async () => {
+   const data = this.snapshot();
+   const alias = data.aliases.find(a => a.id === id);
+   const project = data.projects.find(p => p.id === (alias?.projectId ?? id));
+   if (!project || alias?.hidden) return 'missing';
+   const location = alias && this.location(alias.cwd);
+   const hideProject = !location || location === this.location(project.root);
+   for (const entry of data.aliases) {
+    if (entry.projectId === project.id && (hideProject || this.location(entry.cwd) === location)) entry.hidden = true;
+   }
+   const visible = data.aliases.filter(a => !a.hidden);
+   const remaining = new Set(visible.map(a => a.cwd));
+   for (const p of data.projects) {
+    if (visible.some(a => a.projectId === p.id) && !data.aliases.some(a => a.id === p.id)) remaining.add(p.root);
+   }
+   const usable = await Promise.all([...remaining].map(cwd => stat(cwd).then(s => s.isDirectory(), () => false)));
+   if (!usable.some(Boolean)) return 'last';
+   await this.commit(data);
+   return 'removed';
+  });
+ }
  async setAliasHidden(id:string,hidden:boolean):Promise<void>{
   await this.change(async()=>{
    const data=this.snapshot(),alias=data.aliases.find(a=>a.id===id);if(!alias)throw new Error('Unknown alias');

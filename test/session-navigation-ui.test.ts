@@ -54,7 +54,7 @@ test('unavailable project history disables removal without blocking registered p
       replaceChildren(...children: any[]) { this.children = children; }, addEventListener() {}, getAttribute() { return 'false'; } });
     const workspace = { id: 'history', path: '/history', name: 'History', unavailable };
     const menus: any[][] = [];
-    runInNewContext(`${functionSource('isLastAvailableWorkspace')}\n${functionSource('renderSessionList')}\nrenderSessionList();`, {
+    runInNewContext(`${functionSource('remainingWorkspacesAfterRemoval')}\n${functionSource('isLastAvailableWorkspace')}\n${functionSource('renderSessionList')}\nrenderSessionList();`, {
       state: { workspaces: [workspace, { id: 'live', path: '/live', name: 'Live' }], workspaceId: 'live', sessions: [], sessionGroups: new Map(), collapsedWorkspaces: new Set(), creatingSession: false },
       dom: { sessionSearch: { value: '' }, sessionCount: node(), sessionList: node() },
       document: { getElementById: node, createElement: node }, renderHomeWorkspace() {},
@@ -65,6 +65,28 @@ test('unavailable project history disables removal without blocking registered p
     assert.equal(Boolean(historyRemove.disabled), unavailable);
     assert.equal(Boolean(liveRemove.disabled), unavailable);
   }
+});
+
+test('removal excludes all hidden project rows and selects a remaining available directory', async () => {
+  const state = { workspaceId: 'checkout', workspaces: [
+    {id:'root', path:'/root', projectRoot:'/root'}, {id:'checkout', path:'/checkout', projectRoot:'/root'},
+    {id:'missing', path:'/missing', unavailable:true},
+  ], sessionGroups: new Map([['root', []], ['checkout', []]]) };
+  let switched: string | undefined;
+  let deletes = 0;
+  const context = {state, workspaceContextRequest:0, window:{confirm:()=>true}, showStatus(){}, renderSessionList(){},
+    async switchWorkspace(id:string) { switched = id; },
+    async api(_url:string, options?:{method:string}) { if (options?.method==='DELETE') deletes++; },
+  };
+  const remove = runInNewContext(`${functionSource('remainingWorkspacesAfterRemoval')}\n${functionSource('isLastAvailableWorkspace')}\n${functionSource('removeWorkspace')}\nremoveWorkspace;`, context);
+  await remove('root');
+  assert.equal(deletes, 0);
+  state.workspaces.push({id:'live',path:'/live',projectRoot:'/live'});
+  await remove('root');
+  assert.equal(deletes, 1);
+  assert.deepEqual(Array.from(state.workspaces, w => w.id), ['missing','live']);
+  assert.equal(state.sessionGroups.has('checkout'), false);
+  assert.equal(switched, 'live');
 });
 
 test('busy changes update existing sidebar selection without rebuilding the list', () => {

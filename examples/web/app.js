@@ -360,15 +360,22 @@ async function addWorkspace(path) {
   }
 }
 
-function isLastAvailableWorkspace() {
-  return state.workspaces.filter(w => !w.unavailable).length <= 1;
+function remainingWorkspacesAfterRemoval(workspace) {
+  const root = workspace.projectRoot ?? workspace.path;
+  return state.workspaces.filter(w => w.id !== workspace.id && (workspace.path === root
+    ? (w.projectRoot ?? w.path) !== root
+    : (w.projectRoot ?? w.path) !== root || w.path !== workspace.path));
+}
+
+function isLastAvailableWorkspace(workspace) {
+  return !remainingWorkspacesAfterRemoval(workspace).some(w => !w.unavailable);
 }
 
 async function removeWorkspace(workspaceId) {
   const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
   if (workspace === undefined) return;
-  if (isLastAvailableWorkspace()) {
-    showStatus('至少保留一个工作区。', true);
+  if (isLastAvailableWorkspace(workspace)) {
+    showStatus('至少保留一个可用工作区。', true);
     return;
   }
   if (!window.confirm(`移除工作区「${workspace.name}」？会话文件不会删除，只是从列表里去掉。`)) return;
@@ -380,9 +387,13 @@ async function removeWorkspace(workspaceId) {
     return;
   }
 
-  state.workspaces = state.workspaces.filter((entry) => entry.id !== workspace.id);
-  state.sessionGroups.delete(workspace.id);
-  if (state.workspaceId === workspace.id) await switchWorkspace(state.workspaces[0].id);
+  ++workspaceContextRequest;
+  const remaining = remainingWorkspacesAfterRemoval(workspace);
+  const kept = new Set(remaining.map(w => w.id));
+  for (const id of state.sessionGroups.keys()) if (!kept.has(id)) state.sessionGroups.delete(id);
+  state.workspaces = remaining;
+  const next = remaining.find(w => !w.unavailable);
+  if (!kept.has(state.workspaceId) && next) await switchWorkspace(next.id);
   else renderSessionList();
   showStatus('已移除工作区');
 }
@@ -1010,7 +1021,7 @@ function renderSessionList() {
     const menu = rowMenu(`项目 ${workspace.name}`, [
       { label: '新会话', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
       ...(workspace.checkoutRoot === workspace.path && workspace.checkoutRoot && !workspace.unavailable ? [{label:'Git 工作区…', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
-      { label: '移除', title: workspace.unavailable ? '历史工作区只读' : '仅从侧栏移除，不删除文件', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(), action: () => void removeWorkspace(workspace.id) },
+      { label: '移除', title: workspace.unavailable ? '历史工作区只读' : '仅从侧栏移除，不删除文件', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(workspace), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);

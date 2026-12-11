@@ -55,11 +55,6 @@ export class PathWorkspaceRegistry {
   return this.entries().find(w=>w.path===cwd)!;
  }
  async remove(id:string):Promise<'missing'|'last'|'removed'>{
-  const data=this.store.snapshot(),alias=data.aliases.find(a=>a.id===id);
-  const project=data.projects.find(p=>p.id===(alias?.projectId??id));
-  if(!project)return 'missing';
-  if(alias&&alias.cwd!==project.root){await this.store.setAliasHidden(id,true);return 'removed';}
-  if(this.store.listProjects().length<=1)return 'last';
-  await this.store.setHidden(project.id,true);return 'removed';
+  return this.store.hideWorkspace(id);
  }
 }
