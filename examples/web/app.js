@@ -1171,7 +1171,9 @@ function bindEvents() {
     if (!dom.sessionOverview.hidden && !dom.sessionOverview.contains(event.target) && !dom.contextBudget.contains(event.target)) closeOverview();
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || dom.sessionOverview.hidden) return;
+    if (event.key !== 'Escape' || dom.sessionOverview.hidden || event.defaultPrevented) return;
+    // A modal in the top layer owns Escape and its focus restoration.
+    if (document.querySelector('dialog:modal')) return;
     closeOverview();
     dom.contextBudget.focus();
     event.preventDefault();

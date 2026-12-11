@@ -45,6 +45,18 @@ try {
     await page.click('#context-budget');
     assert.equal(await panel.isVisible(), false);
     assert.deepEqual(await geometry(), before);
+    if (width === 1500) {
+      await page.click('#context-budget');
+      await page.focus('#model-settings-open');
+      await page.keyboard.press('Enter');
+      await page.locator('#model-settings-dialog[open]').waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#model-settings-dialog').evaluate(el => el.open), false, 'Escape must dismiss the top modal');
+      assert.equal(await panel.isVisible(), true, 'Escape in a modal must not dismiss the underlying overview');
+      await page.keyboard.press('Escape');
+      assert.equal(await panel.isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'context-budget');
+    }
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`PASS overview overlay: ${width}px, stable layout/scroll, dismissal and bounds`);
