@@ -8,3 +8,4 @@ dist/
 *.pem
 *.key
 .harness-chat/
+/examples/web/vendor/

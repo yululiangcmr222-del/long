@@ -17,7 +17,7 @@
     "productName": "Long",
     "directories": { "output": "../dist/desktop" },
     "files": ["dist/main.mjs"],
-    "extraResources": [{ "from": "../examples/web", "to": "web", "filter": ["*.js", "*.css", "*.svg", "*.html", "icons/**/*"] }],
+    "extraResources": [{ "from": "../examples/web", "to": "web", "filter": ["*.js", "*.css", "*.svg", "*.html", "icons/**/*", "locales/*.js", "vendor/i18next.*"] }],
     "win": { "target": "nsis" },
     "mac": { "target": "dmg" }
   }

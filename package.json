@@ -11,6 +11,7 @@
     "@long/ai": "0.1.0",
     "@long/coding-agent": "0.1.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "i18next": "27.2.11",
     "ink": "^8.0.0",
     "ink-text-input": "^6.0.0",
     "marked": "^18.4.0",
@@ -42,7 +43,7 @@
   },
   "scripts": {
     "build:ai": "npm run build --workspace @long/ai",
-    "build:packages": "npm run build:ai && npm run build --workspace @long/agent-core && npm run build --workspace @long/agent-runtime && npm run build --workspace @long/coding-agent",
+    "build:packages": "node scripts/prepare-web-i18n.mjs && npm run build:ai && npm run build --workspace @long/agent-core && npm run build --workspace @long/agent-runtime && npm run build --workspace @long/coding-agent",
     "pretypecheck": "npm run build:packages",
     "typecheck": "tsc -p tsconfig.json",
     "build": "npm run build:packages",
