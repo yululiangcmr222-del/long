@@ -8,7 +8,8 @@ function functionSource(name: string): string {
   const start = source.search(new RegExp(`(?:async )?function ${name}\\(`));
   assert.ok(start >= 0);
   const end = source.indexOf('\n}', start) + 2;
-  return source.slice(start, end);
+  const dependencies = name === 'newSession' || name === 'renderSessionList' ? functionSource('renderWorkspaceContext') + '\n' : '';
+  return dependencies + source.slice(start, end);
 }
 
 test('a worktree draft keeps text and images and cannot target retired history', () => {
@@ -204,7 +205,7 @@ test('new chat belongs to its project and clears the previous view without cance
   assert.equal(state.workspaceId, 'b');
   assert.equal(state.sessionId, null);
   assert.equal(saved.get('harness-workspace'), 'b');
-  assert.equal(dom.currentProject.textContent, 'Beta');
+  assert.equal(dom.currentProject.textContent, 'Beta · /b');
   assert.equal(state.collapsedWorkspaces.has('b'), false);
 });
 

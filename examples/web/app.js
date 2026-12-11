@@ -276,6 +276,14 @@ function leaveCurrentView() {
   setBusy(false);
 }
 
+function renderWorkspaceContext(workspace) {
+  if (!workspace) { dom.currentProject.textContent = ''; dom.currentProject.title = ''; return; }
+  const project = workspace.projectName ?? workspace.name;
+  const checkout = workspace.branch ?? (workspace.projectRoot ? workspace.name : '');
+  dom.currentProject.textContent = `${project}${checkout ? ` / ${checkout}` : ''} · ${workspace.path}`;
+  dom.currentProject.title = workspace.path;
+}
+
 async function switchWorkspace(workspaceId, options = {}) {
   if (state.creatingSession) return;
   leaveCurrentView();
@@ -289,8 +297,7 @@ async function switchWorkspace(workspaceId, options = {}) {
   state.sessionId = null;
   restoreComposerDraft();
   storage.set('harness-workspace', workspaceId);
-  dom.currentProject.textContent = workspace.name;
-  dom.currentProject.title = workspace.path;
+  renderWorkspaceContext(workspace);
 
   if (options.restore !== true) clearConversation();
   await loadSessions();
@@ -417,8 +424,7 @@ function newSession(workspaceId, carryDraft = false) {
   state.collapsedWorkspaces.delete(workspaceId);
   storage.set('harness-workspace', workspaceId);
   storage.set('harness-session', '');
-  dom.currentProject.textContent = workspace.name;
-  dom.currentProject.title = workspace.path;
+  renderWorkspaceContext(workspace);
   clearConversation();
   renderSessionList();
   setSidebarOpen(false);
@@ -893,8 +899,7 @@ function renderSessionList() {
           state.workspaceId = session.workspaceId;
           state.sessions = state.sessionGroups.get(session.workspaceId) ?? [];
           const workspace = state.workspaces.find((w) => w.id === session.workspaceId);
-          dom.currentProject.textContent = workspace?.name ?? '';
-          dom.currentProject.title = workspace?.path ?? '';
+          renderWorkspaceContext(workspace);
           storage.set('harness-workspace', session.workspaceId);
         }
         void openSession(session.id);

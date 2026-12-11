@@ -22,6 +22,17 @@ test('directory search cannot submit a draft and polling leaves the open picker 
   assert.ok(source.includes("!document.getElementById('home-workspace-menu').open && !dom.sessionList.contains(document.activeElement)"));
 });
 
+test('workspace context displays actual checkout path separately from project and branch', () => {
+  const start = source.indexOf('function renderWorkspaceContext(');
+  assert.ok(start >= 0);
+  const end = source.indexOf('\n}', start) + 2;
+  const currentProject = { textContent: '', title: '' };
+  const workspace = { name: 'feature', projectName: 'repo', projectRoot: '/repo', path: '/repo-worktrees/feature', branch: 'feat/demo' };
+  runInNewContext(source.slice(start, end) + '\nrenderWorkspaceContext(workspace);', { dom: { currentProject }, workspace });
+  assert.equal(currentProject.textContent, 'repo / feat/demo · /repo-worktrees/feature');
+  assert.equal(currentProject.title, '/repo-worktrees/feature');
+});
+
 test('directory trigger overrides the shared 26px icon-menu width', () => {
   const css = readFileSync(new URL('../examples/web/styles.css', import.meta.url), 'utf8');
   const start = css.indexOf('.home-workspace > summary {');
