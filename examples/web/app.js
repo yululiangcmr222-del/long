@@ -1059,7 +1059,7 @@ function renderSessionList() {
     const menu = rowMenu(() => t('settings.projectMenu', { name: workspace.name }), [
       { label: 'nav.new', disabled: state.creatingSession, action: () => void startNewSession(workspace.id) },
       ...(workspace.checkoutRoot === workspace.path && workspace.checkoutRoot && !workspace.unavailable ? [{label:'settings.treeMenu', disabled:state.creatingSession, action:()=>void manageWorktrees(workspace)}] : []),
-      { label: 'settings.remove', title: workspace.unavailable ? 'settings.historyOnly' : 'settings.sidebarOnly', disabled: workspace.unavailable || running || state.creatingSession || isLastAvailableWorkspace(workspace), action: () => void removeWorkspace(workspace.id) },
+      { label: 'settings.remove', title: 'settings.sidebarOnly', disabled: running || state.creatingSession || isLastAvailableWorkspace(workspace), action: () => void removeWorkspace(workspace.id) },
     ]);
     menu.classList.add('project-menu');
     details.append(summary, list);

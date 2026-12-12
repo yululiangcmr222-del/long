@@ -5,6 +5,30 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PathWorkspaceRegistry } from '../examples/path-workspace-registry.ts';
 
+test('missing registered workspace can be hidden and stays hidden after reload', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'missing-workspace-'));
+  try {
+    const available = join(dir, 'available');
+    await mkdir(available);
+    await writeFile(join(dir, 'workspaces.json'), JSON.stringify([
+      { path: available, ownerId: 'available' },
+      { path: join(dir, 'missing'), ownerId: 'missing' },
+    ]));
+    const registry = new PathWorkspaceRegistry(dir);
+    await registry.load([]);
+    assert.equal(await registry.available('missing'), false);
+    assert.equal(await registry.remove('missing'), 'removed');
+    const restarted = new PathWorkspaceRegistry(dir);
+    await restarted.load([]);
+    assert.equal(restarted.list().some(w => w.id === 'missing'), false);
+    assert.equal(restarted.isHidden('missing'), true);
+    assert.ok(restarted.get('missing'), 'retain registration for history ownership');
+    assert.equal(await restarted.available('available'), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 for (const concurrent of [false, true]) {
   test(concurrent ? 'concurrent removals leave one usable workspace' : 'missing projects and same-project aliases do not count as a usable replacement', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'last-workspace-'));

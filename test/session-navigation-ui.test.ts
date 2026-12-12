@@ -50,7 +50,7 @@ test('sidebar keeps one primary new-chat entry and project actions in menus', ()
   assert.ok(!render.includes('project-new'));
 });
 
-test('unavailable project history disables removal without blocking registered projects', () => {
+test('unavailable project permits removal while the last available project stays protected', () => {
   for (const unavailable of [true, false]) {
     const node = (): any => ({ children: [], dataset: {}, classList: { add() {} },
       append(...children: any[]) { this.children.push(...children); },
@@ -65,7 +65,8 @@ test('unavailable project history disables removal without blocking registered p
     });
     const [historyRemove, liveRemove] = menus.map(actions => actions.find(action => action.label === 'settings.remove'));
     assert.ok(historyRemove && liveRemove, 'both workspace menus must contain a remove action');
-    assert.equal(Boolean(historyRemove.disabled), unavailable);
+    assert.equal(Boolean(historyRemove.disabled), false);
+    assert.equal(historyRemove.title, 'settings.sidebarOnly');
     assert.equal(Boolean(liveRemove.disabled), unavailable);
   }
 });
