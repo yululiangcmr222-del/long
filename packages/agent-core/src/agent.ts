@@ -15,7 +15,7 @@ export interface AgentOptions {
   system?: string;
   /** Tools the model may call. */
   tools?: readonly ToolDefinition<any>[] | ToolRegistry;
-  /** Maximum model turns per run (each turn may execute tools). Default `24`. */
+  /** Maximum model turns per run. Omit or set to `0` for unlimited turns. */
   maxSteps?: number;
   /** Reserve the last turn for a bounded, tool-free progress report. */
   summarizeAtLimit?: boolean;
@@ -123,7 +123,11 @@ export class Agent {
     this.registry = isToolRegistry(options.tools)
       ? options.tools
       : new ToolRegistry((options.tools ?? []) as readonly ToolDefinition<any>[]);
-    this.maxSteps = Math.max(1, options.maxSteps ?? 24);
+    const maxSteps = options.maxSteps ?? 0;
+    if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) {
+      throw new RangeError('maxSteps must be a non-negative safe integer.');
+    }
+    this.maxSteps = maxSteps === 0 ? Infinity : maxSteps;
     this.summarizeAtLimit = options.summarizeAtLimit ?? false;
     this.temperature = options.temperature;
     this.maxOutputTokens = options.maxOutputTokens;

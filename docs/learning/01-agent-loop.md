@@ -26,7 +26,7 @@
 ## 3. 构造函数：保存依赖和运行配置
 
 ```ts
-const agent = new Agent({ provider, model, tools, system, maxSteps: 24 });
+const agent = new Agent({ provider, model, tools, system });
 ```
 
 provider 是对象，满足 LLMProvider 接口；工具可以是数组或 ToolRegistry。构造函数保存它们，初始化 conversation，若有 system 则追加系统消息。
@@ -73,7 +73,7 @@ this.conversation.push(...incoming);
 
 `...` 在这里把数组展开成多个函数参数；请求中的 `[...this.conversation]` 则是浅拷贝数组。浅拷贝不复制每个消息对象。
 
-目前完整历史会发给模型，并没有根据 contextWindow 自动压缩。
+Agent 保留完整历史。Web 的 compactingProvider 在模型请求前按上下文压力自动压缩，与步数限制无关。
 
 ## 6. 一轮请求
 
@@ -98,13 +98,13 @@ JS/TS 要点：`event.type` 是判别字段，检查它后 TypeScript 能推断�
 正常组装后，代码先追加 assistant 消息，再判断：
 
 1. 取消：不开始新工具，给未执行调用补错误结果。
-2. 没有工具：本次 run 停止。
-3. 达到 maxSteps：不执行最后一轮工具，补未执行结果并停止。
+2. 正常回答且没有工具或待处理的追加指令：本次 run 停止。
+3. 达到显式设置的 maxSteps：不执行最后一轮工具，补未执行结果并停止。Web 会提前禁用最后一轮工具，要求模型给出阶段报告。
 4. 否则执行工具，将结果加入历史，再请求模型。
 
 注意一个具体差异：若 provider.stream 抛错，当前代码在 assembler.finish 之前退出，那条流中已展示的部分文本不一定进入 history。不能根据注释笼统认为所有中断都会保存部分响应。
 
-maxSteps 是执行预算，不是任务是否完成的证明。当前 model stop 也没有额外触发测试验收。
+maxSteps 省略或为 0 时不限轮数。正整数 maxSteps 是执行预算，不是任务是否完成的证明。当前 model stop 也没有额外触发测试验收。
 
 ## 8. 工具怎样执行
 

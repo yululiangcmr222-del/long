@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Agent } from '@long/agent-core';
-import { OpenAICompatibleProvider, type ChatRequest, type LLMProvider, type Message } from '@long/ai';
+import { MockProvider, textTurn, toolCallTurn, OpenAICompatibleProvider, type ChatRequest, type LLMProvider, type Message } from '@long/ai';
 import { compactingProvider, cutContext, projectContext } from '../examples/context-compaction.ts';
 
 test('legacy budget notice keeps saved compaction offsets and tool pairs intact', async () => {
@@ -27,6 +27,28 @@ test('legacy budget notice keeps saved compaction offsets and tool pairs intact'
   assert.equal(requests[0]!.messages[2]!.role, 'tool');
   assert.equal(requests[0]!.messages.some(m => m.content === notice.content), false);
   assert.ok(agent.history.includes(notice));
+});
+
+test('a long run continues past step 48 after mid-run compaction', async () => {
+  const provider = new MockProvider([
+    ...Array.from({ length: 50 }, (_, i) => toolCallTurn([{ id: `read${i}`, name: 'read' }],
+      i === 47 ? { usage: { inputTokens: 46000, outputTokens: 10 } } : {})),
+    textTurn('done'),
+  ]);
+  const summary = new MockProvider([textTurn('progress so far')]);
+  let commits = 0;
+  const agent = new Agent({ model: 'test', summarizeAtLimit: true,
+    tools: [{ name: 'read', description: 'read', parameters: { type: 'object' }, execute: () => 'x'.repeat(1800) }],
+    provider: compactingProvider({ name: 'test', stream: request =>
+      (request.tools ? provider : summary).stream(request) }, {
+      contextWindow: 60000, commit: async () => { commits++; },
+    }),
+  });
+  const result = await agent.runToCompletion('go');
+  assert.equal(result.steps, 51);
+  assert.equal(result.text, 'done');
+  assert.equal(commits, 1);
+  assert.ok(provider.requests[48]!.messages.some(m => m.content.includes('progress so far')));
 });
 
 const history: Message[] = [

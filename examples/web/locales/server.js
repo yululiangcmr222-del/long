@@ -101,7 +101,7 @@ const messages = {
  executionWorkspace: ['工作目录不可用，不能继续执行。', 'The working folder is unavailable. Execution cannot continue.'],
  projectLoad: ['无法加载项目说明或 Skill：请检查文件权限、项目说明边界及大小、SKILL.md 的 YAML 元数据。', 'Cannot load project instructions or skills. Check permissions, instruction boundaries and size, and SKILL.md YAML metadata.'],
  blockedOwner: ['请先在会话 {{id}} 中恢复或确认上次运行的副作用。', 'First recover or review the previous run’s side effects in chat {{id}}.'],
- maxSteps: ['HARNESS_MAX_STEPS / maxSteps 必须是 1–200 的整数。', 'HARNESS_MAX_STEPS / maxSteps must be an integer from 1 to 200.'],
+ maxSteps: ['HARNESS_MAX_STEPS / maxSteps 必须是非负安全整数，0 表示不限步数。', 'HARNESS_MAX_STEPS / maxSteps must be a non-negative safe integer. Use 0 for unlimited turns.'],
  sandbox: ['LONG_SANDBOX 必须为 on 或 off。', 'LONG_SANDBOX must be on or off.'],
  snapshot: ['恢复快照无效或不属于此运行；原文件已保留。', 'Invalid recovery snapshot or wrong run. Original files preserved.'],
  snapshotMessages: ['恢复快照的消息无效；原文件已保留。', 'Invalid recovery snapshot messages. Original files preserved.'],

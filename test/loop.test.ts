@@ -440,6 +440,21 @@ describe('Agent: tool calling', () => {
     assert.equal(result.aborted, false);
   });
 
+  for (const options of [{}, { maxSteps: 0 }]) {
+    test(`unlimited steps ${JSON.stringify(options)} allow 50 repeated calls without a budget notice`, async () => {
+      const provider = new MockProvider([
+        ...Array.from({ length: 50 }, (_, i) => toolCallTurn([{ id: `s${i}`, name: 'search', arguments: { query: 'loop' } }])),
+        textTurn('done'),
+      ]);
+      const agent = new Agent({ provider, model: 'mock', tools: [searchTool], summarizeAtLimit: true, ...options });
+      const result = await agent.runToCompletion('go');
+      assert.equal(result.steps, 51);
+      assert.equal(result.finishReason, 'stop');
+      assert.equal(result.messages.filter(m => m.role === 'tool' && !m.isError).length, 50);
+      assert.ok(provider.requests.every(r => r.messages.filter(m => m.role === 'user').length === 1));
+    });
+  }
+
   test('stops after maxSteps while the model keeps calling tools', async () => {
     const provider = new MockProvider(
       [toolCallTurn([{ id: 'call_s', name: 'search', arguments: { query: 'loop' } }])],

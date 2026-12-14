@@ -31,7 +31,7 @@ interface RunningServer {
 
 const temporaryDirs: string[] = [];
 
-async function startServer(overrides: { models?: string[]; restrictedMode?: boolean; system?: string; provider?: MockProvider } = {}, existingDir?: string): Promise<RunningServer> {
+async function startServer(overrides: { maxSteps?: number; models?: string[]; restrictedMode?: boolean; system?: string; provider?: MockProvider } = {}, existingDir?: string): Promise<RunningServer> {
   const dataDir = existingDir ?? mkdtempSync(join(tmpdir(), 'harness-chat-'));
   if (!existingDir) temporaryDirs.push(dataDir);
   const provider = overrides.provider ?? echoProvider();
@@ -497,9 +497,15 @@ describe('chat server: run limits', () => {
       assert.equal((await api(server.baseUrl, 'POST', '/api/runs/steer', { content: '' })).status, 400);
     } finally { await server.close(); }
   });
+  test('accepts unlimited and large explicit step budgets', async () => {
+    for (const maxSteps of [0, 201]) {
+      const server = await startServer({ maxSteps });
+      await server.close();
+    }
+  });
   test('rejects invalid step budgets before starting', () => {
-    for (const maxSteps of [0, -1, 201, 1.5, NaN]) {
-      assert.throws(() => createChatServer({ maxSteps }), /1–200/);
+    for (const maxSteps of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => createChatServer({ maxSteps }), /HARNESS_MAX_STEPS/);
     }
   });
 });

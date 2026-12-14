@@ -58,7 +58,7 @@ export interface ChatServerOptions {
   /** Default workspace root. Defaults to `HARNESS_WORKSPACE` or a workspace inside the data directory. */
   workspace?: string;
   maxMessageChars?: number;
-  /** Maximum model turns per run (1–200), defaults to HARNESS_MAX_STEPS or 48. */
+  /** Maximum model turns per run; defaults to HARNESS_MAX_STEPS or 0 (unlimited). */
   maxSteps?: number;
   mode?: 'demo' | 'live';
   /** Models offered to the UI. Defaults to `HARNESS_MODELS` (comma separated) or the default model. */
@@ -142,8 +142,8 @@ export function parseWorkspaceList(value: string | undefined, fallback: string):
 export function createChatServer(options: ChatServerOptions = {}): Server & { ready: Promise<void>; shutdown(): Promise<void> } {
   const webRoot = options.webRoot ?? resolve(import.meta.dirname, 'web');
   const maxMessageChars = options.maxMessageChars ?? 200_000;
-  const maxSteps = Number(options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 48);
-  if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 200) {
+  const maxSteps = Number(options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 0);
+  if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) {
     throw localizedError('server.maxSteps');
   }
   const dataDir = options.dataDir ?? process.env['HARNESS_DATA_DIR'] ?? join(homedir(), '.harness-chat');
