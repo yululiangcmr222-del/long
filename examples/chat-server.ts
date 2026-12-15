@@ -142,7 +142,11 @@ export function parseWorkspaceList(value: string | undefined, fallback: string):
 export function createChatServer(options: ChatServerOptions = {}): Server & { ready: Promise<void>; shutdown(): Promise<void> } {
   const webRoot = options.webRoot ?? resolve(import.meta.dirname, 'web');
   const maxMessageChars = options.maxMessageChars ?? 200_000;
-  const maxSteps = Number(options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 0);
+  const rawSteps = options.maxSteps ?? process.env['HARNESS_MAX_STEPS'] ?? 0;
+  if (typeof rawSteps === 'string' && !/^\d+$/.test(rawSteps)) {
+    throw localizedError('server.maxSteps');
+  }
+  const maxSteps = Number(rawSteps);
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) {
     throw localizedError('server.maxSteps');
   }

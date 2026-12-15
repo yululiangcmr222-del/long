@@ -440,6 +440,13 @@ describe('Agent: tool calling', () => {
     assert.equal(result.aborted, false);
   });
 
+  test('rejects invalid maxSteps in Agent Core', () => {
+    for (const maxSteps of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => new Agent({ model: 'mock', provider: new MockProvider([]), maxSteps }),
+        { name: 'RangeError', message: /maxSteps/ });
+    }
+  });
+
   for (const options of [{}, { maxSteps: 0 }]) {
     test(`unlimited steps ${JSON.stringify(options)} allow 50 repeated calls without a budget notice`, async () => {
       const provider = new MockProvider([

@@ -497,6 +497,50 @@ describe('chat server: run limits', () => {
       assert.equal((await api(server.baseUrl, 'POST', '/api/runs/steer', { content: '' })).status, 400);
     } finally { await server.close(); }
   });
+  test('rejects malformed HARNESS_MAX_STEPS rather than silently disabling limits', async t => {
+    const previous = process.env['HARNESS_MAX_STEPS'];
+    t.after(() => {
+      if (previous === undefined) delete process.env['HARNESS_MAX_STEPS'];
+      else process.env['HARNESS_MAX_STEPS'] = previous;
+    });
+    for (const value of ['', '   ', '1e-400', '0x10', '1.0', '-1', '9007199254740992']) {
+      process.env['HARNESS_MAX_STEPS'] = value;
+      await assert.rejects(async () => {
+        const server = await startServer();
+        await server.close();
+      }, /HARNESS_MAX_STEPS/, JSON.stringify(value));
+    }
+  });
+
+  for (const limit of [undefined, '0', '2']) {
+    test(`web run respects HARNESS_MAX_STEPS=${limit ?? 'unset'}`, async t => {
+      const previous = process.env['HARNESS_MAX_STEPS'];
+      t.after(() => {
+        if (previous === undefined) delete process.env['HARNESS_MAX_STEPS'];
+        else process.env['HARNESS_MAX_STEPS'] = previous;
+      });
+      if (limit === undefined) delete process.env['HARNESS_MAX_STEPS'];
+      else process.env['HARNESS_MAX_STEPS'] = limit;
+      const capped = limit === '2';
+      const provider = new MockProvider([
+        ...Array.from({ length: capped ? 1 : 50 }, (_, i) => toolCallTurn([
+          { id: `read${i}`, name: 'read', arguments: { path: 'package.json', limit: 1 } },
+        ])),
+        textTurn('done'),
+      ]);
+      const server = await startServer({ provider });
+      try {
+        const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
+        const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+        const response = await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'go' });
+        const result = parseEvents(await response.text()).at(-1)?.result;
+        assert.equal(result?.steps, capped ? 2 : 51);
+        assert.equal(result?.finishReason, capped ? 'max-steps' : 'stop');
+        assert.equal(provider.requests.at(-1)?.tools === undefined, capped);
+      } finally { await server.close(); }
+    });
+  }
+
   test('accepts unlimited and large explicit step budgets', async () => {
     for (const maxSteps of [0, 201]) {
       const server = await startServer({ maxSteps });
