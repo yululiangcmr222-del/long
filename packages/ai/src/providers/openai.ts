@@ -113,7 +113,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   async *stream(request: ChatRequest): AsyncGenerator<ProviderEvent> {
     const replaySource = this.reasoningReplaySource(request.model);
     const body = this.buildBody(request, replaySource);
-    const response = await this.send(body, request.signal);
+    const response = await this.send(body, request.signal, request.disableRetries ? 0 : this.maxRetries);
     if (response.body === null) throw new ProviderError('The provider returned an empty response body.');
 
     let sawToolCall = false;
@@ -179,7 +179,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return { ...body, ...(request.extra ?? {}) };
   }
 
-  private async send(body: JsonObject, signal: AbortSignal | undefined): Promise<Response> {
+  private async send(body: JsonObject, signal: AbortSignal | undefined, maxRetries: number): Promise<Response> {
     const url = `${this.baseUrl}/chat/completions`;
     const headers: Record<string, string> = {
       'content-type': 'application/json',
@@ -202,7 +202,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         });
       } catch (error) {
         if (isAbortError(error) || signal?.aborted) throw new AbortedError();
-        if (attempt >= this.maxRetries) {
+        if (attempt >= maxRetries) {
           throw new ProviderError(
             `Request to ${url} failed: ${error instanceof Error ? error.message : String(error)}`,
             { retryable: true, cause: error },
@@ -221,13 +221,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
       }
       const bodyText = await readErrorBody(response);
       const retryable = isRetryableStatus(status);
-      if (retryable && attempt < this.maxRetries) {
+      if (retryable && attempt < maxRetries) {
         await delay(retryAfterMs(response) ?? backoffDelay(attempt, this.retryBaseDelayMs), signal);
         continue;
       }
       throw new ProviderError(
         `Provider returned HTTP ${status}${response.statusText ? ` ${response.statusText}` : ''}: ${summarize(bodyText)}`,
-        { status, body: bodyText, retryable },
+        { status, body: bodyText, retryable, retryAfterMs: retryAfterMs(response) },
       );
     }
   }
@@ -252,9 +252,10 @@ export function toWireMessages(messages: readonly Message[], replaySource?: stri
             ]
           : message.content };
       case 'assistant': {
+        const calls = message.toolCalls ?? [];
         const wire: JsonObject = {
           role: 'assistant',
-          content: message.toolCalls.length > 0 && message.content === '' ? null : message.content,
+          content: calls.length > 0 && message.content === '' ? null : message.content,
         };
         const payload = replayPayload(message, replaySource);
         if (Array.isArray(payload)) wire['reasoning_details'] = payload;
@@ -263,8 +264,8 @@ export function toWireMessages(messages: readonly Message[], replaySource?: stri
           wire[field === 'reasoning' || field === 'reasoning_text' ? field : 'reasoning_content'] = payload;
         }
         if (replaySource && requireEmpty) wire['reasoning_content'] ??= '';
-        if (message.toolCalls.length > 0) {
-          wire['tool_calls'] = message.toolCalls.map(
+        if (calls.length > 0) {
+          wire['tool_calls'] = calls.map(
             (call): JsonObject => ({
               id: call.id,
               type: 'function',

@@ -10,13 +10,15 @@ export class ProviderError extends HarnessError {
   readonly status: number | undefined;
   readonly body: string | undefined;
   readonly retryable: boolean;
+  readonly retryAfterMs: number | undefined;
 
   constructor(
     message: string,
-    options: { status?: number; body?: string; retryable?: boolean; cause?: unknown } = {},
+    options: { status?: number; body?: string; retryable?: boolean; retryAfterMs?: number | undefined; cause?: unknown } = {},
   ) {
     super(message, { cause: options.cause });
     this.status = options.status;
+    this.retryAfterMs = options.retryAfterMs;
     this.body = options.body;
     this.retryable = options.retryable ?? false;
   }

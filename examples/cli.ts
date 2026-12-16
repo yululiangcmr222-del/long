@@ -9,15 +9,18 @@ import { createChatServer, type ChatServerInfo } from './chat-server.ts';
 import { apiError, errorMessage, resolveErrorOptions } from './web/error-locale.js';
 import { shellCardContent, codeCardContent } from './web/shell-card.js';
 import { cliText as t, cliLanguage, cliTranslate } from './cli-locale.ts';
+import { requestCompact } from './web/compact-request.js';
+import { compactionRows } from './web/session-overview.js';
 import { cliBanner } from './cli-banner.ts';
 
 const menu = [
   { value: '/status', label: t('status') },
   { value: '/sessions', label: t('sessions') }, { value: '/model', label: t('model') },
   { value: '/history', label: t('history') }, { value: '/new', label: t('new') },
+  { value: '/compact', label: cliTranslate('activity.compact') },
   { value: '/exit', label: t('exit') },
 ];
-const commands = '/help · /status · /new · /sessions · /resume ID · /model [ID] · /history · /exit';
+const commands = '/help · /status · /new · /sessions · /resume ID · /model [ID] · /history · /compact [instructions] · /exit';
 const usage = t('usage', { command: 'npm run cli -- [--workspace PATH | --session ID] ["prompt"]' });
 const safe = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
 const report = (error: unknown) => console.error(safe(errorMessage(error, cliTranslate)));
@@ -35,8 +38,8 @@ async function main() {
   const ui = !positionals.length && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY
     ? await import('./cli-ui.ts') : undefined;
   const output = process.stderr;
-  async function request(route: string, body?: unknown, method = 'POST') {
-    const response = await fetch(base + route, { redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
+  async function request(route: string, body?: unknown, method = 'POST', signal?: AbortSignal) {
+    const response = await fetch(base + route, { signal, redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
       method, body: JSON.stringify(body),
     }) });
     if (!response.ok) throw apiError(await response.json(), `HTTP ${response.status}`);
@@ -73,8 +76,10 @@ async function main() {
     }
     let runId: string | undefined;
     let interrupted = false;
+    let compactController: AbortController | undefined;
     const cancel = () => {
       interrupted = true;
+      compactController?.abort(new Error(t('cancelled')));
       if (runId) void request('runs/cancel', { sessionId, runId }).catch(report);
     };
     async function turn(message: string) {
@@ -83,6 +88,15 @@ async function main() {
       ui?.begin(message, cancel);
       process.on('SIGINT', cancel);
       try {
+        if (/^\/compact(?:\s|$)/.test(message.trim())) {
+          if (!sessionId) throw new Error(cliTranslate('activity.compactUnavailable'));
+          compactController = new AbortController();
+          console.error(cliTranslate('activity.compacting'));
+          const result = await requestCompact(`${base}sessions/${encodeURIComponent(sessionId)}/compact`,
+            message.trim().slice(8).trim(), compactController.signal, (progress:string)=>console.error(safe(progress)), cliLanguage, cliTranslate);
+          console.error(safe(cliTranslate('activity.compactResult', { before: result.tokensBefore, after: result.tokensAfter, seconds: (result.durationMs / 1000).toFixed(1) })));
+          return;
+        }
         if (!sessionId) {
           const { session } = await (await request('sessions', { workspaceId: workspace.id, title: message.slice(0, 60), model })).json();
           sessionId = session.id;
@@ -126,7 +140,7 @@ async function main() {
         if (!done) throw new Error(t('incomplete'));
         if (!ui) process.stdout.write('\n');
         if (ui) ui.log.info(t('elapsed', { seconds: ((Date.now() - started) / 1000).toFixed(1) }), { output });
-      } finally { ui?.finish(); process.off('SIGINT', cancel); runId = undefined; }
+      } finally { ui?.finish(); process.off('SIGINT', cancel); runId = undefined; compactController = undefined; }
     }
     if (positionals.length) { await turn(positionals.join(' ')); return; }
     const status = () => safe(t('summary', { path: workspace.path, model, mode: info.mode, tools: info.tools.join(', ') }));
@@ -157,7 +171,11 @@ async function main() {
           else if (line === '/help') console.error(commands);
           else if (line === '/new') { sessionId = undefined; model = info.model; console.error(t('newChat')); }
           else if (line === '/history') {
-            const messages = sessionId ? (await (await request(`sessions/${encodeURIComponent(sessionId)}`)).json()).messages : [];
+            const snapshot = sessionId ? await (await request(`sessions/${encodeURIComponent(sessionId)}`)).json() : undefined;
+            const messages = snapshot?.messages ?? [];
+            const rows = compactionRows(snapshot?.compactionStats, cliTranslate);
+            if (rows.length) console.error(cliTranslate('overview.compactions'));
+            for (const [label, value] of rows) console.error(safe(`${label} › ${value}`));
             if (!messages.length) console.error(t('empty'));
             for (const m of messages) if (['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content) console.error(safe(`${m.role} › ${m.content}`));
           } else if (line === '/model' || line.startsWith('/model ')) {

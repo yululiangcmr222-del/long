@@ -18,7 +18,8 @@ import { bindImagePreview } from './image-preview.js';
 import { finishActivity } from './finish-activity.js';
 import { getSessionView, saveSessionView, deleteSessionView } from './session-view-cache.js';
 let chatScroll;
-import { describeContextBudget, summarizeSession } from './session-overview.js';
+import { requestCompact } from './compact-request.js';
+import { compactionRows, describeContextBudget, summarizeSession } from './session-overview.js';
 import { bindSkillSettings } from './skill-settings.js';
 import { getLocale, setLocale, onLocaleChange, t } from './i18n.js';
 import { bindTranslatedText, bindRenderedText, bindTranslatedAttribute, bindRenderedAttribute, refreshTranslatedText } from './tool-locale.js';
@@ -583,19 +584,31 @@ function renderSessionOverview(data) {
     }
     section.append(heading, list);
     panel.append(section);
+    return section;
   }
 
+  let compact;
+  if (!state.archived) {
+    compact = document.createElement('button');
+    compact.className = 'overview-compact';
+    compact.type = 'button';
+    compact.textContent = t('activity.compact');
+    compact.onclick = () => { panel.hidden = true; void compactSession(); };
+  }
   const label = key => t(`overview.${key}`);
-  group(label('context'), [
+  const contextSection = group(label('context'), [
     [label('estimate'), format(budget?.estimatedInputTokens)], [label('window'), `${format(budget?.contextWindow)}${budget?.contextWindowSource === 'default' ? label('defaultWindow') : ''}`],
     [label('inputPercent'), percent(estimate?.inputPercent)], [label('reserve'), format(budget?.reservedOutputTokens)],
     [label('totalPercent'), percent(estimate?.budgetPercent)], [label('warning'), estimate?.status ?? label('unavailable')],
   ]);
+  if (compact) contextSection.append(compact);
   const hasUsage = (data.runs?.length ?? 0) > 0;
   group(label('tokens'), [
     [label('input'), hasUsage ? format(usage.input) : '—'], [label('output'), hasUsage ? format(usage.output) : '—'],
     [label('cache'), format(usage.cacheRead)], [label('total'), hasUsage ? format(usage.total) : '—'],
   ]);
+  const history = compactionRows(data.compactionStats);
+  if (history.length) group(label('compactions'), history);
   group(label('messages'), [
     [label('user'), format(counts.user)], [label('assistant'), format(counts.assistant)],
     [label('calls'), format(counts.toolCalls)], [label('results'), format(counts.toolResults)], [label('count'), format(counts.total)],
@@ -1300,6 +1313,7 @@ function bindEvents() {
   });
 
   dom.stop.addEventListener('click', () => {
+    if (compactController?.id === state.sessionId) { compactController.controller.abort(); return; }
     void (async () => {
       const sessionId = state.sessionId;
       const request = state.sessionRequest;
@@ -1564,10 +1578,38 @@ async function sendSteering(content) {
   } finally { steeringRequest = false; }
 }
 
+let compactController;
+async function compactSession(command) {
+  const id = state.sessionId;
+  if (!id || state.busy || state.archived || state.loadingSession || compactController || (command && pendingImages.length)) {
+    showStatus(t('activity.compactUnavailable'), true); return;
+  }
+  const controller = new AbortController();
+  compactController = { id, controller };
+  const request = state.sessionRequest;
+  setBusy(true);
+  showStatus(t('activity.compacting'));
+  try {
+    const result = await requestCompact(`/api/sessions/${encodeURIComponent(id)}/compact`, command?.slice(8).trim(),
+      controller.signal, progress => { if (request === state.sessionRequest) showStatus(progress); });
+    if (request !== state.sessionRequest) return;
+    if (command && dom.input.value.trim() === command) { dom.input.value = ''; resizeInput(); }
+    showStatus(t('activity.compactResult', { before: result.tokensBefore, after: result.tokensAfter, seconds: (result.durationMs / 1000).toFixed(1) }));
+    void refreshContextBudget();
+  } catch (error) {
+    if (request === state.sessionRequest) showStatus(controller.signal.aborted ? t('chat.stopped') : errorMessage(error), !controller.signal.aborted);
+  } finally {
+    compactController = undefined;
+    if (request === state.sessionRequest) setBusy(false);
+  }
+}
+
 async function send(text) {
   if (state.loadingSession) return;
   if (state.archived || dom.input.readOnly) return;
   const message = text.trim();
+  if (/^\/compact(?:\s|$)/.test(message)) { await compactSession(message); return; }
+  if (compactController?.id === state.sessionId && compactController) return;
   if (state.busy) { await sendSteering(message); return; }
   if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
   const images = [...pendingImages];

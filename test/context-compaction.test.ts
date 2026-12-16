@@ -4,6 +4,18 @@ import { Agent } from '@long/agent-core';
 import { MockProvider, textTurn, toolCallTurn, OpenAICompatibleProvider, type ChatRequest, type LLMProvider, type Message } from '@long/ai';
 import { compactingProvider, cutContext, projectContext } from '../examples/context-compaction.ts';
 
+test('step-limit reports respect small windows and lower configured caps', async () => {
+  for (const window of [4096,8192]) for (const key of ['max_tokens','max_completion_tokens']) {
+    for (const limit of [512, 3000]) {
+      const provider = new MockProvider([textTurn('report')]);
+      const agent = new Agent({model:'test',maxSteps:1,summarizeAtLimit:true,extra:{[key]:limit},
+        provider:compactingProvider(provider,{contextWindow:window,commit:async()=>assert.fail('unexpected compaction')})});
+      assert.equal((await agent.runToCompletion('test')).text,'report');
+      assert.equal(provider.requests[0]!.extra?.[key],Math.min(window/4,limit));
+    }
+  }
+});
+
 test('legacy budget notice keeps saved compaction offsets and tool pairs intact', async () => {
   const requests: ChatRequest[] = [];
   const provider: LLMProvider = { name: 'test', async *stream(request) {
@@ -94,7 +106,7 @@ test('failed summary or save prevents continuation without replacing history', a
     } };
     const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => { throw new Error('disk failed'); } });
     await assert.rejects(async () => { for await (const event of wrapped.stream({ model: 'test', messages: history })) void event; });
-    assert.equal(calls, 1);
+    assert.equal(calls, failSave ? 1 : 3);
     assert.equal(history[3]!.content.length, 150000);
   }
 });
@@ -156,34 +168,43 @@ test('overflow retries once after a committed summary and cancellation does not 
   assert.equal(calls, 3);
 });
 
-test('oversized history is summarized in bounded batches before a single commit', async () => {
+test('oversized history fails before generation without slicing or committing', async () => {
   const messages: Message[] = [{ role: 'user', content: 'x'.repeat(400000) }, ...history.slice(1)];
-  let summaries = 0;
-  let commits = 0;
-  const provider: LLMProvider = { name: 'test', async *stream(request) {
-    if (!commits) {
-      summaries++;
-      assert.ok(JSON.stringify(request.messages).length < 150000);
-      if (summaries > 1) assert.match(request.messages[1]!.content, /previous batch/);
-    }
-    yield { type: 'text-delta', text: 'previous batch summary' };
-    yield { type: 'finish', reason: 'stop' };
-  } };
-  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => { commits++; } });
-  const batches = [];
-  for await (const event of wrapped.stream({ model: 'test', messages })) {
-    if (event.type === 'context-status' && event.batch) batches.push(event);
-  }
-  assert.equal(batches.length, summaries);
-  assert.equal(batches.at(-1)?.totalBatches, summaries);
-  assert.equal(batches.at(-1)?.estimated, false);
-  assert.equal(batches[0]?.estimated, true);
-  assert.ok(summaries > 1 && summaries <= 4, 'pack the budget rather than many small batches');
-  assert.equal(commits, 1);
+  const provider = new MockProvider([]);
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('unsafe commit') });
+  await assert.rejects(async () => {
+    for await (const event of wrapped.stream({ model: 'test', messages })) void event;
+  }, /摘要输入超过上下文预算/);
+  assert.equal(provider.requests.length, 0);
   assert.equal(messages[0]!.content.length, 400000);
 });
 
-test('later batch failure never commits a partial summary', async () => {
+const splitHistory: Message[] = [...history.slice(0, 4),
+  { role: 'user', content: 'current goal' },
+  { role: 'assistant', content: '', toolCalls: [{ id: 'b', name: 'edit', arguments: { path: 'src/a.ts' }, rawArguments: '{}' }] },
+  { role: 'tool', toolName: 'edit', toolCallId: 'b', content: 'done', isError: false },
+  { role: 'assistant', content: 'z'.repeat(60000), toolCalls: [] },
+];
+
+test('split turn summarizes independent spans and commits once with confirmed file operations', async () => {
+  const provider = new MockProvider([textTurn('prior'), textTurn('current'), textTurn('done')]);
+  let commits = 0;
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async record => {
+    commits++;
+    assert.deepEqual(record.details?.modifiedFiles, ['src/a.ts']);
+    assert.equal(record.firstKept, 6);
+    assert.ok(record.tokensAfter! < record.tokensBefore);
+    assert.match(record.summary, /prior[\s\S]*current/);
+  } });
+  for await (const event of wrapped.stream({ model: 'test', messages: splitHistory })) void event;
+  assert.equal(commits, 1);
+  assert.equal(provider.requests.length, 3);
+  assert.doesNotMatch(provider.requests[0]!.messages[1]!.content, /current goal/);
+  assert.match(provider.requests[1]!.messages[1]!.content, /current goal[\s\S]*Tool edit b returned/);
+  assert.doesNotMatch(provider.requests[1]!.messages[1]!.content, /old task|prior/);
+});
+
+test('prefix failure never commits a partial summary', async () => {
   let calls = 0;
   const provider: LLMProvider = { name: 'test', async *stream() {
     if (++calls === 2) throw new Error('upstream failed');
@@ -192,12 +213,47 @@ test('later batch failure never commits a partial summary', async () => {
   } };
   const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('partial commit') });
   await assert.rejects(async () => {
-    for await (const event of wrapped.stream({ model: 'test', messages: [{ role: 'user', content: 'x'.repeat(400000) }, ...history] })) void event;
+    for await (const event of wrapped.stream({ model: 'test', messages: splitHistory })) void event;
   }, /upstream failed/);
+});
+
+test('slow summary with progress continues beyond three minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let saved = '';
+  const provider: LLMProvider = { name: 'test', async *stream() {
+    if (!saved) {
+      t.mock.timers.tick(100_000);
+      yield { type: 'reasoning-delta', text: 'thinking' };
+      t.mock.timers.tick(100_000);
+      yield { type: 'text-delta', text: 'slow ' };
+      t.mock.timers.tick(100_000);
+      yield { type: 'text-delta', text: 'summary' };
+    }
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async record => { saved = record.summary; } });
+  for await (const event of wrapped.stream({ model: 'test', messages: history })) void event;
+  assert.equal(saved, 'slow summary');
+});
+
+test('continuous summary output cannot bypass the overall deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const provider: LLMProvider = { name: 'test', async *stream() {
+    for (let i = 0; i < 6; i++) {
+      t.mock.timers.tick(100_000);
+      yield { type: 'text-delta', text: 'progress' };
+    }
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('timeout commit') });
+  await assert.rejects(async () => {
+    for await (const event of wrapped.stream({ model: 'test', messages: history })) void event;
+  }, /上下文压缩超过 10 分钟/);
 });
 
 test('summary timeout aborts provider without committing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const controller = new AbortController();
   let entered!: () => void;
   let signal!: AbortSignal;
   const ready = new Promise<void>(resolve => { entered = resolve; });
@@ -209,13 +265,49 @@ test('summary timeout aborts provider without committing', async (t) => {
   } };
   const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('timeout commit') });
   const pending = assert.rejects(async () => {
-    for await (const event of wrapped.stream({ model: 'test', messages: history })) void event;
-  }, /摘要请求超时/);
+    for await (const event of wrapped.stream({ model: 'test', messages: history, signal: controller.signal })) {
+      if (event.type === 'context-status' && event.retry === 1) {
+        assert.equal(event.delayMs, 2000);
+        controller.abort(new Error('cancel retry'));
+      }
+    }
+  }, /cancel retry/);
   await ready;
   t.mock.timers.tick(149999);
   assert.equal(signal.aborted, false);
   t.mock.timers.tick(1);
+  assert.equal(signal.aborted, true);
   await pending;
+});
+
+test('summary owns the HTTP retry budget, honors Retry-After and never retries authentication', async () => {
+  for (const status of [429, 503, 401]) {
+    let calls = 0;
+    const provider = new OpenAICompatibleProvider({ baseUrl: 'https://example.test/v1', apiKey: '', fetch: async () => {
+      calls++;
+      return new Response('failure', { status, headers: { 'Retry-After': '0' } });
+    } });
+    const wrapped = compactingProvider(provider, { contextWindow: 60000, commit: async () => assert.fail('unexpected commit') });
+    const delays: (number | undefined)[] = [];
+    await assert.rejects(async () => {
+      for await (const event of wrapped.stream({ model: 'test', messages: history })) {
+        if (event.type === 'context-status' && event.retry) delays.push(event.delayMs);
+      }
+    }, new RegExp(`HTTP ${status}`));
+    assert.equal(calls, status === 401 ? 1 : 3);
+    assert.deepEqual(delays, status === 401 ? [] : [0, 0]);
+  }
+});
+
+test('a smaller but still unsafe projection is neither saved nor sent', async () => {
+  const provider = new MockProvider([textTurn('s'.repeat(6000))], { whenExhausted: 'repeat-last' });
+  const wrapped = compactingProvider(provider, { contextWindow: 8192, commit: async () => assert.fail('unsafe commit') });
+  const messages: Message[] = [...history.slice(0, 4), { role: 'user', content: 'y'.repeat(15000) }];
+  await assert.rejects(async () => {
+    for await (const event of wrapped.stream({ model: 'test', messages })) void event;
+  }, /合并摘要超过上下文预算/);
+  assert.equal(provider.requests.length, 2);
+  assert.match(provider.requests[1]!.messages[0]!.content, /half the usual length/);
 });
 
 test('small context skips summary and invalid checkpoints are rejected', async () => {

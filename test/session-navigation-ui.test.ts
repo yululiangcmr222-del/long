@@ -266,7 +266,7 @@ test('empty successful stream restores text and images without replacing history
   const dom = { input: { value: 'keep this', focus() {} }, modelSelect: {}, sessionTitle: {}, status: { classList: { remove() {} } } };
   const images = [{ url: '/image.png' }];
   const context = {
-    state, dom, pendingImages: images, readingImages: false, AbortController, performance,
+    state, dom, compactController: undefined, pendingImages: images, readingImages: false, AbortController, performance,
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
     chatScroll: { beginTurn() {} },
@@ -285,7 +285,7 @@ test('sending in the last active session does not replace its title', async () =
   const state = { workspaceId: 'w', sessionId: 's', sessionRequest: 0, sessions: [{ id: 's' }] };
   const dom = { input: { value: 'follow up', focus() {} }, modelSelect: {}, sessionTitle: { textContent: 'Original title' }, status: { classList: { remove() {} } } };
   await runInNewContext(`${functionSource('send')}\nsend('follow up');`, {
-    state, dom, pendingImages: [], readingImages: false, AbortController, performance,
+    state, dom, compactController: undefined, pendingImages: [], readingImages: false, AbortController, performance,
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
     chatScroll: { beginTurn() {} },
@@ -305,7 +305,7 @@ test('send observes a subsequent active run without rebuilding the completed vie
   const data = { activeRun: { runId: 'next' }, session: { title: 'Title' } };
   let observed = false;
   await runInNewContext(`${functionSource('send')}\nsend('hello');`, {
-    state, dom, pendingImages: [], readingImages: false, AbortController, performance,
+    state, dom, compactController: undefined, pendingImages: [], readingImages: false, AbortController, performance,
     setBusy() {}, hideEmpty() {}, appendUserMessage() {}, renderImagePreviews() {}, resizeInput() {},
     createAssistantView: () => ({}), createRunProgress: () => ({}), startElapsed() {}, paintProgress() {},
     chatScroll: { beginTurn() {} },

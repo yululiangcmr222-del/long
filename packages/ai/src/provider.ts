@@ -16,6 +16,10 @@ export interface ChatRequest {
   maxOutputTokens?: number;
   /** Aborts the underlying HTTP request when fired. */
   signal?: AbortSignal;
+  /** The caller owns the retry budget for this request. */
+  disableRetries?: boolean;
+  /** Tool-free report at the step limit; allow a window-aware output cap. */
+  finalReport?: boolean;
   /** Provider specific fields merged into the request body (e.g. `top_p`). */
   extra?: JsonObject;
 }
@@ -25,7 +29,7 @@ export interface ChatRequest {
  * them into a complete assistant message.
  */
 export type ProviderEvent =
-  | { type: 'context-status'; status: 'start' | 'complete'; batch?: number; totalBatches?: number; estimated?: boolean }
+  | { type: 'context-status'; status: 'start' | 'complete'; phase?: 'history' | 'prefix'; retry?: number; delayMs?: number }
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-delta'; text: string; reasoningSource?: string; reasoningField?: 'reasoning' | 'reasoning_text' }
   | { type: 'reasoning-details'; details: JsonObject[]; reasoningSource: string }

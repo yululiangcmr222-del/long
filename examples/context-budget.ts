@@ -18,8 +18,9 @@ export function estimateContextBudget(
     if (message.role === 'assistant') {
       const reasoning = replayPayload(message, replaySource);
       if (reasoning) estimatedInputTokens += estimateText(typeof reasoning === 'string' ? reasoning : JSON.stringify(reasoning));
-      for (const call of message.toolCalls) {
-        estimatedInputTokens += 4 + estimateText(call.id) + estimateText(call.name) + estimateText(call.rawArguments);
+      for (const call of message.toolCalls ?? []) {
+        const raw = call.rawArguments ?? JSON.stringify(call.arguments ?? {});
+        estimatedInputTokens += 4 + estimateText(call.id) + estimateText(call.name) + estimateText(raw);
       }
     } else if (message.role === 'tool') {
       estimatedInputTokens += estimateText(message.toolCallId);

@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { ModelSettingsStore, modelExtra } from '../examples/model-settings.ts';
+import { withRequestLocale } from '../examples/server-locale.ts';
 import { createChatServer } from '../examples/chat-server.ts';
 
 const defaults = { baseUrl: 'https://example.com/v1', apiKey: 'secret-test', models: ['model-a'], defaultModel: 'model-a' };
@@ -37,6 +38,53 @@ test('reasoning switches validate, survive edits and reload, and can be reset', 
     assert.notEqual(restored.value.providers[0]!.replayReasoningContent, false);
     assert.equal(restored.value.providers[0]!.requireEmptyReasoningContent, false);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('effective output reservation must leave a positive input budget', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'long-input-budget-'));
+  try {
+    const store = new ModelSettingsStore(directory, defaults);
+    await store.load();
+    const original = structuredClone(store.value);
+    for (const global of [false, true]) {
+      const config = structuredClone(original);
+      const model = config.providers[0]!.models[0]!;
+      model.contextWindow = 8192;
+      model.maxOutputTokens = 8192;
+      if (global) config.compaction = { reserveTokens: 1024 };
+      else model.reserveTokens = 1024;
+      await assert.rejects(store.save(config));
+      assert.deepEqual(store.value, original);
+      model.maxOutputTokens = 4096;
+      await store.save(config);
+      await store.save(original);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('legacy zero-budget files identify the model and repair fields without rewriting configuration', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'long-legacy-budget-'));
+  try {
+    const store = new ModelSettingsStore(directory, defaults);
+    const config = store.value;
+    Object.assign(config.providers[0]!.models[0]!, {contextWindow:8192, maxOutputTokens:8192});
+    const source = JSON.stringify(config);
+    await writeFile(join(directory, 'models.json'), source);
+    for (const locale of ['en', 'zh-CN']) {
+      await withRequestLocale(locale, () => assert.rejects(store.load(), error => {
+        assert.match((error as Error).message, /default\/model-a/);
+        assert.match((error as Error).message, /maxOutputTokens/);
+        assert.match((error as Error).message, /8192/);
+        assert.match((error as Error).message, locale === 'en' ? /Invalid context budget/ : /上下文预算无效/);
+        return true;
+      }));
+    }
+    assert.equal(await readFile(join(directory, 'models.json'), 'utf8'), source);
+    config.providers[0]!.models[0]!.maxOutputTokens = 4096;
+    await writeFile(join(directory, 'models.json'), JSON.stringify(config));
+    await store.load();
+    assert.equal(store.resolve('default/model-a')?.model.maxOutputTokens,4096);
+  } finally { await rm(directory, { recursive:true, force:true }); }
 });
 
 test('empty catalog can be configured, cleared and restored without fabricated defaults', async () => {
@@ -123,6 +171,33 @@ test('legacy migration, redaction, independent credentials and endpoint changes'
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('global compaction defaults resolve per field without freezing inherited values after restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'long-defaults-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new ModelSettingsStore(directory, defaults);
+  const config = store.publicView();
+  config.compaction = { autoCompact: false, reserveTokens: 2000, keepRecentTokens: 1000, maxSummaryTokens: 800 };
+  config.providers[0]!.models.push({ id: 'small', name: 'Small', contextWindow: 4096, tokenParameter: 'max_tokens', autoCompact: true, reserveTokens: 512 });
+  await store.save(config);
+  const reopened = new ModelSettingsStore(directory);
+  await reopened.load();
+  assert.equal(reopened.resolve('model-a')!.model.autoCompact, false);
+  const small = reopened.resolve('default/small')!.model;
+  assert.equal(small.autoCompact, true);
+  assert.equal(small.reserveTokens, 512);
+  assert.equal(small.keepRecentTokens, 1000);
+  assert.equal(small.maxSummaryTokens, 800);
+  assert.deepEqual(modelExtra(small), {});
+  const draft = reopened.publicView();
+  assert.equal(draft.providers[0]!.models[1]!.keepRecentTokens, undefined);
+  draft.compaction!.keepRecentTokens = 3584;
+  await assert.rejects(reopened.save(draft));
+  assert.equal(reopened.resolve('small')!.model.keepRecentTokens, 1000);
+  draft.compaction!.keepRecentTokens = 1500;
+  await reopened.save(draft);
+  assert.equal(reopened.resolve('small')!.model.keepRecentTokens, 1500);
+});
+
 test('model parameter validation and request mapping', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'long-params-'));
   try {
@@ -133,6 +208,15 @@ test('model parameter validation and request mapping', async () => {
     const model = store.resolve('default/model-a')!.model;
     assert.deepEqual(modelExtra(model), { max_completion_tokens: 2000, reasoning_effort: 'high' });
     assert.deepEqual(modelExtra(model, 'low'), { max_completion_tokens: 2000, reasoning_effort: 'low' });
+    const target = config.providers[0]!.models[0]!;
+    Object.assign(target, { autoCompact: false, reserveTokens: 3000, keepRecentTokens: 2000, maxSummaryTokens: 800 });
+    await store.save(config);
+    assert.deepEqual(store.resolve('default/model-a')!.model, target);
+    for (const invalid of [{autoCompact: 0}, {reserveTokens: -1}, {keepRecentTokens: 7000}, {maxSummaryTokens: 1.5}]) {
+      const copy = structuredClone(config);
+      Object.assign(copy.providers[0]!.models[0]!, invalid);
+      await assert.rejects(store.save(copy));
+    }
     config.providers[0]!.models[0]!.temperature = 10;
     await assert.rejects(store.save(config));
     assert.equal(store.resolve('default/model-a')!.model.temperature, 0);

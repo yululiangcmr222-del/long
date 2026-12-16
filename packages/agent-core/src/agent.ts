@@ -37,7 +37,7 @@ export interface AgentOptions {
  * the consumer stops iterating early.
  */
 export type AgentEvent =
-  | { type: 'context-status'; status: 'start' | 'complete'; batch?: number; totalBatches?: number; estimated?: boolean }
+  | { type: 'context-status'; status: 'start' | 'complete'; retry?: number; delayMs?: number }
   | { type: 'steer'; content: string; applied: boolean }
   | { type: 'step-start'; step: number }
   | { type: 'text-delta'; step: number; text: string }
@@ -255,7 +255,9 @@ export class Agent {
       const summaryTokenKey = summaryExtra['max_completion_tokens'] !== undefined ? 'max_completion_tokens' : 'max_tokens';
       delete summaryExtra['max_tokens'];
       delete summaryExtra['max_completion_tokens'];
-      summaryExtra[summaryTokenKey] = 8192;
+      const configured = this.extra?.[summaryTokenKey];
+      summaryExtra[summaryTokenKey] = Math.min(8192, this.maxOutputTokens ?? 8192,
+        typeof configured === 'number' && configured > 0 ? configured : 8192);
       const requestSignal = summarizing
         ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(60_000)])
         : signal;
@@ -268,7 +270,7 @@ export class Agent {
           ...(!summarizing && this.registry.size > 0 ? { tools: this.registry.specs() } : {}),
           ...(this.temperature !== undefined ? { temperature: this.temperature } : {}),
           ...(summarizing
-            ? { extra: summaryExtra }
+            ? { extra: summaryExtra, finalReport: true }
             : { ...(this.maxOutputTokens !== undefined ? { maxOutputTokens: this.maxOutputTokens } : {}), ...(this.extra ? { extra: this.extra } : {}) }),
           ...(requestSignal ? { signal: requestSignal } : {}),
         })) {

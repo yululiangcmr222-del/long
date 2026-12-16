@@ -68,6 +68,132 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
   });
 }
 
+test('streamed manual compaction handles legacy messages, retries, recovery and terminal errors', async () => {
+  const {requestCompact} = await import('../examples/web/compact-request.js');
+  const {SessionStore} = await import('../examples/chat-store.ts');
+  const app = await startServer();
+  try {
+    const store = new SessionStore(app.dataDir);
+    const {workspaces} = await (await api(app.baseUrl,'GET','/api/workspaces')).json();
+    const session = await store.create(workspaces[0].id);
+    session.messages = JSON.parse(JSON.stringify([{role:'user',content:'first '.repeat(300)},
+      {role:'assistant',content:'legacy'}, {role:'user',content:'second '.repeat(300)}]));
+    await store.save(session);
+    const path = `/api/sessions/${session.id}`;
+    const updates:string[]=[];
+    const compact = () => requestCompact(`${app.baseUrl}${path}/compact`,'',new AbortController().signal,
+      (progress:string)=>updates.push(progress),'en');
+    let calls=0;
+    app.provider.stream=async function* () { yield* textTurn(++calls===1?'oversized '.repeat(500):`summary ${calls}`); };
+    assert.equal((await compact()).retries,1);
+    assert.match(updates.join('|'),/Summarizing history.*retry 1\/2/);
+    const next=(await store.get(session.id))!;
+    assert.deepEqual(next.messages,session.messages);
+    next.messages.push({role:'user',content:'third'});
+    await store.save(next);
+    await compact();
+    const damaged=(await store.get(session.id))!;
+    damaged.compaction!.summary='damaged';
+    await store.save(damaged);
+    for(const suffix of ['', '?historyPage=0&overview=1']) {
+      const data=await (await api(app.baseUrl,'GET',path+suffix)).json();
+      assert.equal(data.compactionStats.recovered,true);
+      assert.ok(data.contextBudget);
+    }
+    app.provider.stream=async function* () {throw new Error('failed after progress');};
+    await assert.rejects(compact(),/failed after progress/);
+    const {ProviderError}=await import('@long/ai');
+    let attempts=0;
+    app.provider.stream=async function* () {
+      attempts++;
+      throw new ProviderError('temporary',{retryable:true,retryAfterMs:5000});
+    };
+    const controller=new AbortController();
+    const progress:string[]=[];
+    await assert.rejects(requestCompact(`${app.baseUrl}${path}/compact`,'',controller.signal,(message:string)=>{
+      progress.push(message);
+      if (message.includes('retry')) controller.abort();
+    },'en'),{name:'AbortError'});
+    assert.match(progress.join('|'),/Summarizing history.*retry 1\/2 in 5s/);
+    for(let i=0;i<100;i++) {
+      if (!(await (await api(app.baseUrl,'GET',path)).json()).startConflict) break;
+      assert.ok(i<99,'cancelled stream did not release session');
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(attempts,1);
+    assert.equal((await store.get(session.id))!.compaction!.summary,'damaged');
+  } finally {await app.close();}
+});
+
+test('manual compaction is exclusive, commits only a summary and rejects stale snapshots', async () => {
+  const app = await startServer();
+  const { SessionStore } = await import('../examples/chat-store.ts');
+  const store = new SessionStore(app.dataDir);
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(ok => { resolve = ok; });
+    return { promise, resolve };
+  }
+  const started = deferred();
+  const gate = deferred();
+  try {
+    const { workspaces } = await (await api(app.baseUrl, 'GET', '/api/workspaces')).json();
+    const session = await store.create(workspaces[0].id);
+    const path = `/api/sessions/${session.id}`;
+    const compact = () => api(app.baseUrl, 'POST', `${path}/compact`, { instructions: 'retain decisions' });
+    assert.equal((await compact()).status, 422);
+    session.messages = [{ role: 'user', content: 'old'.repeat(500) }, { role: 'assistant', content: 'done', toolCalls: [] }, { role: 'user', content: 'latest' }];
+    await store.save(session);
+    app.provider.stream = async function* (req) {
+      assert.match(req.messages[1]!.content, /retain decisions/);
+      assert.doesNotMatch(req.messages[1]!.content, /latest/);
+      started.resolve(); await gate.promise; yield* textTurn('decision');
+    };
+    const pending = compact();
+    await Promise.race([started.promise, pending.then(async r => assert.fail(await r.text()))]);
+    assert.equal((await compact()).status, 409);
+    assert.equal((await api(app.baseUrl, 'DELETE', path)).status, 409);
+    assert.equal((await api(app.baseUrl, 'PATCH', path, { archived: true })).status, 409);
+    assert.equal((await api(app.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'race' })).status, 409);
+    session.title = 'changed outside server';
+    await store.save(session, false);
+    gate.resolve();
+    assert.equal((await pending).status, 422);
+    assert.equal((await store.get(session.id))?.compaction, undefined);
+    const original = app.provider.stream;
+    const cancelled = deferred();
+    const running = deferred();
+    app.provider.stream = async function* (req) {
+      req.signal!.addEventListener('abort', cancelled.resolve, { once: true });
+      running.resolve(); await cancelled.promise; yield* textTurn('cancelled');
+    };
+    const controller = new AbortController();
+    const cancelling = fetch(`${app.baseUrl}${path}/compact`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: controller.signal });
+    await running.promise;
+    controller.abort();
+    await assert.rejects(cancelling, {name: 'AbortError'});
+    await cancelled.promise;
+    assert.equal((await store.get(session.id))?.compaction, undefined);
+    app.provider.stream = original;
+    const result = await compact();
+    const data = await result.json();
+    assert.equal(result.status, 200, JSON.stringify(data));
+    assert.ok(data.tokensBefore > data.tokensAfter);
+    const saved = await store.get(session.id);
+    assert.equal(saved?.compaction?.reason, 'manual');
+    assert.equal(saved?.compaction?.firstKept, 2);
+    const full = await (await api(app.baseUrl, 'GET', path)).json();
+    const overview = await (await api(app.baseUrl, 'GET', `${path}?historyPage=0&overview=1`)).json();
+    assert.deepEqual(overview.compactionStats, full.compactionStats);
+    assert.equal(full.compactionStats.recent.length, 1);
+    assert.equal(full.compactionStats.recent[0].reason, 'manual');
+    assert.equal(full.compactionStats.recent[0].tokensAfter, data.tokensAfter);
+    assert.doesNotMatch(JSON.stringify(full.compactionStats), /decision|summary|details/);
+    assert.deepEqual(saved?.messages, session.messages);
+    assert.deepEqual(saved?.runs, []);
+  } finally { gate.resolve(); await app.close(); }
+});
+
 test('ordinary retired historical owner can send without checkout recovery',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'path-chat-'));temporaryDirs.push(dir);
  const cwd=mkdtempSync(join(tmpdir(),'path-chat-cwd-'));temporaryDirs.push(cwd);
@@ -197,6 +323,68 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     const idFor = (path:string) => candidates.find(t=>t.path===path)!.checkoutId;
     assert.ok(idFor(workspace.path));
     assert.equal((await post({action:'remove',path:workspace.path})).status,409);
+    const { SessionStore } = await import('../examples/chat-store.ts');
+    const store = new SessionStore(server.dataDir);
+    const saved = (await store.get(session.id))!;
+    saved.messages = [{role:'user',content:'old '.repeat(500)}, {role:'user',content:'latest'}];
+    await store.save(saved);
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const original = server.provider.stream;
+    server.provider.stream = async function* () { started(); await gate; yield* textTurn('summary'); };
+    const compact = api(server.baseUrl,'POST',`/api/sessions/${session.id}/compact`,{});
+    try {
+      await Promise.race([ready, compact.then(response => assert.fail(`Compaction ended before provider started: ${response.status}`))]);
+      for (const force of [false, true]) {
+        const blocked = await post({action:'remove',path:workspace.path,checkoutId:idFor(workspace.path),force});
+        assert.equal(blocked.status,400);
+        assert.match((await blocked.json()).error,/有运行或待恢复任务/);
+      }
+      assert.equal((await (await fetch(server.baseUrl+'/api/sessions/'+session.id)).json()).workspaceUnavailable,false);
+    } finally {
+      release();
+      const result = await compact;
+      server.provider.stream = original;
+      assert.equal(result.status,200,await result.text());
+    }
+    // Failure and cancellation must also release ownership, not just successful completion.
+    for (const cancel of [false, true]) {
+      const disposable = (await (await post({action:'create',branch:cancel?'compact-cancel':'compact-fail'})).json()).workspace;
+      const entry = (await (await fetch(endpoint)).json()).trees.find((tree:{path:string})=>tree.path===disposable.path);
+      const transient = (await (await api(server.baseUrl,'POST','/api/sessions',{workspaceId:disposable.id})).json()).session;
+      const record = (await store.get(transient.id))!;
+      record.messages = saved.messages;
+      await store.save(record);
+      let began!:()=>void;
+      const running = new Promise<void>(resolve=>{began=resolve;});
+      server.provider.stream = async function* (request) {
+        began();
+        if (cancel) await new Promise<void>(resolve=>{
+          if (request.signal!.aborted) resolve();
+          else request.signal!.addEventListener('abort',()=>resolve(),{once:true});
+        });
+        throw new Error('summary failed');
+      };
+      const controller = new AbortController();
+      const operation = fetch(`${server.baseUrl}/api/sessions/${transient.id}/compact`,{method:'POST',headers:{'content-type':'application/json'},body:'{}',signal:controller.signal});
+      await running;
+      if (cancel) {
+        controller.abort();
+        await assert.rejects(operation,{name:'AbortError'});
+      } else assert.equal((await operation).status,422);
+      server.provider.stream = original;
+      // Disconnection cleanup is asynchronous; wait for the session guard to clear.
+      for (let attempt=0; attempt<100; attempt++) {
+        const detail = await (await fetch(`${server.baseUrl}/api/sessions/${transient.id}`)).json();
+        if (!detail.startConflict) break;
+        assert.ok(attempt<99,'compaction ownership was not released');
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      assert.equal((await post({action:'remove',path:disposable.path,checkoutId:entry.checkoutId})).status,200);
+    }
+    // Completion releases the path guard; ordinary removal works again.
     assert.equal((await post({action:'remove',path:workspace.path,checkoutId:idFor(workspace.path)})).status,200);
     assert.equal((await fetch(server.baseUrl+'/api/sessions/'+session.id)).status,200);
     assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:session.id,message:'test'})).status,409);

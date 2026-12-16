@@ -41,8 +41,7 @@ export function updateRunProgress(progress, event) {
   switch (event.type) {
     case 'context-status':
       progress.phase = event.status === 'start' ? 'compacting' : 'waiting';
-      progress.batch = event.batch;
-      progress.total = `${event.estimated ? '≈' : ''}${event.totalBatches ?? '?'}`;
+      progress.retry = event.retry;
       break;
     case 'step-start':
       progress.step = event.step;
@@ -76,7 +75,7 @@ export function describeRunProgress(progress, now = Date.now()) {
   }))];
   const phase = tools.length && progress.phase !== 'error'
     ? `${tools.slice(0, 2).join(getLocale() === 'en' ? '; ' : '；')}${tools.length > 2 ? t('activity.more', { count: progress.pending.size }) : ''}`
-    : progress.phase === 'compacting' && progress.batch ? t('activity.batch', { batch: progress.batch, total: progress.total }) : t(`activity.${progress.phase}`);
+    : progress.phase === 'compacting' && progress.retry ? t('activity.retry', { retry: progress.retry }) : t(`activity.${progress.phase}`);
   const waiting = !tools.length && ['waiting', 'compacting'].includes(progress.phase);
   const elapsed = Math.max(0, Math.floor((now - progress.phaseStartedAt) / 1000));
   return `${phase}${waiting ? ` · ${elapsed}s` : ''}`;

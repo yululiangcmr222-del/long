@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { describeContextBudget, summarizeSession } from '../examples/web/session-overview.js';
+import { compactionOverview } from '../examples/context-compaction.ts';
+import { compactionRows, describeContextBudget, summarizeSession } from '../examples/web/session-overview.js';
+
+test('compaction overview limits recent entries, separates total usage and handles legacy checkpoints', () => {
+  const legacy = { summary: 'private', firstKept: 1, tokensBefore: 100 };
+  const history = Array.from({ length: 70 }, (_, i) => ({ ...legacy, firstKept: i + 1 }));
+  const stats = compactionOverview({ ...legacy, history, firstKept: 71, reason: 'overflow', tokensAfter: 25,
+    durationMs: 1200, retries: 1, splitTurn: true, lastUsage: { inputTokens: 15, outputTokens: 5, totalTokens: 20 },
+    usage: { inputTokens: 900, outputTokens: 100, totalTokens: 1000 } });
+  assert.deepEqual(stats?.recent.map(item => item.firstKept), [71,70,69,68,67,66,65,64,63,62]);
+  assert.doesNotMatch(JSON.stringify(stats), /private/);
+  const rows = compactionRows(stats);
+  assert.match(rows[0]![1]!, /1000/);
+  assert.deepEqual(rows[1], ['溢出恢复', '约 100 → 25，释放 75.0% · 1.2 秒 · 重试 1 次 · 任务前缀 · 已上报 20 Token']);
+  assert.deepEqual(rows[2], ['旧记录', '100 → —']);
+  assert.deepEqual(compactionRows(undefined), []);
+});
 
 test('overview distinguishes linked tool calls, messages, and cached input', () => {
   const { counts, usage } = summarizeSession([

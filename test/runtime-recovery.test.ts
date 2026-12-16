@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
+import { sealCheckpoint } from '../examples/compaction-checkpoints.ts';
+import { compactingProvider, projectContext } from '../examples/context-compaction.ts';
 import { AgentRuntime } from '@long/agent-runtime';
 import { Agent } from '@long/agent-core';
 import { MockProvider, textTurn } from '@long/ai';
@@ -149,7 +151,11 @@ test('restart restores a matching snapshot before allowing acknowledgement', asy
   const runId = 'interrupted-run';
   await mkdir(join(dir, 'runtime-safety'));
   await writeFile(join(dir, 'runtime-safety', `${session.id}.json`), JSON.stringify({ sessionId: session.id, runId, reason: 'running' }));
-  await writeFile(join(dir, 'runtime-safety', `${session.id}.snapshot`), JSON.stringify({ runId, session: { ...session, messages: [{ role: 'assistant', content: 'recovered answer' }] } }));
+  session.messages = JSON.parse(JSON.stringify([{role:'assistant',content:'recovered answer'},
+    {role:'user',content:'middle '.repeat(300)}, {role:'user',content:'latest'}]));
+  session.compaction = {summary:'first',firstKept:1,tokensBefore:500};
+  sealCheckpoint(session.messages, session.compaction);
+  await writeFile(join(dir, 'runtime-safety', `${session.id}.snapshot`), JSON.stringify({ runId, session }));
   const server = createChatServer({ dataDir: dir, mode: 'demo' });
   try {
     await server.ready;
@@ -164,8 +170,17 @@ test('restart restores a matching snapshot before allowing acknowledgement', asy
     assert.equal(await readFile(main, 'utf8'), '{');
     assert.equal((await post('acknowledge')).status, 409);
     assert.equal((await post('retry-save')).status, 200);
-    assert.equal((await store.get(session.id))?.messages[0]?.content, 'recovered answer');
     assert.equal((await post('acknowledge')).status, 200);
+    const restored = (await new SessionStore(dir).get(session.id))!;
+    assert.deepEqual(restored.messages,session.messages);
+    assert.match(projectContext(restored.messages,restored.compaction)[0]!.content,/first/);
+    const wrapped = compactingProvider(new MockProvider([textTurn('updated')]), {
+      manual:{instructions:''}, record:restored.compaction, commit:async compaction=>{await store.save({...restored,compaction});}
+    });
+    for await (const event of wrapped.stream({model:'mock',messages:restored.messages})) void event;
+    const reloaded = (await new SessionStore(dir).get(session.id))!;
+    assert.deepEqual(reloaded.messages,session.messages);
+    assert.match(projectContext(reloaded.messages,reloaded.compaction)[0]!.content,/updated/);
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 

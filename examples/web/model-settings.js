@@ -19,8 +19,16 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $(id).replaceChildren(...entries.map(([key, label]) => new Option(label, key)));
     $(id).value = value;
   };
+  const globalFields = [['reserveTokens', 'settings-global-reserve'], ['keepRecentTokens', 'settings-global-keep'], ['maxSummaryTokens', 'settings-global-summary']];
   function capture() {
-    if (!draft || !provider()) return;
+    if (!draft) return;
+    const defaults = {};
+    if (!$('settings-global-auto').checked) defaults.autoCompact = false;
+    for (const [field, id] of globalFields) {
+      if ($(id).value !== '') defaults[field] = Number($(id).value);
+    }
+    draft.compaction = defaults;
+    if (!provider()) return;
     const p = provider(), m = model();
     const oldDefault = m ? ref(p, m) : '';
     p.id = $('settings-provider-id').value.trim();
@@ -32,7 +40,9 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     if (!m) return;
     m.id = $('settings-model-id').value.trim();
     m.name = $('settings-model-name').value.trim() || m.id;
-    for (const [field, id] of [['contextWindow', 'settings-context'], ['maxOutputTokens', 'settings-output'], ['temperature', 'settings-temperature']]) {
+    const auto = $('settings-auto-compact').value;
+    if (auto === '') delete m.autoCompact; else m.autoCompact = auto === 'true';
+    for (const [field, id] of [['maxSummaryTokens', 'settings-summary-limit'], ['reserveTokens', 'settings-reserve'], ['keepRecentTokens', 'settings-keep'], ['contextWindow', 'settings-context'], ['maxOutputTokens', 'settings-output'], ['temperature', 'settings-temperature']]) {
       if ($(id).value === '') delete m[field]; else m[field] = Number($(id).value);
     }
     if ($('settings-effort').value) m.reasoningEffort = $('settings-effort').value; else delete m.reasoningEffort;
@@ -116,6 +126,10 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
     $('settings-model-id').value = m.id;
     $('settings-model-name').value = m.name || m.id;
     $('settings-context').value = m.contextWindow ?? '';
+    $('settings-auto-compact').value = String(m.autoCompact ?? '');
+    $('settings-summary-limit').value = m.maxSummaryTokens ?? '';
+    $('settings-reserve').value = m.reserveTokens ?? '';
+    $('settings-keep').value = m.keepRecentTokens ?? '';
     $('settings-output').value = m.maxOutputTokens ?? '';
     $('settings-temperature').value = m.temperature ?? '';
     $('settings-effort').value = m.reasoningEffort || '';
@@ -205,7 +219,9 @@ export function bindModelSettings({ api, onSaved, isBusy }) {
       const config = await api('/api/model-settings');
       if (!dialog.open || request !== loadRequest) return;
       token = config.token; editable = config.editable;
-      draft = { version: 2, providers: config.providers, defaultModel: config.defaultModel };
+      draft = { version: 2, providers: config.providers, defaultModel: config.defaultModel, compaction: config.compaction };
+      $('settings-global-auto').checked = config.compaction?.autoCompact !== false;
+      for (const [field, id] of globalFields) $(id).value = config.compaction?.[field] ?? '';
       pi = 0; mi = 0; view = 'provider';
       for (const control of $('model-settings-form').elements) if (control.id !== 'model-settings-close') control.disabled = !editable && control.id !== 'skills-settings-open';
       render();

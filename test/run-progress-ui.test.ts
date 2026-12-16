@@ -59,12 +59,12 @@ test('finished tool traces preserve expansion and result rows', () => {
   assert.equal(view.trace.open, false, 'finishing also respects a manually collapsed trace');
 });
 
-test('compaction progress distinguishes estimated and final batch totals', () => {
+test('compaction progress distinguishes initial and retry attempts', () => {
   const progress = createRunProgress();
-  updateRunProgress(progress, { type: 'context-status', status: 'start', batch: 1, totalBatches: 3, estimated: true });
-  assert.equal(describeRunProgress(progress, progress.phaseStartedAt + 12000), '压缩中 · 1/≈3 批 · 12s');
-  updateRunProgress(progress, { type: 'context-status', status: 'start', batch: 3, totalBatches: 3, estimated: false });
-  assert.equal(describeRunProgress(progress, progress.phaseStartedAt), '压缩中 · 3/3 批 · 0s');
+  updateRunProgress(progress, { type: 'context-status', status: 'start' });
+  assert.equal(describeRunProgress(progress, progress.phaseStartedAt + 12000), '压缩中 · 12s');
+  updateRunProgress(progress, { type: 'context-status', status: 'start', retry: 2 });
+  assert.equal(describeRunProgress(progress, progress.phaseStartedAt), '压缩重试 2/2 · 0s');
 });
 
 test('tool argument deltas replace the model-wait phase', () => {
