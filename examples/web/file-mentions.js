@@ -21,16 +21,21 @@ export function mentionText(path, directory, quoted = false) {
 export function bindFileMentions(input, panel, workspaceId, api) {
   let version = 0;
   let active = 0;
-  const close = () => { version++; panel.hidden = true; panel.replaceChildren(); };
+  const listeners = new AbortController();
+  const options = {signal:listeners.signal};
+  let lookup;
+  const close = () => { version++; lookup?.abort(); lookup=undefined; panel.hidden = true; panel.replaceChildren(); };
   const update = async () => {
     const token = mentionAt(input.value, input.selectionStart);
     const workspace = workspaceId();
     const ticket = ++version;
     if (!token || !workspace) { close(); return; }
+    lookup?.abort();
+    lookup=new AbortController();
     panel.hidden = false;
     bindTranslatedText(panel, 'activity.filesLoading');
     try {
-      const data = await api(`/api/workspace-files?${new URLSearchParams({ workspaceId: workspace, path: token.path, query: token.query })}`);
+      const data = await api(`/api/workspace-files?${new URLSearchParams({ workspaceId: workspace, path: token.path, query: token.query })}`,{signal:lookup.signal});
       if (ticket !== version || workspace !== workspaceId()) return;
       panel.replaceChildren();
       active = 0;
@@ -70,6 +75,8 @@ export function bindFileMentions(input, panel, workspaceId, api) {
       mark();
     } catch (error) {
       if (ticket === version) panel.textContent = error.message;
+    } finally {
+      if (ticket === version) lookup=undefined;
     }
   };
   const mark = () => {
@@ -82,10 +89,10 @@ export function bindFileMentions(input, panel, workspaceId, api) {
       else if (top + item.offsetHeight > panel.scrollTop + panel.clientHeight) panel.scrollTop = top + item.offsetHeight - panel.clientHeight;
     }
   };
-  input.addEventListener('input', update);
-  input.addEventListener('click', update);
-  input.addEventListener('blur', () => { if (!panel.contains(document.activeElement)) close(); });
-  panel.addEventListener('mousedown', event => event.preventDefault());
+  input.addEventListener('input', update, options);
+  input.addEventListener('click', update, options);
+  input.addEventListener('blur', () => { if (!panel.contains(document.activeElement)) close(); }, options);
+  panel.addEventListener('mousedown', event => event.preventDefault(), options);
   input.addEventListener('keydown', event => {
     if (panel.hidden || event.isComposing) return;
     const buttons = panel.querySelectorAll('button');
@@ -96,5 +103,6 @@ export function bindFileMentions(input, panel, workspaceId, api) {
     if (event.key === 'Escape') close();
     else if (event.key === 'Enter' || event.key === 'Tab') buttons[active]?.click();
     else if (buttons.length) { active = (active + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length; mark(); }
-  });
+  }, options);
+  return () => { listeners.abort(); close(); };
 }

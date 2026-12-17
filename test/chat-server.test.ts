@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
 import { execFile } from 'node:child_process';
 import { writeFile, rename } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -57,6 +58,71 @@ async function startServer(overrides: { maxSteps?: number; models?: string[]; re
 afterEach(() => {
   for (const directory of temporaryDirs.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('plain desktop workspace startup and first listing need no child processes', async () => {
+  const events = channel('child_process');
+  let starts = 0;
+  const count = () => { starts++; };
+  events.subscribe(count);
+  try {
+    const app = await startServer({ restrictedMode: false });
+    try {
+      const response = await api(app.baseUrl, 'GET', '/api/workspaces');
+      assert.ok(response.ok);
+      assert.ok((await response.json()).workspaces.length);
+      assert.equal(starts, 0);
+    } finally { await app.close(); }
+  } finally { events.unsubscribe(count); }
+});
+
+test('workspace display reuses Git queries until expiry, removal or registration', async t => {
+  const app = await startServer({ restrictedMode: false });
+  const repo = mkdtempSync(join(tmpdir(), 'sidebar-git-'));
+  temporaryDirs.push(repo, repo + '-away');
+  const events = channel('child_process');
+  let starts = 0;
+  const count = () => { starts++; };
+  const list = async () => (await api(app.baseUrl, 'GET', '/api/workspaces')).json();
+  const register = async () => assert.ok((await api(app.baseUrl, 'POST', '/api/workspaces', { path: repo })).ok);
+  try {
+    await promisify(execFile)('git', ['init', '-b', 'sidebar', repo]);
+    await register();
+    const plain = mkdtempSync(join(tmpdir(),'sidebar-plain-'));
+    temporaryDirs.push(plain);
+    assert.ok((await api(app.baseUrl,'POST','/api/workspaces',{path:plain})).ok);
+    const now = Date.now();
+    const clock = t.mock.method(Date, 'now', () => now);
+    events.subscribe(count);
+    const cold = await list();
+    assert.ok(starts > 0);
+    starts = 0;
+    assert.deepEqual(await list(), cold);
+    assert.equal(starts, 0);
+    clock.mock.mockImplementation(() => now + 15001);
+    // Expired entries return immediately. Git starts after the async directory check.
+    let signal!: () => void;
+    const started = new Promise<void>(resolve => { signal = resolve; });
+    events.subscribe(signal);
+    try {
+      await list();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([started, new Promise<void>(resolve => { timer = setTimeout(resolve, 3000); })]);
+        assert.ok(starts > 0);
+      } finally { clearTimeout(timer); }
+    } finally { events.unsubscribe(signal); }
+    await register();
+    starts = 0;
+    await list();
+    assert.ok(starts > 0);
+    await rename(repo, repo + '-away');
+    const missing = await list();
+    assert.ok(missing.workspaces.some((w: { unavailable?: boolean }) => w.unavailable));
+  } finally {
+    events.unsubscribe(count);
+    await app.close();
   }
 });
 
@@ -677,7 +743,7 @@ describe('chat server: run limits', () => {
   test('new mutation endpoints reject cross-origin requests and stale steering', async () => {
     const server = await startServer();
     try {
-      for (const path of ['/api/uploads', '/api/runs/steer', '/api/sessions/missing/generate-title']) {
+      for (const path of ['/api/uploads', '/api/runs/steer', '/api/runs/steer-withdraw', '/api/sessions/missing/generate-title']) {
         const response = await fetch(`${server.baseUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' });
         assert.equal(response.status, 403);
       }
@@ -746,7 +812,7 @@ describe('chat server: static + info', () => {
   test('serves the page and its modules', async () => {
     const server = await startServer();
     try {
-      const page = await fetch(`${server.baseUrl}/`);
+      const page = await fetch(`${server.baseUrl}/legacy/`);
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type') ?? '', /text\/html/);
       const html = await page.text();
@@ -758,6 +824,15 @@ describe('chat server: static + info', () => {
       for (const asset of ['/app.js', '/markdown.js', '/styles.css', '/dragon.svg']) {
         const response = await fetch(`${server.baseUrl}${asset}`);
         assert.equal(response.status, 200, asset);
+      }
+
+      assert.match(html, /rel="icon"[^>]*href="\/long-pal\.svg"/);
+      assert.match(html, /class="long-wordmark"[^>]*src="\/long-word\.svg"/);
+      for (const asset of ['/long-pal.svg', '/long-word.svg']) {
+        const response = await fetch(`${server.baseUrl}${asset}`);
+        assert.equal(response.status, 200, asset);
+        assert.match(response.headers.get('content-type') ?? '', /image\/svg\+xml/, asset);
+        assert.match(await response.text(), /<svg\b/, asset);
       }
 
       const traversal = await fetch(`${server.baseUrl}/%2e%2e%2fpackage.json`);
@@ -1233,6 +1308,13 @@ describe('chat server: run stats', () => {
       assert.equal(status.activeRun.preview.input.content, 'disconnect me');
       assert.ok(status.activeRun.preview.events.some((event) => event.type === 'step-start'));
       assert.equal(status.activeRun.cancelling, false, 'disconnect must not abort execution');
+      const cursor=status.activeRun.preview.events.length-1;
+      const poll=`${baseUrl}/api/sessions/${session.id}?historyPage=0&previewRun=${status.activeRun.runId}&cursor=${cursor}`;
+      const delta=await (await fetch(poll)).json();
+      assert.equal(delta.cursor,cursor);
+      assert.deepEqual(delta.events,status.activeRun.preview.events.slice(cursor));
+      assert.ok(!('messages' in delta || 'input' in delta));
+      assert.equal((await fetch(poll.replace(status.activeRun.runId,'stale'))).status,409);
       const workspaceId = workspaces.workspaces[0]?.id;
       const listing = await (await fetch(`${baseUrl}/api/sessions?workspaceId=${workspaceId}`)).json() as { sessions: { id: string; running: boolean }[] };
       assert.equal(listing.sessions.find((entry) => entry.id === session.id)?.running, true);
@@ -1396,7 +1478,7 @@ test('screenshot-only messages persist and invalid attachments are rejected', as
   try {
     const { workspaces } = await (await fetch(server.baseUrl + '/api/workspaces')).json();
     const { session } = await (await api(server.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
-    for (const images of [['data:image/svg+xml;base64,AAAA'], ['https://example.com/a.png'], [123], Array(5).fill('data:image/png;base64,AAAA')]) {
+    for (const images of [['data:image/svg+xml;base64,AAAA'], ['https://example.com/a.png'], [123], Array(101).fill('data:image/png;base64,AAAA')]) {
       assert.equal((await api(server.baseUrl, 'POST', '/api/chat', { sessionId: session.id, images })).status, 400);
     }
     const images = ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII='];

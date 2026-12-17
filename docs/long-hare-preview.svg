@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="240" viewBox="0 0 720 240">
+<defs><g id="hare" fill="var(--shell,#cdc4eb)">
+<path d="M14 30 7 11C4 2 15-2 20 6l11 19Z"/>
+<path d="M27 24C33 4 45 0 56 11c4 4 1 9-4 8l-9-2-4 10Z"/>
+<path fill="#eeebfa" d="M13 10q-1-4 3-2l8 14-5 2Z"/>
+<path d="M3 42C3 28 13 19 29 19h9c16 0 23 12 23 24 0 13-10 18-27 18H24C10 61 3 54 3 42Z"/>
+<rect x="14" y="27" width="44" height="27" rx="12" fill="#ffffff"/>
+<path d="M27 36v9m19-9v9" stroke="#7560bd" stroke-width="5" stroke-linecap="round"/>
+</g></defs>
+<rect width="720" height="240" rx="16" fill="#f7f8fa"/><use href="#hare" transform="translate(32 36) scale(2.6)"/>
+<g font-family="Segoe UI,sans-serif" fill="#242735"><rect x="226" y="24" width="470" height="48" rx="10" fill="#e4e7ee"/><rect x="240" y="34" width="170" height="38" rx="9" fill="white"/><use href="#hare" transform="translate(254 45) scale(.25)"/><text x="280" y="58" font-size="12">Long</text><text x="386" y="58" font-size="14">×</text>
+<rect x="226" y="84" width="470" height="60" rx="10" fill="white"/><use href="#hare" transform="translate(249 102) scale(.390625)"/><text x="284" y="119" font-size="14" font-weight="600">Long</text>
+<rect x="226" y="156" width="470" height="60" rx="10" fill="#16191f"/><use href="#hare" style="--shell:#cfc6ef" transform="translate(249 174) scale(.390625)"/><text x="284" y="191" font-size="14" font-weight="600" fill="#eeeff5">Long</text></g></svg>

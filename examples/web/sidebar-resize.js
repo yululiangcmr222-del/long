@@ -48,8 +48,13 @@ export function initSidebarResize(sidebar, storage) {
     preferredWidth = width;
     storage.set('sidebar-width', String(preferredWidth));
   });
-  window.addEventListener('resize', () => {
+  const resize = () => {
     finish();
     if (window.innerWidth > 900) apply(preferredWidth);
-  });
+  };
+  window.addEventListener('resize', resize);
+  return () => {
+    finish();
+    window.removeEventListener('resize', resize);
+  };
 }

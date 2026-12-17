@@ -13,11 +13,12 @@ test('turn spacer fills only the space needed to align the prompt', () => {
 
 test('prompt anchors until output fills the viewport; manual scrolling pauses following', (t) => {
   let bottom = 1150;
+  let tailReads = 0;
   const listeners = new Map<string, (event: any) => void>();
   const container = {
     scrollTop: 0, clientHeight: 600, clientWidth: 780, clientLeft: 0, style: { spacer: '', setProperty(_name: string, value: string) { this.spacer = value; }, removeProperty() { this.spacer = ''; } }, children: [] as unknown[],
     getBoundingClientRect: () => ({ top: 0, left: 0 }),
-    lastElementChild: { getBoundingClientRect: () => ({ top: 1000 - container.scrollTop, height: bottom - 1000 }) },
+    lastElementChild: { getBoundingClientRect() { tailReads++; return { top: 1000 - container.scrollTop, height: bottom - 1000 }; } },
     addEventListener: (name: string, fn: (event: any) => void) => listeners.set(name, fn),
   };
   const anchor = { isConnected: true, getBoundingClientRect: () => ({ top: 1000 - container.scrollTop }) };
@@ -54,7 +55,9 @@ test('prompt anchors until output fills the viewport; manual scrolling pauses fo
   bottom = 2200; controller.update(); assert.equal(container.scrollTop, 1600);
   container.scrollTop = 1200; listeners.get('scroll')!({});
   bottom = 2400; controller.update(); assert.equal(container.scrollTop, 1200);
+  tailReads = 0;
   container.scrollTop = 1800; listeners.get('scroll')!({});
+  assert.equal(tailReads, 1, 'measure the tail only once per downward scroll');
   assert.equal(jump.hidden, true, 'manual scrolling to latest also hides the button while follow remains paused');
   bottom = 2500; controller.update(); assert.equal(container.scrollTop, 1900, 'scrolling down to the tail resumes following');
   listeners.get('wheel')!({ deltaY: -100 });

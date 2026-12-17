@@ -23,6 +23,9 @@
 <button id="jump" hidden>Latest</button>
 <output id="result">Running…</output>
 <script type="module">
+  import * as locale from '../examples/web/i18n.js';
+  import * as bindings from '../examples/web/tool-locale.js';
+  Object.assign(window, locale, bindings);
   import { createChatScroll } from '../examples/web/chat-scroll.js';
   import { createRunProgress, describeRunProgress, describeToolWait, describeToolTarget } from '../examples/web/run-progress.js';
   import { createConversationOutline } from '../examples/web/conversation-outline.js';

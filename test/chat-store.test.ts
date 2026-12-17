@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -19,6 +19,55 @@ before(() => {
 after(() => {
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(sandbox, { recursive: true, force: true });
+});
+
+test('sidebar shares parses but detects replacement and reports corruption to each reader', async t => {
+  const root = join(dataDir, 'sidebar');
+  const store = new SessionStore(root);
+  const { id } = await store.create('owner', 'first');
+  const file = join(root, 'sessions', `${id}.json`);
+  const parse = t.mock.method(JSON, 'parse');
+  const list = () => store.list(undefined, assert.fail);
+  const [a, b] = await Promise.all([list(), list()]);
+  a[0]!.title = 'mutated';
+  assert.equal(b[0]!.title, 'first');
+  assert.equal((await list())[0]!.title, 'first');
+  assert.equal(parse.mock.callCount(), 1);
+  await writeFile(file + '.new', (await readFile(file, 'utf8')).replace('first', 'other'));
+  await rename(file + '.new', file);
+  assert.equal((await list())[0]!.title, 'other');
+  await writeFile(file, '{');
+  const bad: string[] = [];
+  await Promise.all([1, 2].map(() => store.list(undefined, key => bad.push(key))));
+  assert.deepEqual(bad, [id, id]);
+  await assert.rejects(store.list(undefined));
+});
+
+test('a pending legacy lookup cannot mask writes or freeze legacy ownership', async () => {
+  const root = join(dataDir, 'pending');
+  let owner = 'one';
+  let signal!: () => void, unblock!: () => void;
+  const started = new Promise<void>(resolve => { signal = resolve; });
+  const release = new Promise<void>(resolve => { unblock = resolve; });
+  let first = true;
+  const store = new SessionStore(root, async () => {
+    if (first) { first = false; signal(); await release; }
+    return owner;
+  });
+  const legacy = await store.create('owner');
+  const file = join(root, 'sessions', `${legacy.id}.json`);
+  await writeFile(file, JSON.stringify({ id: legacy.id, projectRoot: sandbox }));
+  const list = () => store.list(undefined, assert.fail);
+  const pending = list();
+  await started;
+  const added = await store.create('owner');
+  const next = list();
+  unblock();
+  assert.equal((await next).length, 2);
+  await pending;
+  await store.delete(added.id);
+  owner = 'two';
+  assert.deepEqual((await list()).map(m => m.workspaceId), ['two']);
 });
 
 describe('workspaceId', () => {

@@ -16,6 +16,8 @@ import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { checkoutIdentity, checkoutProjectRoot, inGitDirectory, listTrees } from './worktrees.ts';
 import type { Message, Usage } from '@long/ai';
+import {Worker} from 'node:worker_threads';
+import {buildRanges, fileStamp, readRange, restoreOffsets, saveOffsets, type RangeIndex} from './history-ranges.ts';
 
 export interface WorkspaceInfo {
   projectRoot?: string;
@@ -494,7 +496,200 @@ export class SessionStore {
     this.directory = join(dataDir, 'sessions');
   }
 
+  private summaries = new Map<string, { stamp: string; meta: SessionMeta }>();
+  private pendingList: ReturnType<SessionStore['scanSidebar']> | undefined;
+
+  // Read-only page snapshots. Mutation paths always reload the authoritative file.
+  private readonly displayRecords = new Map<string,{stamp:string; record:SessionRecord}>();
+
+  private readonly displayReads = new Map<string,{stamp:string; promise:Promise<SessionRecord | undefined>}>();
+
+  private readonly ranges=new Map<string,RangeIndex>();
+  private readonly builtIndexes=new WeakMap<SessionRecord,Pick<RangeIndex,'starts'|'revision'>>();
+
+  displayIndex(record:SessionRecord){
+    return this.builtIndexes.get(record);
+  }
+
+  private rememberRange(id:string,index:RangeIndex){
+    this.ranges.set(id,index);
+    if(this.ranges.size>8)this.ranges.delete(this.ranges.keys().next().value!);
+  }
+
+  private readonly restoring=new Map<string,{stamp:string;promise:Promise<{index:RangeIndex;meta:SessionMeta}|undefined>}>();
+
+  private async restoreRange(id:string, stamp:string){
+    const cached=this.ranges.get(id);
+    if(cached?.stamp===stamp)return {index:cached,meta:JSON.parse(cached.header).meta as SessionMeta};
+    const pending=this.restoring.get(id);
+    if(pending?.stamp===stamp)return pending.promise;
+    const promise=this.loadRange(id,stamp).then(result=>{
+      if(this.restoring.get(id)?.promise!==promise)return;
+      if(result)this.rememberRange(id,result.index);
+      return result;
+    }).finally(()=>{
+      if(this.restoring.get(id)?.promise===promise)this.restoring.delete(id);
+    });
+    this.restoring.set(id,{stamp,promise});
+    return promise;
+  }
+
+  private async coldSidebarRange(id:string,stamp:string){
+    // scanSidebar is serialized; never spawn a worker for every concurrent GET.
+    const entry=new URL(import.meta.url.endsWith('.ts')?'./history-index-worker.ts':'./history-index-worker.mjs',import.meta.url);
+    const built=await new Promise<boolean>((resolve)=>{
+      const worker=new Worker(entry,{name:'history-index',workerData:{dataDir:join(this.directory,'..'),id}});
+      worker.once('message',resolve);
+      worker.once('error',()=>resolve(false));
+      worker.once('exit',()=>resolve(false));
+    }).catch(()=>false);
+    return built?this.restoreRange(id,stamp):undefined;
+  }
+
+  private async loadRange(id:string, expected:string){
+    try {
+      const saved=await restoreOffsets(join(this.directory,id));
+      if(!saved || (expected && saved.stamp!==expected))return;
+      const {parsed,count,...offsets}=saved;
+      const record=await this.read(id,undefined,undefined,parsed);
+      if(!record || record.messages.length)return;
+      const meta={...toMeta(record),messageCount:count};
+      const header=JSON.stringify({meta,runs:record.runs});
+      if(header.length>512_000)return;
+      const index={...offsets,header,compacted:!!record.compaction};
+      return {index,meta};
+    } catch {return;}
+  }
+
+  async indexedPage(id:string,page:number) {
+    if(!SESSION_ID.test(id) || !Number.isSafeInteger(page) || page<0)return;
+    let index=this.ranges.get(id);
+    if(!index){
+      const s=await stat(join(this.directory,`${id}.json`),{bigint:true}).catch(()=>undefined);
+      if(!s || s.size<=12_000_000n)return;
+      index=(await this.restoreRange(id,`${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`))?.index;
+    }
+    if(!index)return;
+    const data=await readRange(join(this.directory,`${id}.json`),index,page).catch(()=>undefined);
+    if(this.ranges.get(id)!==index)return;
+    if(data){
+      this.ranges.delete(id);
+      this.ranges.set(id,index);
+    }
+    return data;
+  }
+
+  async forDisplay(id:string): Promise<SessionRecord | undefined> {
+    if (!SESSION_ID.test(id)) return undefined;
+    const s = await stat(join(this.directory,`${id}.json`),{bigint:true}).catch(() => undefined);
+    if (!s) {
+      this.displayRecords.delete(id);
+      return this.get(id);
+    }
+    const stamp = `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+    const cached = this.displayRecords.get(id);
+    this.displayRecords.delete(id);
+    if (cached?.stamp === stamp) {
+      this.displayRecords.set(id,cached);
+      return cached.record;
+    }
+    const pending = this.displayReads.get(id);
+    if (pending?.stamp === stamp) return pending.promise;
+    let legacy = false;
+    const request = {stamp, promise:this.read(id, () => {legacy = true;},s.size>12_000_000n?stamp:undefined)};
+    this.displayReads.set(id,request);
+    try {
+      const record = await request.promise;
+      // Even large files share concurrent reads, but don't retain them afterwards.
+      if (record && !legacy && s.size <= 12_000_000n && this.displayReads.get(id) === request) {
+        this.displayRecords.set(id,{stamp,record});
+        if (this.displayRecords.size > 3) this.displayRecords.delete(this.displayRecords.keys().next().value!);
+      }
+      return record;
+    } finally {
+      if (this.displayReads.get(id) === request) this.displayReads.delete(id);
+    }
+  }
+
+  // Observe only in-flight reads, not every session ever written. A complete
+  // idle -> running -> idle transition can otherwise hide a concurrent save.
+  private readonly observers=new Map<string,Set<()=>void>>();
+  observeWrites(id:string,changed:()=>void){
+    const readers=this.observers.get(id)??new Set<()=>void>();
+    readers.add(changed);
+    this.observers.set(id,readers);
+    return ()=>{
+      readers.delete(changed);
+      if(!readers.size && this.observers.get(id)===readers)this.observers.delete(id);
+    };
+  }
+
+  private invalidateSummary(id: string) {
+    this.observers.get(id)?.forEach(changed=>changed());
+    this.restoring.delete(id);
+    this.ranges.delete(id);
+    this.displayReads.delete(id);
+    this.displayRecords.delete(id);
+    this.summaries.delete(id);
+    this.pendingList = undefined;
+  }
+
+  private async scanSidebar() {
+    await mkdir(this.directory, { recursive: true });
+    const files = await readdir(this.directory);
+    const next = new Map<string, { stamp: string; meta: SessionMeta }>();
+    const metas: SessionMeta[] = [];
+    const unreadable: string[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const id = file.slice(0, -5);
+      if (!SESSION_ID.test(id)) continue;
+      try {
+        const s = await stat(join(this.directory, file), { bigint: true });
+        const stamp = `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+        const cached = this.summaries.get(id);
+        if (cached?.stamp === stamp) {
+          metas.push(cached.meta);
+          next.set(id, cached);
+          continue;
+        }
+        if(s.size>12_000_000n){
+          const restored=await this.restoreRange(id,stamp) ?? await this.coldSidebarRange(id,stamp);
+          if(restored){
+            metas.push(restored.meta);
+            next.set(id,{stamp,meta:restored.meta});
+            continue;
+          }
+        }
+        let legacy = false;
+        const record = await this.read(id, () => { legacy = true; },s.size>12_000_000n?stamp:undefined);
+        if (!record) continue;
+        const meta = toMeta(record);
+        metas.push(meta);
+        // Legacy project roots can resolve differently after a registry edit.
+        if (!legacy) next.set(id, { stamp, meta });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(id);
+      }
+    }
+    metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { next, metas, unreadable };
+  }
+
   async list(workspaceIdValue: string | undefined, onUnreadable?: (id: string) => void): Promise<SessionMeta[]> {
+    if (onUnreadable) {
+      const pending = this.pendingList ??= this.scanSidebar();
+      try {
+        const result = await pending;
+        if (this.pendingList === pending) this.summaries = result.next;
+        for (const id of result.unreadable) onUnreadable(id);
+        return result.metas.filter(m => workspaceIdValue === undefined || m.workspaceId === workspaceIdValue)
+          .map(m => ({ ...m }));
+      } finally {
+        if (this.pendingList === pending) this.pendingList = undefined;
+      }
+    }
+    // Destructive callers require a fresh, complete inventory.
     await mkdir(this.directory, { recursive: true });
     const files = await readdir(this.directory);
 
@@ -502,11 +697,7 @@ export class SessionStore {
     for (const file of files) {
       if (!file.endsWith('.json')) continue;
       const id = file.slice(0, -'.json'.length);
-      const record = await this.read(id).catch(error => {
-        if (!onUnreadable) throw error; // Destructive callers require a complete inventory.
-        onUnreadable(id);
-        return undefined;
-      });
+      const record = await this.read(id);
       if (record !== undefined && (workspaceIdValue === undefined || record.workspaceId === workspaceIdValue)) metas.push(toMeta(record));
     }
     return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -528,6 +719,18 @@ export class SessionStore {
     };
     await this.save(record);
     return record;
+  }
+
+  // Strict admission still reads the entire file. A stamp only authorizes display
+  // of the unchanged on-disk base while this particular run is active.
+  async admission(id:string){
+    if(!SESSION_ID.test(id))return {};
+    const path=join(this.directory,`${id}.json`);
+    const before=await stat(path,{bigint:true}).catch(()=>undefined);
+    const record=await this.get(id);
+    if(!record || !before || before.size<=12_000_000n)return {record};
+    const after=await stat(path,{bigint:true}).catch(()=>undefined);
+    return {record,stamp:after && fileStamp(before)===fileStamp(after)?fileStamp(after):undefined};
   }
 
   async get(id: string): Promise<SessionRecord | undefined> {
@@ -552,6 +755,7 @@ export class SessionStore {
       for (let attempt = 0; ; attempt++) {
         try {
           await rename(temporary, target);
+          this.invalidateSummary(record.id);
           break;
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
@@ -589,13 +793,16 @@ export class SessionStore {
   async delete(id: string): Promise<boolean> {
     if (!SESSION_ID.test(id)) return false;
     await rm(join(this.directory, `${id}.json`), { force: true });
+    await rm(join(this.directory,`${id}.ranges`),{force:true}).catch(()=>{});
+    this.invalidateSummary(id);
     return true;
   }
 
-  private async read(id: string): Promise<SessionRecord | undefined> {
+  private async read(id: string, onLegacy?: () => void, rangeStamp?:string, header?:unknown): Promise<SessionRecord | undefined> {
     if (!SESSION_ID.test(id)) return undefined;
     try {
-      const parsed: unknown = JSON.parse(await readFile(join(this.directory, `${id}.json`), 'utf8'));
+      const source = header===undefined ? await readFile(join(this.directory, `${id}.json`), 'utf8') : '';
+      const parsed: unknown = header ?? JSON.parse(source);
       if (parsed === null || typeof parsed !== 'object') throw localizedError('server.invalidSessionRecord');
       const record = parsed as Partial<SessionRecord> & { projectRoot?: unknown };
       // Legacy sessions may identify their project without an explicit checkout.
@@ -606,10 +813,11 @@ export class SessionStore {
         : (record.workspaceId === undefined || record.workspaceId === '') &&
           typeof record.projectRoot === 'string' && isAbsolute(record.projectRoot)
           ? this.resolveRootOwner ? await this.resolveRootOwner(record.projectRoot) : workspaceId(record.projectRoot) : undefined;
+      if (!record.workspaceId) onLegacy?.();
       if (record.id !== id || !owner) throw localizedError('server.invalidSessionIdentity');
       if (record.cwd !== undefined && (typeof record.cwd !== 'string' || !isAbsolute(record.cwd))) throw localizedError('server.invalidSessionCwd');
       if (record.messages !== undefined && !Array.isArray(record.messages)) throw localizedError('server.invalidSessionMessages');
-      return {
+      const result:SessionRecord = {
         id: record.id,
         workspaceId: owner,
         ...(record.cwd !== undefined ? {cwd:record.cwd} : {}),
@@ -624,6 +832,26 @@ export class SessionStore {
         runs: parseRunStats(record.runs),
         ...(record.compaction ? { compaction: record.compaction } : {}),
       };
+      if(rangeStamp && record.workspaceId){
+        try {
+          // Overview still needs the full messages, but not another pretty-print, hash or sidecar write.
+          const cached=this.ranges.get(id);
+          if(cached?.stamp===rangeStamp){
+            const s=await stat(join(this.directory,`${id}.json`),{bigint:true});
+            if(`${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`===rangeStamp){
+              this.builtIndexes.set(result,{starts:cached.starts,revision:cached.revision});
+              return result;
+            }
+          }
+          const index=buildRanges(source,parsed,toMeta(result),result,rangeStamp);
+          if(index){
+            this.builtIndexes.set(result,{starts:index.starts,revision:index.revision});
+            this.rememberRange(id,index);
+            await saveOffsets(join(this.directory,`${id}.ranges`),index,result.messageCount);
+          }
+        } catch { /* An optional index must never make a readable record unavailable. */ }
+      }
+      return result;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw localizedError('server.sessionRead', { id }, error);

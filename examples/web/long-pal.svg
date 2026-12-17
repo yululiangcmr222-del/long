@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Long">
+  <style>svg{color:#929baa}@media(prefers-color-scheme:dark){svg{color:#a6afbf}}</style>
+  <g fill="currentColor">
+    <path d="M14 30 7 11C4 2 15-2 20 6l11 19Z"/>
+    <path d="M27 24C33 4 45 0 56 11c4 4 1 9-4 8l-9-2-4 10Z"/>
+    <path fill="#c7cbd4" d="M13 10q-1-4 3-2l8 14-5 2Z"/>
+    <path d="M3 42C3 28 13 19 29 19h9c16 0 23 12 23 24 0 13-10 18-27 18H24C10 61 3 54 3 42Z"/>
+  </g>
+  <rect x="14" y="27" width="44" height="27" rx="12" fill="#303644"/>
+  <path d="M27 36v9m19-9v9" stroke="#e4e0ff" stroke-width="5" stroke-linecap="round"/>
+</svg>

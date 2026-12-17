@@ -152,9 +152,20 @@ export class AgentRuntime {
     const run = this.runs.get(sessionId);
     return run && { runId: run.runId, cancelling: run.controller.signal.aborted };
   }
-  steer(sessionId: string, runId: string, content: string): boolean {
+  steer(sessionId: string, runId: string, content: string, id?:string): boolean {
     const run = this.runs.get(sessionId);
-    return !!run && run.runId === runId && run.accepting && !run.controller.signal.aborted && run.agent.steer(content);
+    return !!run && run.runId === runId && run.accepting && !run.controller.signal.aborted && run.agent.steer(content,id);
+  }
+
+  pendingSteering(sessionId:string,runId:string){
+    const run=this.runs.get(sessionId);
+    return run?.runId===runId ? run.agent.pendingSteering() : [];
+  }
+
+  withdrawSteer(sessionId:string,runId:string,id:string){
+    const run=this.runs.get(sessionId);
+    if(!run || run.runId!==runId || !run.accepting || run.controller.signal.aborted)return;
+    return run.agent.withdrawSteer(id);
   }
 
   cancel(sessionId: string, runId: string): boolean {

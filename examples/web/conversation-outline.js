@@ -64,7 +64,15 @@ export function createConversationOutline(container, scroll) {
   close.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
   close.title = t('activity.closeOutline');
   close.setAttribute('aria-label', close.title);
-  heading.append(title, close);
+  const allTurns = scroll.allTurns && document.createElement('button');
+  if (allTurns) {
+    allTurns.type = 'button';
+    allTurns.className = 'button ghost';
+    allTurns.dataset.allTurns = '';
+    allTurns.textContent = t('reader.find');
+    allTurns.addEventListener('click', () => { cancelClose(); open = false; display(); scroll.allTurns(); });
+    heading.append(title, allTurns, close);
+  } else heading.append(title, close);
   const list = document.createElement('div');
   list.className = 'outline-list';
   panel.append(heading, list);
@@ -74,15 +82,27 @@ export function createConversationOutline(container, scroll) {
   progress.setAttribute('aria-hidden', 'true');
   const updateProgress = () => {
     const range = container.scrollHeight - container.clientHeight;
-    const ratio = range > 0 ? Math.max(0, Math.min(1, container.scrollTop / range)) : 0;
-    progress.style.top = `${ratio * Math.max(0, container.clientHeight - 44) + 8}px`;
-    if (entries.length) setActive(entries[currentOutlineIndex(entries, container.getBoundingClientRect().top + 24)].target);
+    let ratio = range > 0 ? Math.max(0, Math.min(1, container.scrollTop / range)) : 0;
+    if (scroll.total > 1) {
+      const pages=container.querySelectorAll('.reader-page');
+      if(pages.length){
+        const start=scroll.total-1-Number(pages[0].dataset.page);
+        ratio=(start+ratio*pages.length)/scroll.total;
+        progress.dataset.global='true';
+        progress.dataset.ratio=String(ratio);
+      }
+    }
+    const offset = ratio * Math.max(0, container.clientHeight - 44);
+    if (open && entries.length) setActive(entries[currentOutlineIndex(entries, container.getBoundingClientRect().top + 24)].target);
+    progress.style.transform = `translateY(${offset}px)`;
   };
   let progressFrame = 0;
-  container.addEventListener('scroll', () => {
+  const onScroll = () => {
     if (!progressFrame) progressFrame = requestAnimationFrame(() => { progressFrame = 0; updateProgress(); });
-  }, { passive: true });
-  new ResizeObserver(() => { positionRail(); updateProgress(); }).observe(container);
+  };
+  container.addEventListener('scroll', onScroll, { passive: true });
+  const resize = new ResizeObserver(() => { positionRail(); updateProgress(); });
+  resize.observe(container);
   positionRail();
   let open = false;
   let closeTimer = 0;
@@ -119,7 +139,78 @@ export function createConversationOutline(container, scroll) {
     toggle.title = t('activity.outlineTitle');
   };
   const cancelClose = () => { clearTimeout(closeTimer); closeTimer = 0; };
-  const show = () => { cancelClose(); open = true; display(); revealActive(); };
+  // Keep geometry and scroll tracking scoped to mounted messages. Other turns
+  // are navigation buttons only, never synthetic scroll targets.
+  const remote = new Map();
+  let cursor = -1, request, more, prefix = 0;
+  const placeTurns = () => {
+    if (!remote.size) return;
+    const local = new Map(entries.filter(e=>e.user).map(e=>[Number(e.target.closest('[data-index]')?.dataset.index), e.button]));
+    const first = local.keys().next().value;
+    const before = document.createDocumentFragment();
+    const after = document.createDocumentFragment();
+    let turn = 0;
+    const loaded=new Set(Array.from(container.querySelectorAll('[data-indices]')).flatMap(el=>el.dataset.indices.split(' ').map(Number)));
+    for (const {index,button,level} of remote.values()) {
+      if(level){
+        if(loaded.has(index))button.remove();
+        else (index < first ? before : after).append(button);
+        continue;
+      }
+      const mounted = local.get(index);
+      const row = mounted ?? button;
+      row.querySelector('.outline-marker').textContent = String(++turn);
+      row.setAttribute('aria-label',t('activity.turn',{turn,label:row.title}));
+      if (mounted) button.remove();
+      else (index < first ? before : after).append(button);
+    }
+    prefix = before.childElementCount;
+    list.prepend(before);
+    list.append(after);
+    if (more) list.append(more);
+    revealActive();
+  };
+  const loadTurns = async () => {
+    if (!scroll.turns || request || cursor === undefined) return;
+    request = new AbortController();
+    try {
+      const {items,next} = await scroll.turns(request.signal,cursor);
+      if (request.signal.aborted) return;
+      for (const item of items) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = item.level ? `outline-section outline-h${item.level}` : 'outline-question';
+        button.innerHTML = '<span class="outline-marker" aria-hidden="true"></span><span class="outline-label"></span>';
+        button.title = outlineLabel(item.label);
+        button.lastElementChild.textContent = button.title;
+        button.onclick = () => { scroll.pause(); item.jump(); toggle.focus(); cancelClose(); open=false; display(); };
+        if(item.level)button.firstElementChild.textContent='A';
+        remote.set(remote.size,{index:item.index,level:item.level,button});
+      }
+      cursor = next;
+      more?.remove();
+      more = undefined;
+      if (next !== undefined) {
+        more = document.createElement('button');
+        more.type = 'button'; more.textContent = '…'; more.onclick = loadTurns;
+      }
+      placeTurns();
+    } catch (error) {
+      if (!request.signal.aborted) allTurns.title = t('reader.failed');
+    } finally { request = undefined; }
+  };
+  let dirty = false;
+  const show = () => {
+    cancelClose();
+    if (dirty) rebuild();
+    if (open) return;
+    open = true;
+    if (!remote.size) void loadTurns();
+    display();
+    const previous = active;
+    updateProgress();
+    if (active === previous) revealActive();
+  };
   const hideLater = () => {
     cancelClose();
     closeTimer = setTimeout(() => {
@@ -143,6 +234,12 @@ export function createConversationOutline(container, scroll) {
   const seek = (event) => {
     const rect = toggle.getBoundingClientRect();
     scroll.pause();
+    if(scroll.seek){
+      const ratio=railScrollTop(event.clientY,rect.top,rect.height,1,0);
+      progress.style.transform=`translateY(${ratio*Math.max(0,container.clientHeight-44)}px)`;
+      if(event.type==='pointerup')scroll.seek(ratio);
+      return;
+    }
     container.scrollTo({
       top: railScrollTop(event.clientY, rect.top, rect.height, container.scrollHeight, container.clientHeight),
       behavior: 'instant',
@@ -180,6 +277,7 @@ export function createConversationOutline(container, scroll) {
     if (event.key in steps || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       scroll.pause();
+      if(scroll.seek && (event.key==='Home'||event.key==='End')){scroll.seek(event.key==='Home'?0:1);return;}
       const top = event.key === 'Home' ? 0 : event.key === 'End' ? container.scrollHeight : container.scrollTop + steps[event.key];
       container.scrollTo({ top, behavior: 'instant' });
       updateProgress();
@@ -190,16 +288,21 @@ export function createConversationOutline(container, scroll) {
     if (event.key === 'Escape') { toggle.focus(); cancelClose(); open = false; display(); }
   });
   const rebuild = () => {
+    dirty = false;
     updateProgress();
     const targets = [...container.querySelectorAll('.msg.user .bubble, .msg.assistant > .markdown h1, .msg.assistant > .markdown h2, .msg.assistant > .markdown h3, .msg.assistant > .markdown:not(:has(h1, h2, h3))')];
     const next = targets.map((target) => ({ target, label: outlineLabel(target.textContent), user: target.matches('.bubble') })).filter((item) => item.label);
     if (next.length === entries.length && next.every((item, i) => item.target === entries[i].target && item.label === entries[i].label)) return;
+    const users = entries.filter(entry=>entry.user);
+    const questions = next.filter(entry=>entry.user);
+    const changedUsers = users.length !== questions.length || questions.some((entry,i)=>users[i].target !== entry.target || users[i].label !== entry.label);
     const previous = new Map(entries.map((entry) => [entry.target, entry]));
     let turn = 0;
     entries = next.map((item) => {
       if (item.user) turn++;
       const existing = previous.get(item.target);
       if (existing) {
+        if (!changedUsers && existing.label === item.label) { previous.delete(item.target); return existing; }
         existing.label = item.label;
         existing.button.querySelector('.outline-label').textContent = item.label;
         existing.button.querySelector('.outline-marker').textContent = item.user ? String(turn) : 'A';
@@ -232,8 +335,10 @@ export function createConversationOutline(container, scroll) {
     });
     for (const entry of previous.values()) entry.button.remove();
     entries.forEach((entry, index) => {
-      if (list.children[index] !== entry.button) list.insertBefore(entry.button, list.children[index] || null);
+      const at = index + prefix;
+      if (list.children[at] !== entry.button) list.insertBefore(entry.button, list.children[at] || null);
     });
+    if (changedUsers) placeTurns();
     toggle.replaceChildren(progress, ...entries.filter((entry) => entry.user).slice(0, 40).map(() => {
       const tick = document.createElement('span');
       tick.className = 'outline-tick';
@@ -247,13 +352,24 @@ export function createConversationOutline(container, scroll) {
   };
   let timer = 0;
   // Coalesce streaming mutations; never scan the conversation on wheel events.
-  new MutationObserver(() => {
+  const mutations = new MutationObserver((records) => {
+    // The closed rail only needs new rows and user ticks, not each token or tool status.
+    if (!open && entries.length && records?.length && records.every(({target}) => {
+      const element = target.nodeType === 3 ? target.parentElement : target;
+      return element?.closest?.('.msg.assistant > .markdown, .tool-trace, .run-activity, .assistant-head, .message-footer');
+    })) {
+      dirty = true;
+      onScroll();
+      return;
+    }
     if (!timer) timer = setTimeout(() => { timer = 0; rebuild(); }, 400);
-  }).observe(container, { childList: true, subtree: true, characterData: true });
-  onLocaleChange(() => {
+  });
+  mutations.observe(container, { childList: true, subtree: true, characterData: true });
+  const unsubscribe = onLocaleChange(() => {
     railHint.textContent = t('activity.rail');
     panel.setAttribute('aria-label', t('activity.outline'));
     title.textContent = t('activity.outline');
+    if (allTurns) allTurns.textContent = t('reader.find');
     close.title = t('activity.closeOutline');
     close.setAttribute('aria-label', close.title);
     rebuild();
@@ -261,4 +377,17 @@ export function createConversationOutline(container, scroll) {
   });
   rebuild();
   display();
+  return () => {
+    request?.abort();
+    unsubscribe();
+    resize.disconnect();
+    mutations.disconnect();
+    container.removeEventListener('scroll', onScroll);
+    cancelAnimationFrame(progressFrame);
+    clearTimeout(timer);
+    cancelClose();
+    toggle.remove();
+    panel.remove();
+    railHint.remove();
+  };
 }

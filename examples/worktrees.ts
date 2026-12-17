@@ -44,6 +44,9 @@ export async function verifyCheckout(path: string, expected: unknown) {
 }
 
 export async function checkoutContext(cwd: string) {
+  // Plain workspaces need neither a Git process at registration nor one per refresh.
+  // Check ancestors too: a project subdirectory can belong to a linked worktree.
+  if (!await inGitDirectory(cwd)) throw localizedError('server.rootRequired');
   const checkoutRoot = await realpath((await git(cwd, 'rev-parse', '--show-toplevel')).trimEnd());
   const trees = await listTrees(checkoutRoot);
   const branch = (await git(cwd, 'symbolic-ref', '--quiet', '--short', 'HEAD').catch((error: {code?:number}) => {
@@ -88,6 +91,10 @@ export async function addTree(cwd: string, branch: string) {
   return target;
 }
 
+export class LocalTreeChanges extends Error {
+  constructor(cause:Error) { super(cause.message,{cause}); }
+}
+
 export async function removeTree(cwd: string, path: string, force: boolean, checkoutId: string) {
   const trees = await listTrees(cwd);
   const tree = trees.find(t => !relative(t.path,path));
@@ -98,8 +105,19 @@ export async function removeTree(cwd: string, path: string, force: boolean, chec
   });
   if (nested.length) throw localizedError('server.nestedTree', { paths: nested.map(t => t.path).join(', ') });
   if (!force && await git(tree.path,'ls-files','--others','--ignored','--exclude-standard','--directory','-z')) {
-    throw localizedError('server.ignoredFiles');
+    await verifyCheckout(tree.path,checkoutId);
+    throw new LocalTreeChanges(localizedError('server.ignoredFiles'));
   }
   await verifyCheckout(tree.path, checkoutId);
-  await git(cwd,'worktree','remove',...(force ? ['--force'] : []),'--',tree.path);
+  try {
+    await git(cwd,'worktree','remove',...(force ? ['--force'] : []),'--',tree.path);
+  } catch(error) {
+    // Distinguish local edits from other Git failures without parsing localized stderr.
+    if (!force && error instanceof Error && 'code' in error && error.code === 128 &&
+        await git(tree.path,'status','--porcelain=v1','--untracked-files=normal','-z').catch(()=>'')) {
+      await verifyCheckout(tree.path,checkoutId);
+      throw new LocalTreeChanges(error);
+    }
+    throw error;
+  }
 }

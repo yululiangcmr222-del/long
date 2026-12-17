@@ -15,7 +15,9 @@ for (const candidate of candidates) {
   try { await access(candidate); executable = candidate; break; } catch {}
 }
 assert.ok(executable, 'Install Chrome/Edge or set CHROME_PATH');
-const allowed = new Set(['/scripts/check-chat-scroll.html', '/examples/web/styles.css', '/examples/web/conversation-outline.css', '/examples/web/app.js',
+const allowed = new Set(['/examples/web/i18n.js', '/examples/web/tool-locale.js', '/examples/web/vendor/i18next.js',
+  ...['en', 'zh-CN', 'feedback', 'overview', 'activity', 'settings', 'server'].map(name => `/examples/web/locales/${name}.js`),
+  '/scripts/check-chat-scroll.html', '/examples/web/styles.css', '/examples/web/conversation-outline.css', '/examples/web/app.js',
   '/examples/web/markdown.js', '/examples/web/chat-scroll.js', '/examples/web/scroll-diagnostics.js', '/examples/web/run-progress.js', '/examples/web/conversation-outline.js']);
 const server = createServer(async (req, res) => {
   if (!allowed.has(req.url)) { res.writeHead(404).end(); return; }

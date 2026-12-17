@@ -70,6 +70,17 @@ function setup() {
   return { rail, panel, list, container, question, document, flush, pointer, mutations, paused: () => paused };
 }
 
+test('closed outline skips target geometry until it opens at the current location', () => {
+  const s = setup();
+  let reads = 0;
+  s.question.getBoundingClientRect = () => { reads++; return { top: 0, bottom: 400, height: 400 }; };
+  s.container.fire('scroll');
+  assert.equal(reads, 0);
+  s.rail.fire('pointerenter', s.pointer('mouse'));
+  assert.ok(reads > 0);
+  assert.equal(s.list.children[0]!.attrs['aria-current'], 'location');
+});
+
 test('touch tap opens without seeking; touch drag seeks and pauses following', () => {
   const s = setup();
   s.rail.fire('pointerdown', s.pointer('touch'));
@@ -93,6 +104,16 @@ test('mouse departure closes even if a clicked entry retains focus', () => {
   s.panel.fire('pointerleave', s.pointer('mouse'));
   s.flush();
   assert.equal(s.panel.hidden, true);
+});
+
+test('closed rail defers repeated scans of the same streaming markdown until opened',()=>{
+  const s=setup();
+  s.question.textContent='New answer';
+  const notify=s.mutations[0] as (records:unknown[])=>void;
+  notify([{target:{closest:(selector:string)=>selector.includes('markdown')?{}:null}}]);s.flush();
+  assert.notEqual(s.list.children[0]?.querySelector('.outline-label')?.textContent,'New answer');
+  s.rail.fire('pointerenter',s.pointer('mouse'));
+  assert.equal(s.list.children[0]?.querySelector('.outline-label')?.textContent,'New answer');
 });
 
 test('streaming label updates retain the button and keyboard focus', () => {

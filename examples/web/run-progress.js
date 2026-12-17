@@ -44,6 +44,7 @@ export function updateRunProgress(progress, event) {
       progress.retry = event.retry;
       break;
     case 'step-start':
+      progress.returned.clear();
       progress.step = event.step;
       progress.phase = 'waiting';
       progress.phaseStartedAt = Date.now();
@@ -52,11 +53,12 @@ export function updateRunProgress(progress, event) {
     case 'text-delta': progress.phase = 'replying'; break;
     case 'tool-call-delta': progress.phase = 'arguments'; break;
     case 'tool-call':
-      if (!progress.returned.has(event.call.id)) progress.pending.set(event.call.id, event.call);
+      progress.pending.set(Symbol(event.call.id), event.call);
       break;
     case 'tool-result':
-      progress.pending.delete(event.result.call.id);
-      progress.returned.add(event.result.call.id);
+      for (const [key,call] of progress.pending) {
+        if(call.id===event.result.call.id){progress.pending.delete(key);break;}
+      }
       progress.phase = 'waiting';
       if (progress.pending.size === 0) progress.phaseStartedAt = Date.now();
       break;

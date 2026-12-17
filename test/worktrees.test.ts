@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { listTrees, addTree, removeTree, checkoutIdentity } from '../examples/worktrees.ts';
+import { listTrees, addTree, removeTree, checkoutIdentity, LocalTreeChanges, CheckoutChanged } from '../examples/worktrees.ts';
 test('local worktrees: grouped paths, occupied branches, dirty refusal and branch retention', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'long-wt-')); t.after(() => rm(dir,{recursive:true,force:true}));
   const root=join(dir,'repo'); await mkdir(root);
@@ -15,8 +15,10 @@ test('local worktrees: grouped paths, occupied branches, dirty refusal and branc
   await assert.rejects(addTree(root,'feat/one'),/已检出/);
   const id = (await checkoutIdentity(path,true))!;
   await assert.rejects(removeTree(root,root,false,id)); await writeFile(join(path,'local'),'data');
-  await assert.rejects(removeTree(root,path,false,id)); await writeFile(join(root,'.git','info','exclude'),'local\n');
-  await assert.rejects(removeTree(root,path,false,id), /忽略/);
+  await assert.rejects(removeTree(root,path,false,'stale'),CheckoutChanged);
+  await assert.rejects(removeTree(root,path,false,id),LocalTreeChanges); await writeFile(join(root,'.git','info','exclude'),'local\n');
+  await assert.rejects(removeTree(root,path,false,'stale'),CheckoutChanged);
+  await assert.rejects(removeTree(root,path,false,id), e=>e instanceof LocalTreeChanges && /忽略/.test(e.message));
   await removeTree(root,path,true,id);
   assert.equal(git('rev-parse','feat/one'),git('rev-parse','HEAD'));
 });

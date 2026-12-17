@@ -2,6 +2,8 @@
   "name": "long-desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "Long — local-first AI coding assistant for desktop workspaces",
+  "author": "Long contributors",
   "main": "dist/main.mjs",
   "scripts": {
     "bundle": "npm --prefix .. run build && node bundle.mjs",
@@ -16,9 +18,9 @@
     "appId": "io.longharness.desktop",
     "productName": "Long",
     "directories": { "output": "../dist/desktop" },
-    "files": ["dist/main.mjs", "dist/locale-preload.cjs"],
-    "extraResources": [{ "from": "../examples/web", "to": "web", "filter": ["*.js", "*.css", "*.svg", "*.html", "icons/**/*", "locales/*.js", "vendor/i18next.*"] }],
-    "win": { "target": "nsis" },
+    "files": ["dist/main.mjs", "dist/history-index-worker.mjs", "dist/locale-preload.cjs", "!node_modules/**/*"],
+    "extraResources": [{ "from": "../examples/web", "to": "web", "filter": ["*.js", "*.css", "*.svg", "*.html", "icons/**/*", "locales/*.js", "vendor/i18next.*", "v2/**/*"] }],
+    "win": { "target": "nsis", "icon": "long.ico" },
     "mac": { "target": "dmg" }
   }
 }

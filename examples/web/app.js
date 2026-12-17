@@ -1889,7 +1889,7 @@ function createAssistantView(model) {
   const head = document.createElement('div');
   head.className = 'assistant-head';
   head.innerHTML =
-    '<img class="avatar" src="/dragon.svg" alt="" /><span class="who">Long</span><span class="meta"></span>';
+    '<img class="avatar" src="/long-pal.svg" alt="" /><span class="who">Long</span><span class="meta"></span>';
 
   const throughput = document.createElement('span');
   throughput.className = 'throughput';

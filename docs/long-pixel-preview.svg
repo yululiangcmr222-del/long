@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="260" viewBox="0 0 760 260" role="img" aria-label="像素机器人头像和标签页预览">
+<defs><g id="bot" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M4 2h8v2h2v2h2v6h-2v2h-2v2H4v-2H2v-2H0V6h2V4h2Zm0 4v6h8V6Z"/><path d="M5 7h2v3H5zm4 0h2v3H9z"/></g></defs>
+<rect width="760" height="260" rx="14" fill="#f7f8fa"/>
+<g font-family="Segoe UI,Microsoft YaHei,sans-serif"><text x="24" y="32" font-size="13" fill="#6b7280">像素机器人 · 概念预览</text>
+<use href="#bot" transform="translate(40 76) scale(7)" color="#353941"/>
+<text x="44" y="218" font-size="12" fill="#6b7280">16 × 16 网格放大</text>
+<rect x="210" y="52" width="526" height="52" rx="9" fill="#e7ebf2"/>
+<rect x="226" y="63" width="180" height="41" rx="8" fill="#fff"/>
+<use href="#bot" transform="translate(240 75)" color="#353941"/>
+<text x="267" y="88" font-size="12" fill="#353941">Long</text><text x="381" y="88" font-size="14" fill="#6b7280">×</text>
+<rect x="210" y="116" width="526" height="60" rx="9" fill="#fff" stroke="#e2e5ea"/>
+<use href="#bot" transform="translate(238 132) scale(2)" color="#353941"/>
+<text x="283" y="153" font-size="14" font-weight="600" fill="#16181d">Long</text><text x="350" y="153" font-size="12" fill="#6b7280">对话头像 · 32 px</text>
+<rect x="210" y="188" width="526" height="52" rx="9" fill="#16191f"/>
+<use href="#bot" transform="translate(240 204)" color="#e0e4eb"/>
+<text x="269" y="217" font-size="13" font-weight="600" fill="#e7eaf0">Long</text><text x="350" y="217" font-size="12" fill="#9aa3b2">深色模式 · 16 px</text></g>
+</svg>

@@ -21,10 +21,13 @@ export function createChatScroll(container, jump) {
   const topOf = (element) => element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
   const contentBottom = () => {
     const last = container.lastElementChild;
-    return last ? topOf(last) + last.getBoundingClientRect().height + (parseFloat(getComputedStyle(last).marginBottom) || 0) + basePadding : 0;
+    if (!last) return 0;
+    const rect = last.getBoundingClientRect();
+    return rect.top + rect.height - container.getBoundingClientRect().top + container.scrollTop
+      + (parseFloat(getComputedStyle(last).marginBottom) || 0) + basePadding;
   };
   const updateJump = (bottom) => {
-    const promptPadding = anchor ? turnSpacer(topOf(anchor), bottom, container.clientHeight) : 0;
+    const promptPadding = restoreTop > 0 && anchor ? turnSpacer(topOf(anchor), bottom, container.clientHeight) : 0;
     const hasRestoreSpace = restoreTop > 0 && restoreTop + container.clientHeight - bottom > promptPadding;
     jump.hidden = !hasRestoreSpace && bottom - container.scrollTop - container.clientHeight < 32;
   };
@@ -80,14 +83,15 @@ export function createChatScroll(container, jump) {
   };
   container.addEventListener('scroll', () => {
     const delta = container.scrollTop - previousTop;
+    const bottom = contentBottom();
     if (delta < -1) { follow = false; pendingAnchor = false; }
     else if (delta > 1) {
-      const gap = contentBottom() - container.scrollTop - container.clientHeight;
+      const gap = bottom - container.scrollTop - container.clientHeight;
       // Scrolling into the prompt spacer is not a request to jump back to real content.
       follow = gap >= -1 && gap < 96;
     }
     previousTop = container.scrollTop;
-    updateJump(contentBottom());
+    updateJump(bottom);
   }, { passive: true });
   // Rendering never resumes following; navigation or scrolling down to the tail can.
   const pause = () => { follow = false; pendingAnchor = false; schedule(); };

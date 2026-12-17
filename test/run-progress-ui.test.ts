@@ -32,6 +32,21 @@ test('run progress tracks distinct pending and returned calls across rounds', ()
   assert.equal(describeRunProgress(progress, progress.phaseStartedAt + 8000), '等待模型响应 · 8s');
   updateRunProgress(progress, { type: 'step-start', step: 2 });
   assert.equal(describeRunProgress(progress), '等待模型响应 · 0s');
+  updateRunProgress(progress,{type:'tool-call',call:read});
+  assert.equal(progress.pending.size,1);
+});
+
+test('progress consumes duplicate IDs one occurrence at a time',()=>{
+  const progress=createRunProgress();
+  const call={id:'same',name:'read'};
+  updateRunProgress(progress,{type:'tool-call',call});
+  updateRunProgress(progress,{type:'tool-call',call});
+  updateRunProgress(progress,{type:'tool-result',result:{call}});
+  assert.equal(progress.pending.size,1);
+  updateRunProgress(progress,{type:'tool-result',result:{call}});
+  assert.equal(progress.pending.size,0);
+  updateRunProgress(progress,{type:'tool-call',call});
+  assert.equal(progress.pending.size,1);
 });
 
 test('individual tool results do not collapse the trace', () => {

@@ -14,7 +14,10 @@ test('hover rail leaves native scrollbar space and bounds its decorative ticks',
   const source = readFileSync(new URL('../examples/web/conversation-outline.js', import.meta.url), 'utf8');
   assert.ok(source.includes('Math.max(16, container.offsetWidth - container.clientWidth)'));
   assert.ok(source.includes('toggle.style.right = `${gutter}px`'));
-  assert.ok(source.includes('new ResizeObserver(() => { positionRail(); updateProgress(); }).observe(container)'));
+  assert.ok(source.includes('new ResizeObserver(() => { positionRail(); updateProgress(); })'));
+  assert.ok(source.includes('resize.observe(container)'));
+  assert.ok(source.includes('resize.disconnect()'));
+  assert.ok(source.includes('mutations.disconnect()'));
   assert.ok(source.includes("container.addEventListener('scroll'"));
   assert.ok(source.includes('toggle.replaceChildren(progress,'));
   assert.ok(source.includes('.slice(0, 40)'));

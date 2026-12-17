@@ -184,6 +184,37 @@ test('restart restores a matching snapshot before allowing acknowledgement', asy
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('recovery detail distinguishes a pending save from a required manual action',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'long-retry-detail-'));
+  const store=new SessionStore(dir);
+  const session=await store.create('workspace');
+  const runId='retrying';
+  const journal=join(dir,'runtime-safety');
+  await mkdir(journal);
+  await writeFile(join(journal,session.id+'.json'),JSON.stringify({sessionId:session.id,runId,reason:'save-failed'}));
+  await writeFile(join(journal,session.id+'.snapshot'),JSON.stringify({session,runId}));
+  const server=createChatServer({dataDir:dir,mode:'demo'});
+  let release!:()=>void,started!:()=>void;
+  const hold=new Promise<void>(resolve=>{release=resolve;});
+  const saving=new Promise<void>(resolve=>{started=resolve;});
+  try {
+    await server.ready;
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const base=`http://127.0.0.1:${(server.address() as {port:number}).port}/api`;
+    t.mock.method(SessionStore.prototype,'save',async()=>{started();await hold;throw Error('fixture save failed');});
+    const retry=fetch(base+'/runs/retry-save',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId:session.id,runId,confirmed:true})});
+    await Promise.race([saving,retry.then(()=>{throw Error('retry returned before save');})]);
+    const detail=async()=>await (await fetch(`${base}/sessions/${session.id}?historyPage=0`)).json();
+    const pending=await detail();
+    release();await retry;
+    assert.equal(pending.blockedRun.recoveryAction,null);
+    assert.equal(pending.recoveryPending,true);
+    const failed=await detail();
+    assert.ok(!failed.recoveryPending);
+    assert.equal(failed.blockedRun.recoveryAction,'retry-save');
+  } finally {release();await server.shutdown();await rm(dir,{recursive:true,force:true});}
+});
+
 for (const repair of [false, true]) test(repair ? 'repaired snapshot narrows hold to its workspace' : 'snapshot-only pending session prevents workspace removal', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-owner-'));
   const registry = new WorkspaceRegistry(dir);

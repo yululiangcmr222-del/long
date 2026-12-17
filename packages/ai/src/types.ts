@@ -39,6 +39,10 @@ export interface UserMessage {
   content: string;
   /** Harness control message: retained for context, not a user-authored UI message. */
   internal?: boolean;
+  /** User-authored text before application-supplied attachment references. */
+  displayContent?: string;
+  attachmentNames?: string[];
+  steering?: {id:string;applied:boolean};
   /** Image URLs or base64 data URLs for vision-capable models. */
   images?: string[];
 }

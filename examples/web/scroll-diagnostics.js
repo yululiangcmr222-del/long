@@ -7,6 +7,11 @@ export function appendDiagnostic(events, event) {
 
 export function startScrollDiagnostics(container, getState) {
   if (new URLSearchParams(location.search).get('scrollDebug') !== '1') return null;
+  const listeners = [];
+  const listen = (target, type, fn, options) => {
+    target.addEventListener(type, fn, options);
+    listeners.push(() => target.removeEventListener(type, fn, options));
+  };
   const events = [];
   const started = new Date().toISOString();
   const record = (type, data = {}) => appendDiagnostic(events, { t: Math.round(performance.now()), type, ...data });
@@ -22,13 +27,13 @@ export function startScrollDiagnostics(container, getState) {
   };
   const sample = (type) => record(type, geometry());
   let lastSample = -Infinity;
-  container.addEventListener('scroll', () => {
+  listen(container, 'scroll', () => {
     if (performance.now() - lastSample < 100) return;
     lastSample = performance.now();
     sample('scroll');
   }, { passive: true });
   let lastWheel = -Infinity;
-  container.addEventListener('wheel', (event) => {
+  listen(container, 'wheel', (event) => {
     if (performance.now() - lastWheel < 100) return;
     lastWheel = performance.now();
     record('wheel', { deltaY: event.deltaY, deltaMode: event.deltaMode });
@@ -39,15 +44,18 @@ export function startScrollDiagnostics(container, getState) {
     resize.observe(container);
     if (container.lastElementChild) resize.observe(container.lastElementChild);
   };
-  new MutationObserver(() => { observe(); sample('children'); }).observe(container, { childList: true });
+  const mutations = new MutationObserver(() => { observe(); sample('children'); });
+  mutations.observe(container, { childList: true });
+  let tasks;
   observe();
   if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
-    new PerformanceObserver((list) => {
+    tasks = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) record('longtask', { start: entry.startTime, duration: entry.duration });
-    }).observe({ type: 'longtask' });
+    });
+    tasks.observe({ type: 'longtask' });
   }
-  window.addEventListener('resize', () => sample('window-resize'));
-  document.addEventListener('visibilitychange', () => record('visibility', { hidden: document.hidden }));
+  listen(window, 'resize', () => sample('window-resize'));
+  listen(document, 'visibilitychange', () => record('visibility', { hidden: document.hidden }));
   const panel = document.createElement('div');
   panel.style.cssText = 'position:fixed;right:16px;top:60px;z-index:1000;display:flex;gap:8px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:8px;font-size:12px';
   const marker = document.createElement('button');
@@ -89,8 +97,15 @@ export function startScrollDiagnostics(container, getState) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  panel.dataset.scrollDiagnostics = 'true';
   panel.append(marker, download);
   document.body.append(panel);
   sample('start');
-  return record;
+  return Object.assign(record, { dispose() {
+    for (const remove of listeners) remove();
+    tasks?.disconnect();
+    mutations.disconnect();
+    resize.disconnect();
+    panel.remove();
+  } });
 }

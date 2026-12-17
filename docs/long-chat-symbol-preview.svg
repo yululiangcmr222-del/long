@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="280" viewBox="0 0 760 280" role="img" aria-label="Long 对话标识概念：三叶旋形与聊天标题行预览">
+<defs><g id="mark" fill="currentColor"><path d="M15 14C8 13 7 6 12 3c4-2 10 0 12 4-5-1-8 2-9 7Z"/><path d="M15 14C8 13 7 6 12 3c4-2 10 0 12 4-5-1-8 2-9 7Z" transform="rotate(120 16 16)"/><path d="M15 14C8 13 7 6 12 3c4-2 10 0 12 4-5-1-8 2-9 7Z" transform="rotate(240 16 16)"/></g></defs>
+<rect width="760" height="280" rx="16" fill="#f7f8fa"/>
+<g font-family="Segoe UI,Microsoft YaHei,sans-serif"><text x="28" y="32" font-size="13" fill="#6b7280">概念预览 · 三叶旋形</text>
+<use href="#mark" transform="translate(48 72) scale(3.2)" color="#353941"/><text x="60" y="213" font-size="12" fill="#6b7280">放大轮廓</text>
+<rect x="196" y="52" width="540" height="106" rx="12" fill="#fff" stroke="#e2e5ea"/>
+<use href="#mark" transform="translate(219 70) scale(.75)" color="#353941"/>
+<text x="253" y="88" font-size="13" font-weight="600" fill="#16181d">Long</text><text x="646" y="88" font-size="11" fill="#6b7280">模型名称</text>
+<text x="219" y="125" font-size="14" fill="#16181d">已完成代码检查，下面是需要调整的地方。</text>
+<rect x="196" y="174" width="540" height="82" rx="12" fill="#16191f"/>
+<use href="#mark" transform="translate(219 190) scale(.75)" color="#e0e4eb"/>
+<text x="253" y="208" font-size="13" font-weight="600" fill="#e7eaf0">Long</text><text x="219" y="236" font-size="12" fill="#9aa3b2">深色模式 · 无底框、无渐变</text></g>
+</svg>

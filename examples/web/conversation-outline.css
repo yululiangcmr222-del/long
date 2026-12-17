@@ -3,7 +3,7 @@
 .outline-toggle[hidden] { display: none; }
 .outline-toggle::before { content: ''; position: absolute; top: 8px; bottom: 8px; left: 8px; width: 1px; background: var(--border); }
 .outline-toggle:hover, .outline-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--surface-strong) 65%, transparent); }
-.outline-progress { position: absolute; left: 7px; width: 3px; height: 28px; border-radius: 3px; background: var(--accent); pointer-events: none; z-index: 1; }
+.outline-progress { position: absolute; top: 8px; left: 7px; width: 3px; height: 28px; border-radius: 3px; background: var(--accent); pointer-events: none; z-index: 1; }
 .outline-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .outline-toggle:hover::before, .outline-toggle:focus-visible::before { width: 3px; left: 7px; background: color-mix(in srgb, var(--accent) 30%, var(--border)); }
 .outline-toggle:hover .outline-progress, .outline-toggle:focus-visible .outline-progress { width: 5px; left: 6px; }

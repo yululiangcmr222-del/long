@@ -42,6 +42,27 @@ test('runtime rejects stale, cancelling and persistence-stage steering', async (
   assert.ok(result.messages.some(m => m.content === 'keep this'));
 });
 
+test('withdraw only removes the identified pending instruction',async()=>{
+  const runtime=new AgentRuntime();
+  const agent=new Agent({model:'mock',provider:new MockProvider([textTurn('answer'),textTurn('next')])});
+  const handle=runtime.start({sessionId:'s',agent,input:'hi',persist:async()=>{}});
+  handle.subscribe(event=>{
+    if(event.type==='steer')assert.equal(runtime.withdrawSteer('s',handle.runId,'two'),undefined,'already consumed instructions cannot be withdrawn');
+    if(event.type!=='text-delta' || event.text!=='answer')return;
+    assert.ok(runtime.steer('s',handle.runId,'same','one'));
+    assert.ok(runtime.steer('s',handle.runId,'same','two'));
+    assert.equal(runtime.withdrawSteer('s','stale','one'),undefined);
+    assert.equal(runtime.withdrawSteer('s',handle.runId,'one'),'same');
+    assert.equal(runtime.withdrawSteer('s',handle.runId,'one'),undefined);
+    assert.deepEqual(runtime.pendingSteering('s',handle.runId),[{id:'two',content:'same'}]);
+  });
+  await handle.completion;
+  assert.equal(runtime.withdrawSteer('s',handle.runId,'two'),undefined);
+  assert.equal(agent.history.filter(m=>m.content==='same').length,1);
+  const saved=agent.history.find(m=>m.role==='user'&&m.content==='same');
+  assert.deepEqual(saved?.role==='user'&&saved.steering,{id:'two',applied:true});
+});
+
 test('step limit retains unconsumed steering instead of losing it', async () => {
   const agent = new Agent({ model: 'mock', maxSteps: 1, provider: new MockProvider([textTurn('answer')]) });
   let retained = false;

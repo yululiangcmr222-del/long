@@ -38,7 +38,7 @@ export interface AgentOptions {
  */
 export type AgentEvent =
   | { type: 'context-status'; status: 'start' | 'complete'; retry?: number; delayMs?: number }
-  | { type: 'steer'; content: string; applied: boolean }
+  | { type: 'steer'; content: string; applied: boolean; instructionId?:string }
   | { type: 'step-start'; step: number }
   | { type: 'text-delta'; step: number; text: string }
   | { type: 'reasoning-delta'; step: number; text: string }
@@ -149,20 +149,29 @@ export class Agent {
     return this.registry;
   }
 
-  private readonly steering: string[] = [];
+  private readonly steering: {id?:string;content:string}[] = [];
   private acceptingSteering = false;
 
   /** Queue a user correction; never mutate an in-flight request or tool batch. */
-  steer(content: string): boolean {
+  steer(content: string, id?:string): boolean {
     if (!this.acceptingSteering || this.steering.length >= 8 || !content.trim() || content.length > 8000) return false;
-    this.steering.push(content.trim());
+    if(id && this.steering.some(item=>item.id===id))return false;
+    this.steering.push({content:content.trim(),...(id && {id})});
     return true;
   }
 
+  pendingSteering(){return this.steering.map(item=>({...item}));}
+
+  withdrawSteer(id:string):string|undefined {
+    const index=this.steering.findIndex(item=>item.id===id);
+    if(index<0)return;
+    return this.steering.splice(index,1)[0]!.content;
+  }
+
   private *drainSteering(applied: boolean): Generator<AgentEvent> {
-    for (const content of this.steering.splice(0)) {
-      this.conversation.push({ role: 'user', content });
-      yield { type: 'steer', content, applied };
+    for (const {content,id} of this.steering.splice(0)) {
+      this.conversation.push({ role: 'user', content, ...(id && {steering:{id,applied}}) });
+      yield { type: 'steer', content, applied, ...(id && {instructionId:id}) };
     }
   }
 
@@ -208,7 +217,7 @@ export class Agent {
         this.conversation.push(toolMessage(result));
       }
       this.acceptingSteering = false;
-      for (const content of this.steering.splice(0)) this.conversation.push({ role: 'user', content });
+      for (const {content,id} of this.steering.splice(0)) this.conversation.push({ role: 'user', content, ...(id && {steering:{id,applied:false}}) });
       this.running = false;
     }
   }
