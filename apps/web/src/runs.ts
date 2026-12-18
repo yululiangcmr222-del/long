@@ -7,6 +7,7 @@ import { requestCompact } from '../../../examples/web/compact-request.js';
 import {trimIdle} from './idle';
 import type {ToolCall} from './stream';
 import {createRunProgress,updateRunProgress} from '../../../examples/web/run-progress.js';
+export type DraftFile = { key: string; name: string; source?: File; preview?: string };
 export type RunFolds={trace?:boolean;thought?:boolean;opened:Set<string>};
 export interface Run {
   startedAt?:number;
@@ -133,9 +134,9 @@ function createChannel(id:string) {
         pending:remotePending || cancelling.size>0 || !!recovery?.pending,failure:!!uploadError};
     },
     draft:'',
-    files:[] as {path:string;name:string;preview?:string}[],
+    files:[] as DraftFile[],
     submission(){return {draft:this.draft,images:this.images,files:[...this.files],version:draftVersion};},
-    setFiles(files:{path:string;name:string;preview?:string}[]){this.files=files;this.images=files.flatMap(f=>f.preview?[f.preview]:[]);this.edit(this.draft);},
+    setFiles(files:DraftFile[]){this.files=files;this.images=files.flatMap(f=>f.preview?[f.preview]:[]);this.edit(this.draft);},
     consume(version:number,withImages=false){
       if(version!==draftVersion)return;
       if(withImages){this.images=[];this.files=[];}
@@ -227,7 +228,8 @@ function createChannel(id:string) {
       const submitted=this.submission();
       const images = resume?[]:submitted.images;
       const message=prompt;
-      const attachments=resume?[]:submitted.files.map(f=>f.path);
+      const files=resume?[]:submitted.files;
+      const attachments:string[]=[];
       const progress=createRunProgress();
       progress.phase='connecting';
       const run:Run = {prompt:message,images,attachmentNames:resume?[]:submitted.files.map(f=>f.name),text:'',reasoning:'',progress,startedAt:performance.now()};
@@ -243,7 +245,20 @@ function createChannel(id:string) {
       notice = '';
       publish();
       let receivedHeaders=false;
+      let sendingChat=false;
       try {
+        for(const file of files){
+          if(!file.source)continue;
+          const data=await new Promise<string>((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(String(reader.result).split(',')[1]!);
+            reader.onerror=()=>reject(Error(t('feedback.fileRead')));
+            reader.readAsDataURL(file.source!);
+          });
+          const result=await mutate<{id:string}>('/api/uploads','POST',{sessionId:id,name:file.name,data});
+          attachments.push(result.id);
+        }
+        sendingChat=true;
         const response = await fetch('/api/chat',{method:'POST',headers:headers(),body:JSON.stringify({sessionId:id,message,images,attachments})});
         receivedHeaders=true;
         if (!response.ok) {
@@ -262,10 +277,10 @@ function createChannel(id:string) {
           if (!frame) frame = requestAnimationFrame(publish);
         });
         notice = run.notice ?? '';
-      } catch {
-        // A failed connection is ambiguous: retain input but never replay the POST.
+      } catch (error) {
+        // A failed chat connection is ambiguous: retain input but never replay the POST.
         if(!receivedHeaders)restore();
-        notice = run.notice ?? t('reader.lost');
+        notice = sendingChat ? run.notice ?? t('reader.lost') : (error as Error).message;
       } finally {
         live = undefined;
         runChanged(id);

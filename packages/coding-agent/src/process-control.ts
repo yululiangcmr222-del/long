@@ -12,10 +12,15 @@ export function watchProcessClose(child: ChildProcess, onUnconfirmed: () => void
       onUnconfirmed();
     }, 5000);
   };
+  // exit means the process ended; close is the stronger signal that stdio has
+  // also drained. Keep exit as the fallback for descendants holding pipes.
   child.once('exit', arm);
   return {
     arm,
-    dispose() { clearTimeout(timer); child.removeListener('exit', arm); },
+    dispose() {
+      clearTimeout(timer);
+      child.removeListener('exit', arm);
+    },
   };
 }
 

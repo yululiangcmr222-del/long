@@ -10,7 +10,10 @@ import { getLocale, onLocaleChange, t } from '../../../examples/web/i18n.js';
 import {AssistantHead,CopyBody,ToolTrace,ToolSummary,FileChanges} from './MessageControls';
 import {Photo,ToolBody} from './Media';
 import { applyEvent, useChannel, type Run, type Channel } from './runs';
-import { api, mutate, type Snapshot } from './api';
+import { api, type Snapshot } from './api';
+import type { DraftFile } from './runs';
+
+let nextDraftFile = 0;
 import { bindFileMentions } from '../../../examples/web/file-mentions.js';
 import { TextWindow } from './TextWindow';
 import {stablePrefix} from './blocks';
@@ -203,17 +206,9 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
       for(const file of files){
         const image = /^image\/(png|jpeg|webp|gif)$/.test(file.type);
         if(!file.size || file.size>20*1024*1024) throw Error(t(image?'reader.imageSourceSize':'feedback.fileSize'));
-        const url = await new Promise<string>((resolve,reject)=>{
-          const reader = new FileReader();
-          reader.onload=()=>resolve(String(reader.result));
-          reader.onerror=()=>reject(Error(t('feedback.fileRead')));
-          reader.readAsDataURL(file);
-        });
         checkDraft();
         if(channel.busy()) break;
-        const result=await mutate<{path:string}>('/api/uploads','POST',{workspaceId,name:file.name,data:url.split(',')[1]});
-        checkDraft();
-        const asset={path:result.path,name:file.name};
+        const asset:DraftFile={key:String(++nextDraftFile),name:file.name,source:file};
         channel.setFiles([...channel.files,asset]);
         version=channel.submission().version;
         if(image) {
@@ -223,7 +218,7 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
             checkDraft();continue;
           }
           checkDraft();
-          channel.setFiles(channel.files.map(f=>f===asset?{...f,preview:prepared.url}:f));
+          channel.setFiles(channel.files.map(f=>f===asset?{key:f.key,name:f.name,preview:prepared.url}:f));
           version=channel.submission().version;
         }
       }
@@ -263,7 +258,7 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
     {before}
     {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} focus={()=>input.current?.focus()}/>}
     {error && <p role="alert">{error}</p>}
-    <div className="image-previews">{files.map((file,i)=><div className="attachment-tile" key={file.path} title={file.name}>{file.preview?<Photo src={file.preview} size={64}/>:<span>{file.name}</span>}<button type="button" className="attachment-remove" onClick={()=>channel.setFiles(files.filter((_,j)=>i!==j))} title={t('feedback.removeImage')} aria-label={t('feedback.removeImage')}>×</button></div>)}</div>
+    <div className="image-previews">{files.map((file,i)=><div className="attachment-tile" key={file.key} title={file.name}>{file.preview?<Photo src={file.preview} size={64}/>:<span>{file.name}</span>}<button type="button" className="attachment-remove" onClick={()=>channel.setFiles(files.filter((_,j)=>i!==j))} title={t('feedback.removeImage')} aria-label={t('feedback.removeImage')}>×</button></div>)}</div>
 
     {notice && <p role="alert">{notice}</p>}
     {snapshot.blockedRun && <Recovery key={snapshot.blockedRun.runId} channel={channel} snapshot={snapshot}/>}

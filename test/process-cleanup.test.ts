@@ -55,7 +55,9 @@ fs.writeFileSync('pid', String(child.pid)); child.unref(); process.stdout.write(
       assert.equal((result as { outcomeUnknown: boolean }).outcomeUnknown, true);
       assert.equal(tool.outcomeUnknown!(result), true);
       if (kind === 'bash') {
-        const shell = result as { warning: string; outputFile: string };
+        const shell = result as { warning: string; outputFile: string; cleanupTimedOut?: boolean; durationMs: number };
+        assert.equal(shell.cleanupTimedOut, true);
+        assert.ok(shell.durationMs >= 0);
         assert.match(shell.warning, /cleanup could not be confirmed/);
         assert.match(shell.warning, /head\/tail preview/);
         assert.match(await readFile(shell.outputFile, 'utf8'), /partial-output/);

@@ -790,11 +790,17 @@ export class SessionStore {
     return record;
   }
 
+  attachmentDirectory(id: string): string {
+    if (!SESSION_ID.test(id)) throw localizedError('server.invalidSessionId');
+    return join(this.directory, id);
+  }
+
   async delete(id: string): Promise<boolean> {
     if (!SESSION_ID.test(id)) return false;
     await rm(join(this.directory, `${id}.json`), { force: true });
     await rm(join(this.directory,`${id}.ranges`),{force:true}).catch(()=>{});
     this.invalidateSummary(id);
+    await rm(this.attachmentDirectory(id), { force: true, recursive: true });
     return true;
   }
 

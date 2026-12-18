@@ -154,6 +154,7 @@ async function browseFolder(path) {
 }
 
 let pendingImages = [];
+let pendingFiles = [];
 let readingImages = false;
 let attachmentGeneration = 0;
 
@@ -757,7 +758,7 @@ async function observeRunningSession(sessionId, initialData = null) {
         if (!previewView) {
           renderHistory(data.messages ?? [], data.runs ?? [], data.session.model ?? state.defaultModel);
           hideEmpty();
-          appendUserMessage(preview.input.content, preview.input.images);
+          appendUserMessage(preview.input.displayContent ?? preview.input.content, preview.input.images, preview.input.attachmentNames);
           previewView = createAssistantView(data.session.model ?? state.defaultModel);
           previewView.progress = createRunProgress(false);
           startElapsed(previewView);
@@ -1309,7 +1310,7 @@ function bindEvents() {
   });
   dom.input.addEventListener('input', () => {
     resizeInput();
-    dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+    dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length && !(typeof pendingFiles !== 'undefined' && pendingFiles.length));
   });
 
   dom.stop.addEventListener('click', () => {
@@ -1398,7 +1399,7 @@ function setBusy(busy) {
     renderSteeringQueue();
   }
   renderImagePreviews();
-  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length && !(typeof pendingFiles !== 'undefined' && pendingFiles.length));
   updateSendLabel(dom.send, t, busy);
   document.querySelector('.main').classList.toggle('is-busy', busy);
   for (const control of [dom.workspaceToggle, dom.modelSelect, dom.thinkingSelect, document.getElementById('model-settings-open')]) control.disabled = busy;
@@ -1429,6 +1430,7 @@ function showStatus(text, isError) {
 function clearAttachments() {
   attachmentGeneration++;
   pendingImages = [];
+  pendingFiles = [];
   renderImagePreviews();
 }
 
@@ -1448,7 +1450,7 @@ function renderImagePreviews() {
   const workspace = state.workspaces.find(w => w.id === state.workspaceId);
   notice.hidden = !dom.input.readOnly;
   bindTranslatedText(notice, workspaceHistoryMessage(state.sessionId && state.unresolvedSessionId === state.sessionId ? {unavailableReason:'unregistered'} : workspace));
-  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length && !(typeof pendingFiles !== 'undefined' && pendingFiles.length));
   document.getElementById('attach-image').disabled = dom.input.readOnly || state.busy || readingImages || pendingImages.length >= 4;
   pendingImages.forEach((url, index) => {
     const tile = document.createElement('div');
@@ -1472,37 +1474,31 @@ function renderImagePreviews() {
     button.onclick = () => { if (!state.busy && !readingImages) { pendingImages.splice(index, 1); renderImagePreviews(); } };
     container.append(tile);
   });
-  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length);
+  const draftFileCount = typeof pendingFiles === 'undefined' ? 0 : pendingFiles.length;
+  dom.send.disabled = dom.input.readOnly || state.loadingSession || readingImages || (!dom.input.value.trim() && !pendingImages.length && !draftFileCount);
 }
 
 async function addFiles(files) {
   if (dom.input.readOnly || state.busy || readingImages || !state.workspaceId) return;
-  if (files.length > 4) { showStatus(() => t('feedback.fileCount'), true); return; }
-  const generation = attachmentGeneration;
-  const workspaceId = state.workspaceId;
-  for (const file of files) {
-    if (generation !== attachmentGeneration || state.workspaceId !== workspaceId) break;
-    if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { await addImages([file]); continue; }
-    readingImages = true;
-    renderImagePreviews();
-    try {
-      if (!file.size || file.size > 20 * 1024 * 1024) throw apiError({ errorKey: 'feedback.fileSize' });
-      showStatus(() => t('feedback.uploading', { name: file.name }));
-      const data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(',')[1]);
-        reader.onerror = () => reject(new Error(t('feedback.fileRead')));
-        reader.readAsDataURL(file);
-      });
-      const uploaded = await api('/api/uploads', { method: 'POST', body: JSON.stringify({ workspaceId, name: file.name, data }) });
-      if (generation === attachmentGeneration && state.workspaceId === workspaceId) {
-        dom.input.value += `${dom.input.value ? '\n' : ''}${t('feedback.attachment', { path: uploaded.path })}`;
-        dom.input.dispatchEvent(new Event('input'));
-        showStatus(() => t('feedback.uploaded', { name: file.name }));
-      }
-    } catch (error) { showStatus(() => errorMessage(error), true); }
-    finally { readingImages = false; renderImagePreviews(); }
+  const draftFileCount = typeof pendingFiles === 'undefined' ? 0 : pendingFiles.length;
+  if (files.length + draftFileCount + pendingImages.length > 4) {
+    showStatus(() => t('feedback.fileCount'), true);
+    return;
   }
+  const generation = attachmentGeneration;
+  for (const file of files) {
+    if (generation !== attachmentGeneration) break;
+    if (!file.size || file.size > 20 * 1024 * 1024) {
+      showStatus(() => t('feedback.fileSize'), true);
+      continue;
+    }
+    if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+      await addImages([file]);
+    } else {
+      if (typeof pendingFiles !== 'undefined') pendingFiles.push(file);
+    }
+  }
+  renderImagePreviews();
 }
 
 async function addImages(files) {
@@ -1605,14 +1601,16 @@ async function compactSession(command) {
 }
 
 async function send(text) {
+  const draftFiles = typeof pendingFiles === 'undefined' ? [] : pendingFiles;
   if (state.loadingSession) return;
   if (state.archived || dom.input.readOnly) return;
   const message = text.trim();
   if (/^\/compact(?:\s|$)/.test(message)) { await compactSession(message); return; }
   if (compactController?.id === state.sessionId && compactController) return;
   if (state.busy) { await sendSteering(message); return; }
-  if ((message === '' && !pendingImages.length) || state.busy || readingImages) return;
+  if ((message === '' && !pendingImages.length && !draftFiles.length) || state.busy || readingImages) return;
   const images = [...pendingImages];
+  const files = [...draftFiles];
   if (state.workspaceId === null) return;
   const request = ++state.sessionRequest;
   const isCurrent = () => request === state.sessionRequest;
@@ -1621,9 +1619,10 @@ async function send(text) {
 
   setBusy(true);
   hideEmpty();
-  const userMessage = appendUserMessage(message, images);
+  const userMessage = appendUserMessage(message, images, files.map(file => file.name));
   chatScroll?.beginTurn(userMessage);
   pendingImages = [];
+  pendingFiles = [];
   renderImagePreviews();
   dom.input.value = '';
   resizeInput();
@@ -1639,6 +1638,7 @@ async function send(text) {
       finalizeView(view);
       dom.input.value = message;
       pendingImages = images;
+      pendingFiles = files;
       renderImagePreviews();
       resizeInput();
       state.creatingSession = false;
@@ -1663,7 +1663,18 @@ async function send(text) {
   let rejected = false;
 
   try {
-    for await (const event of streamChat(message, state.controller.signal, images, sessionId)) {
+    const attachments = [];
+    for (const file of files) {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = () => reject(new Error(t('feedback.fileRead')));
+        reader.readAsDataURL(file);
+      });
+      const uploaded = await api('/api/uploads', { method: 'POST', body: JSON.stringify({ sessionId, name: file.name, data }), signal: state.controller.signal });
+      attachments.push(uploaded.id);
+    }
+    for await (const event of streamChat(message, state.controller.signal, images, sessionId, attachments)) {
       if (!isCurrent()) break;
       if (event.type === 'run-start') accepted = true;
       handleEvent(event, view);
@@ -1686,6 +1697,7 @@ async function send(text) {
     if (!view.aborted && (rejected || (!accepted && !receivedDone))) {
       dom.input.value = message;
       pendingImages = images;
+      pendingFiles = files;
       resizeInput();
       renderImagePreviews();
     }
@@ -1739,11 +1751,11 @@ async function refreshSessions() {
   }
 }
 
-async function* streamChat(message, signal, images, sessionId) {
+async function* streamChat(message, signal, images, sessionId, attachments = []) {
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-long-locale': getLocale() },
-    body: JSON.stringify({ sessionId, message, images }),
+    body: JSON.stringify({ sessionId, message, images, attachments }),
     signal,
   });
 
@@ -1851,7 +1863,7 @@ function messageCopyButton(getText) {
   return button;
 }
 
-function appendUserMessage(text, images = []) {
+function appendUserMessage(text, images = [], attachmentNames = []) {
   const article = document.createElement('article');
   article.className = 'msg user';
   const bubble = document.createElement('div');
@@ -1869,6 +1881,12 @@ function appendUserMessage(text, images = []) {
     button.setAttribute('aria-label', t('feedback.enlarge'));
     button.append(image);
     bubble.append(button);
+  }
+  for (const name of Array.isArray(attachmentNames) ? attachmentNames : []) {
+    const label = document.createElement('div');
+    label.className = 'message-attachment';
+    label.textContent = `${t('feedback.attachment')}: ${name}`;
+    bubble.append(label);
   }
   article.append(bubble);
   if (text.trim()) article.append(messageCopyButton(() => text));
@@ -2014,7 +2032,7 @@ function renderHistory(messages, runs = [], model = '', preserveScroll = false) 
     if (message.role === 'user' && message.internal) continue;
     if (message.role === 'user') {
       finishHistoryView();
-      appendUserMessage(message.content, message.images);
+      appendUserMessage(message.displayContent ?? message.content, message.images, message.attachmentNames);
       const failedRun = runByIndex.get(index);
       if (failedRun) {
         view = createAssistantView(failedRun.model ?? model);

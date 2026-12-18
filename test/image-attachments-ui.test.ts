@@ -24,7 +24,7 @@ function setup() {
       readAsDataURL() { readers.push(this); }
     },
   });
-  vm.runInContext('let pendingImages = []; let readingImages = false; let attachmentGeneration = 0;\n' +
+  vm.runInContext('let pendingImages = []; let pendingFiles = []; let readingImages = false; let attachmentGeneration = 0;\n' +
     source.slice(source.indexOf('function clearAttachments()'), source.indexOf('async function send(text)')), context);
   return { context, readers, elements, run: (code: string) => vm.runInContext(code, context) };
 }

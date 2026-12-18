@@ -42,6 +42,8 @@ export interface UserMessage {
   /** User-authored text before application-supplied attachment references. */
   displayContent?: string;
   attachmentNames?: string[];
+  /** Uploaded files owned by this session; never host filesystem paths. */
+  attachments?: { id: string; name: string; size: number }[];
   steering?: {id:string;applied:boolean};
   /** Image URLs or base64 data URLs for vision-capable models. */
   images?: string[];

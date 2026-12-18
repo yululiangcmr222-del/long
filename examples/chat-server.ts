@@ -21,7 +21,7 @@ import { loadProjectInstructions } from './project-instructions.ts';
 import { loadSkills, skillTool } from './skills.ts';
 import { connectMcp } from './mcp.ts';
 import { SkillManager, searchSkills } from './skill-manager.ts';
-import { saveUpload } from './file-upload.ts';
+import { ATTACHMENT_ID, readAttachmentText, saveUploadMetadata, sessionAttachment, type SessionAttachment } from './file-upload.ts';
 import { generateSessionTitle } from './session-title.ts';
 import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, compactionOverview, contextLimits, limitTrailingTools, projectContext } from './context-compaction.ts';
@@ -400,7 +400,20 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
   };
 
-  const agentFor = (session: SessionRecord, workspace: WorkspaceInfo, projectContext: string): Agent => {
+  const agentFor = (session: SessionRecord, workspace: WorkspaceInfo, projectContext: string, files: SessionAttachment[]): Agent => {
+    const tools = toolsFor(workspace);
+    if (files.length || session.messages.some(m => m.role === 'user' && m.attachments?.length)) {
+      tools.unshift({
+        name: 'read_attachment',
+        description: 'Read a UTF-8 text attachment from this conversation by attachment ID. Continue with nextOffset (byte offset) when present. Not for workspace paths or binary files.',
+        parameters: { type: 'object', properties: { id: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } }, required: ['id'], additionalProperties: false },
+        execute: (args, context) => {
+          const id = String(args.id);
+          if (!context.messages.some(m => m.role === 'user' && m.attachments?.some(file => file.id === id))) throw localizedError('server.attachmentMissing');
+          return readAttachmentText(store.attachmentDirectory(session.id), id, Number(args.offset ?? 0), Number(args.limit ?? 8192));
+        },
+      });
+    }
     // Reconstruct from committed history at every run boundary so project
     // instructions refresh without appending duplicate system messages.
 
@@ -431,7 +444,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }),
       model: selected?.model.id ?? session.model ?? model,
       ...(selected ? { extra: modelExtra(selected.model, session.thinking), ...(selected.model.temperature !== undefined ? { temperature: selected.model.temperature } : {}) } : {}),
-      tools: toolsFor(workspace),
+      tools,
       maxSteps,
       summarizeAtLimit: true,
       // Shell commands own their optional deadline; do not interrupt long tests with an outer watchdog.
@@ -900,13 +913,16 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
 
     if (path === '/api/uploads' && request.method === 'POST') {
       const body = await readJsonBody(request, 29_000_000);
-      const workspace = registry.get(typeof body?.['workspaceId'] === 'string' ? body['workspaceId'] : '');
-      if (!workspace) { sendError(response, 400, localizedError('server.invalidWorkspace')); return; }
-      try {
-        if (!await registry.available(workspace.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
-        const file = await saveUpload(workspace.path, body?.['name'], body?.['data']);
-        sendJson(response, 201, { path: file });
-      } catch (error) { sendError(response, 400, error); }
+      const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
+      await withSessionWrite(id, async () => {
+        try {
+          const session = await store.get(id);
+          if (!session) { sendError(response, 404, localizedError('server.sessionNotFound')); return; }
+          if (session.archivedAt) { sendError(response, 409, localizedError('server.archived')); return; }
+          const file = await saveUploadMetadata(store.attachmentDirectory(id), body?.['name'], body?.['data']);
+          sendJson(response, 201, { id: file.id, name: file.name, size: file.size } as Record<string, unknown>);
+        } catch (error) { sendError(response, 400, error); }
+      });
       return;
     }
 
@@ -1331,12 +1347,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const sessionId = typeof body['sessionId'] === 'string' ? body['sessionId'] : '';
     const displayContent = typeof body['message'] === 'string' ? body['message'].trim() : '';
     const attachments = body['attachments'] ?? [];
-    if (!Array.isArray(attachments) || attachments.length > 100 || attachments.some(path => typeof path !== 'string' || path.length > 4096 || /[\r\n\x00]/.test(path))) {
+    if (!Array.isArray(attachments) || attachments.length > 100 || attachments.some(id => typeof id !== 'string' || !ATTACHMENT_ID.test(id))) {
       sendError(response, 400, localizedError('server.fileName')); return;
     }
-    const hasAttachments=attachments.length>0;
-    const attachmentNames=attachments.map(path=>path.split(/[\\/]/).pop() || path);
-    const message = [displayContent,...attachments.map(path=>`Attachment: ${path}`)].filter(Boolean).join('\n');
 
     const images = body['images'] ?? [];
     if (!Array.isArray(images) || images.length > 100 || images.reduce((size,image)=>size+(typeof image==='string'?image.length:0),0)>26_000_000 || images.some((image) =>
@@ -1348,11 +1361,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       sendError(response, 400, localizedError('server.imagesLimit'));
       return;
     }
-    if (message === '' && images.length === 0) {
+    if (displayContent === '' && images.length === 0 && attachments.length === 0) {
       sendError(response, 400, localizedError('server.messageRequired'));
       return;
     }
-    if (message.length > maxMessageChars) {
+    if (displayContent.length > maxMessageChars) {
       sendError(response, 413, localizedError('server.messageLength', { count: maxMessageChars }));
       return;
     }
@@ -1389,12 +1402,18 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       const execution = executionWorkspace(session);
       if (!execution || execution.path !== workspace.path || !await registry.available(execution.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
+      const files: SessionAttachment[] = [];
+      for (const id of new Set(attachments as string[])) {
+        const file = await sessionAttachment(store.attachmentDirectory(sessionId), id);
+        if (!file) { sendError(response, 400, localizedError('server.attachmentMissing')); return; }
+        files.push({ id: file.id, name: file.name, size: file.size });
+      }
       const key = await executionKey(session);
       // No await between the shared-location check and startRun claiming it.
       const conflict = startConflict(session, key);
       if (conflict) { sendJson(response, 409, conflict); return; }
       if (body['cancelOnDisconnect'] === true && response.destroyed) return;
-      const running=startRun(session, workspace, images, key);
+      const running=startRun(session, workspace, images, key, files);
       if(stamp)runBases.set(sessionId,{stamp,runId:running.handle.runId});
       return running;
     });
@@ -1422,14 +1441,16 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       if (!response.writableEnded && !response.destroyed) response.end();
     }
 
-    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[], key: string | undefined) {
-    const agent = agentFor(session, workspace, projectContext);
+    function startRun(session: SessionRecord, workspace: WorkspaceInfo, images: string[], key: string | undefined, files: SessionAttachment[]) {
+    const agent = agentFor(session, workspace, projectContext, files);
+    const message = [displayContent, ...files.map(file => `Attachment for read_attachment: ${JSON.stringify(file)}`)].filter(Boolean).join('\n');
+    const input = { role: 'user' as const, content: message, ...(files.length ? { displayContent, attachmentNames: files.map(file => file.name), attachments: files } : {}), ...(images.length ? { images } : {}) };
     const modelUsed = session.model ?? model;
     const startedAt = Date.now();
     const baseCount = session.messages.length;
     let snapshotPrepared = false;
     const handle = activeSessions.start({
-      sessionId, agent, input: { role: 'user', content: message, ...(hasAttachments ? {displayContent,attachmentNames} : {}), ...(images.length ? {images} : {}) },
+      sessionId, agent, input,
       persist: async (result) => {
         const messages = result?.messages ?? [...agent.history];
         if (!snapshotPrepared) {
@@ -1470,7 +1491,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const releaseWorkspace = () => { if (!activeSessions.getBlocked(session.id)) { runWorkspaces.delete(session.id); runExecutionPaths.delete(session.id); } };
     void handle.completion.then(releaseWorkspace, releaseWorkspace);
 
-    const preview = { baseCount, startedAt, input: { role: 'user' as const, content: message, ...(hasAttachments ? {displayContent,attachmentNames} : {}), ...(images.length ? { images } : {}) }, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
+    const preview = { baseCount, startedAt, input, events: [] as Record<string, unknown>[], bytes: 0, truncated: false };
     liveViews.set(sessionId, preview);
     // shortcut: retain up to 4 MiB per active run; use a journal for larger replay.
     const stopPreview = handle.subscribe((event) => {

@@ -79,6 +79,10 @@ export interface ShellResult {
   stderrTruncated: boolean;
   timedOut: boolean;
   aborted?: boolean;
+  durationMs: number;
+  terminationRequested?: boolean;
+  cleanupConfirmed?: boolean;
+  cleanupTimedOut?: boolean;
   outcomeUnknown?: boolean;
   outputFile?: string;
   outputFileTruncated?: boolean;
@@ -570,7 +574,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
-        promptGuidelines: ['用 bash 列目录、搜索、执行 git、构建、测试和脚本。搜索先限定目录、文件类型和结果上限；所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。命令超时或输出截断时先检查已有结果和副作用，再决定是否重试。'],
+        promptGuidelines: ['用 bash 列目录、搜索、执行 git、构建、测试和脚本。搜索先限定目录、文件类型和结果上限；日志优先限定到 ./log 或明确日志目录，不要默认使用 grep -R ... . 扫描整个工作区；优先使用 rg 并排除 node_modules、.git 和临时目录。所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。命令超时或输出截断时先检查已有结果和副作用，再决定是否重试。'],
         outcomeUnknown: (value) => (value as ShellResult).outcomeUnknown === true,
         renderForModel: (value) => {
           const result = value as ShellResult;
@@ -850,21 +854,31 @@ export function runShell(
     let stderr = '';
     let stdoutTruncated = false;
     let stderrTruncated = false;
+    const startedAt = Date.now();
     let timedOut = false;
     let settled = false;
     let aborted = false;
-    const closing = watchProcessClose(child, () => finish(child.exitCode, {
-      outcomeUnknown: true,
-      warning: 'Process cleanup could not be confirmed within 5000ms; output is incomplete and background work may remain. Inspect processes and side effects before continuing.',
-    }));
-    const onAbort = () => { aborted = true; killProcessTree(child.pid); closing.arm(); };
+    let terminationRequested = false;
+    let cleanupTimedOut = false;
+    const closing = watchProcessClose(child, () => {
+      cleanupTimedOut = true;
+      finish(child.exitCode, {
+        outcomeUnknown: true,
+        warning: 'Process cleanup could not be confirmed within 5000ms; output is incomplete and background work may remain. Inspect processes and side effects before continuing.',
+      });
+    });
+    const requestTermination = () => {
+      terminationRequested = true;
+      killProcessTree(child.pid);
+      closing.arm();
+    };
+    const onAbort = () => { aborted = true; requestTermination(); };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
 
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
       timedOut = true;
-      killProcessTree(child.pid);
-      closing.arm();
+      requestTermination();
     }, options.timeoutMs);
 
     function finish(exitCode: number | null, extra?: Record<string, unknown>): void {
@@ -908,6 +922,10 @@ export function runShell(
         stderrTruncated,
         timedOut,
         aborted,
+        durationMs: Date.now() - startedAt,
+        ...(terminationRequested ? { terminationRequested } : {}),
+        ...(terminationRequested && !cleanupTimedOut ? { cleanupConfirmed: true } : {}),
+        ...(cleanupTimedOut ? { cleanupTimedOut } : {}),
         ...(timedOut || aborted ? { outcomeUnknown: true } : {}),
         ...extra,
         ...(warning ? { warning } : {}),

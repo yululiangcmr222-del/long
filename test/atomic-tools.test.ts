@@ -235,10 +235,12 @@ describe('shell', () => {
       stdout: string;
       stderr: string;
       timedOut: boolean;
+      durationMs: number;
     };
     assert.equal(payload.exitCode, 0);
     assert.match(payload.stdout, /hello from shell/);
     assert.equal(payload.timedOut, false);
+    assert.ok(payload.durationMs >= 0);
   });
 
   test('returns non-zero exit codes as data, not tool failure', async () => {
@@ -256,8 +258,18 @@ describe('shell', () => {
     );
     assert.equal(result.isError, true);
     assert.equal(result.outcomeUnknown, true);
-    const payload = JSON.parse(result.content) as { timedOut: boolean; stdout: string };
+    const payload = JSON.parse(result.content) as {
+      timedOut: boolean;
+      stdout: string;
+      durationMs: number;
+      terminationRequested: boolean;
+      cleanupConfirmed?: boolean;
+      cleanupTimedOut?: boolean;
+    };
     assert.equal(payload.timedOut, true);
+    assert.equal(payload.terminationRequested, true);
+    assert.ok(payload.durationMs >= 400);
+    assert.equal(payload.cleanupTimedOut, undefined);
     assert.doesNotMatch(payload.stdout, /late/);
     // Cleanup has its own 5s deadline; the assertion must allow that documented grace period.
     assert.ok(Date.now() - started < 10000, 'timeout plus bounded cleanup must finish before the 30s command');
