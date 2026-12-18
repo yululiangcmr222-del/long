@@ -14,8 +14,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npm --prefix desktop ci
-      - run: npm --prefix desktop run package -- --publish never
+      - run: npm --prefix apps/desktop ci
+      - run: npm --prefix apps/desktop run package -- --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: Long-${{ matrix.os }}

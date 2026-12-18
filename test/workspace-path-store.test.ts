@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,rm,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {WorkspacePathStore} from '../examples/workspace-path-store.ts';
-import {withRequestLocale} from '../examples/server-locale.ts';
+import {WorkspacePathStore} from '../packages/host/src/workspace-path-store.ts';
+import {withRequestLocale} from '../packages/host/src/server-locale.ts';
 
 
 test('migration backs up exact index and resolves legacy cwd separately from project root',async()=>{
@@ -55,7 +55,7 @@ test('session cwd persists across reads and resolves independently from legacy a
  const dir=await mkdtemp(join(tmpdir(),'session-cwd-'));try{
  const root=join(dir,'root'),checkout=join(dir,'checkout');await mkdir(root);await mkdir(checkout);
  const store=new WorkspacePathStore(dir);await store.load();const project=await store.register(root);await store.register(checkout,root);
- const {SessionStore,toMeta}=await import('../examples/chat-store.ts');const sessions=new SessionStore(dir);
+ const {SessionStore,toMeta}=await import('../packages/host/src/chat-store.ts');const sessions=new SessionStore(dir);
  const session=await sessions.create(project.id);Object.assign(session,{cwd:checkout});await sessions.save(session);
  const restored=await sessions.get(session.id);assert.equal((restored as any)?.cwd,checkout);assert.equal((toMeta(restored!) as any).cwd,checkout);
  assert.equal((await store.resolveSession(restored!))?.cwd,checkout);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLocale } from '../examples/web/i18n.js';
-import { apiError, errorMessage, resolveErrorOptions } from '../examples/web/error-locale.js';
+import { createLocale } from '@long/shared/i18n';
+import { apiError, errorMessage, resolveErrorOptions } from '@long/shared/error-locale';
 
 test('structured API errors retranslate while external details stay verbatim', () => {
   const locale = createLocale();

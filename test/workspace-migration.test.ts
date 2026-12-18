@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {WorkspaceRegistry,workspaceId} from '../examples/chat-store.ts';
+import {WorkspaceRegistry,workspaceId} from '../packages/host/src/chat-store.ts';
 
 test('v0 active Git roots migrate once with original IDs and exact backup; retired records stay retired',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'long-migrate-'));

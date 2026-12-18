@@ -6,12 +6,12 @@ import {replyGroups} from './tool-groups';
 import {pendingTools,toolFoldKeys} from './tool-batch';
 import { Photo, ToolBody } from './Media';
 import type { ToolCall } from './stream';
-import {createConversationOutline} from '../../../examples/web/conversation-outline.js';
-import {AssistantHead,CopyBody,RunUsage,ToolTrace,ToolSummary,FileChanges} from './MessageControls';
+import {createConversationOutline} from './shared/conversation-outline.js';
+import {AssistantHead,CopyBody,RunUsage,ToolTrace,ToolSummary,FileChanges,RunError} from './MessageControls';
 import { Overview,useBudget } from './Overview';
-import { startScrollDiagnostics } from '../../../examples/web/scroll-diagnostics.js';
-import { renderMarkdown } from '../../../examples/web/markdown.js';
-import { getLocale, t } from '../../../examples/web/i18n.js';
+import { startScrollDiagnostics } from './shared/scroll-diagnostics.js';
+import { renderMarkdown } from './shared/markdown.js';
+import { getLocale, t } from '@long/shared/i18n';
 import { api, loadSession, recentPageStats, type Info, type Session, type Snapshot } from './api';
 import { Composer, Live } from './Live';
 import { useChannel, type Channel } from './runs';
@@ -84,7 +84,7 @@ const Page = memo(function Page({data, expanded}: {data:Snapshot;expanded:Set<st
         {content}{m.attachmentNames?.map((name,i)=><div key={`file-${i}`}>{name}</div>)}{m.imageSlots?.map(slot=><Photo key={`slot-${slot}`} src={{session:data.session.id,page:data.page,revision:data.historyRevision,index,slot,identity:m.imageIdentities?.[slot]}}/>)}
         {m.images?.map((url,i)=> typeof url==='string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(url) && <Photo key={i} src={url}/>)}
       </div><CopyBody text={content}/></article>}
-        {run&&<article className="msg assistant"><AssistantHead run={run}/>{run.error&&<p role="alert">{run.error}</p>}<RunUsage run={run}/></article>}
+        {run&&<article className="msg assistant"><AssistantHead run={run}/>{run.error&&<RunError message={run.error}/>}<RunUsage run={run}/></article>}
         </Fragment>;
       }
       const texts:string[]=[], thoughts:string[]=[];
@@ -114,7 +114,7 @@ const Page = memo(function Page({data, expanded}: {data:Snapshot;expanded:Set<st
         </ToolTrace>}
         {content && <Markdown text={content} locale={getLocale()}/>}
         {!!tools.length&&<FileChanges tools={tools}/>}
-        {run?.error&&<p role="alert">{run.error}</p>}
+        {run?.error&&!tools.some(item=>item.result?.isError)&&<RunError message={run.error}/>}
         {(content||run)&&<div className="message-footer">{run&&<RunUsage run={run}/>}<CopyBody text={content}/></div>}
       </article>;
     })}
@@ -217,7 +217,7 @@ function Search({snapshot,jump,scroller,pages,close}:{close:()=>void;snapshot:Sn
   </div>;
 }
 
-export function History({snapshot,channel,change,info}: {snapshot:Snapshot;channel:Channel;info?:Info;change:(id:string,patch:(Partial<Session>&{archived?:boolean})|null)=>void}) {
+export function History({snapshot,channel,change,info,openSession}: {snapshot:Snapshot;channel:Channel;info?:Info;openSession:(id:string)=>void;change:(id:string,patch:(Partial<Session>&{archived?:boolean})|null)=>void}) {
   const [overview,setOverview]=useState(false);
   const budget=useBudget(snapshot,overview,info);
   const [search,setSearch] = useState(false);
@@ -440,7 +440,7 @@ export function History({snapshot,channel,change,info}: {snapshot:Snapshot;chann
     </div>
     {(newer||paused) && <div className="jump-wrap"><button id="jump-bottom" className="button ghost" onClick={latest}>{t('reader.latest')}</button></div>}
     {session.archivedAt && <button className="button ghost" data-reader-archive disabled={!!activeRun||busy} onClick={()=>change(session.id,{archived:false})}>{t('settings.resumeChat')}</button>}
-    <Composer channel={channel} snapshot={snapshot} latest={latest} options={info && <>
+    <Composer channel={channel} snapshot={snapshot} latest={latest} openSession={openSession} options={info && <>
       <ModelPicker disabled={busy||!!activeRun} info={info} model={session.model} choose={model=>change(session.id,{model})}/>
       <select disabled={busy||!!activeRun} className="model-select" aria-label={t('settings.effort')} title={t('settings.effortHelp')} value={session.thinking ?? 'default'} onChange={e=>change(session.id,{thinking:e.target.value})}>
         {['default','low','medium','high'].map(v=><option key={v} value={v}>{v[0]!.toUpperCase()+v.slice(1)}</option>)}

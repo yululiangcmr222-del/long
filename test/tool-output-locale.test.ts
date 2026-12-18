@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLocale } from '../examples/web/i18n.js';
-import { shellCardContent, codeCardContent } from '../examples/web/shell-card.js';
+import { createLocale } from '@long/shared/i18n';
+import { shellCardContent, codeCardContent } from '@long/shared/shell-card';
 
 test('only runner-owned warning and gap change language, even when output looks like a diagnostic', () => {
   const locale = createLocale();

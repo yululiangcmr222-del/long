@@ -45,6 +45,18 @@
 .reader-footer form { display:flex; align-items:center; gap:10px; padding:10px; border:1px solid var(--border); border-radius:var(--radius); }
 .reader-footer textarea { flex:1; min-width:0; resize:vertical; max-height:20vh; background:var(--surface); color:inherit; font:inherit; border:0; }
 .reader-footer [role=alert] { color:var(--danger); max-height:12vh; overflow:auto; }
+.reader-recovery { margin:0 0 8px; padding:8px 12px; border-left:3px solid color-mix(in srgb,var(--danger) 50%,var(--border)); border-radius:6px; background:color-mix(in srgb,var(--danger) 5%,var(--surface)); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+.reader-recovery-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; }
+.reader .reader-recovery p, .reader .reader-recovery [role=alert] { margin:0; padding:0; max-height:none; overflow:visible; }
+.reader .reader-recovery-row [role=alert] { color:inherit; }
+.reader .reader-recovery .button { padding:4px 8px; white-space:normal; }
+.reader .reader-recovery details.reader-recovery-details { margin-top:4px; padding:0; border:0; background:none; color:var(--muted); }
+.reader .reader-recovery-details p, .reader .reader-recovery .reader-recovery-error { max-height:16vh; overflow:auto; }
+.reader .msg .run-error { align-self:flex-start; width:max-content; max-width:100%; margin:4px 0 2px; padding:0; border:0; background:none; color:var(--muted); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+.reader .msg .run-error summary { cursor:pointer; list-style:disclosure-closed; }
+.reader .msg .run-error[open] summary { list-style:disclosure-open; color:var(--danger); }
+.reader .msg .run-error-detail { max-width:760px; margin:5px 0 4px; padding:6px 9px; border-left:2px solid color-mix(in srgb,var(--danger) 45%,var(--border)); background:color-mix(in srgb,var(--danger) 5%,var(--surface)); color:var(--danger); white-space:pre-wrap; overflow-wrap:anywhere; max-height:16rem; overflow:auto; }
+.reader .reader-footer .composer-notice { margin:0 0 8px; padding:4px 0; overflow-wrap:anywhere; }
 .reader .reader-edge { display:block; margin:12px auto; }
 .reader .msg, .reader-page > details { width:100%; max-width:var(--max-width); margin:0 auto 24px; }
 .reader .msg.assistant { display:flex; }

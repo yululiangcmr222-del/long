@@ -1,4 +1,4 @@
-import { t } from '../examples/web/i18n.js';
+import { t } from '@long/shared/i18n';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -57,7 +57,7 @@ function setup() {
     setTimeout: (callback: () => void) => { timers.set(++id, callback); return id; },
     clearTimeout: (key: number) => timers.delete(key), requestAnimationFrame: (callback: () => void) => { callback(); return 1; },
   });
-  const source = readFileSync(new URL('../examples/web/conversation-outline.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export function', 'function');
+  const source = readFileSync(new URL('../apps/web/src/shared/conversation-outline.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export function', 'function');
   vm.runInContext(source, context);
   let paused = 0;
   context.createConversationOutline(container, { pause() { paused++; } });

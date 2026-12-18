@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { SkillManager } from '../examples/skill-manager.ts';
-import { skillSettings, loadSkills } from '../examples/skills.ts';
+import { SkillManager } from '../packages/host/src/skill-manager.ts';
+import { skillSettings, loadSkills } from '../packages/host/src/skills.ts';
 test('combined workspace limits reject enable without changing registry; damaged registry remains inspectable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'long-context-'));
   const user = join(root, 'user'), workspace = join(root, 'project'), project = join(workspace, '.long', 'skills');

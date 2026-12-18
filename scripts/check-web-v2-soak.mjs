@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {MockProvider,textTurn} from '@long/ai';
-import {createChatServer} from '../examples/chat-server.ts';
-import {SessionStore} from '../examples/chat-store.ts';
+import {createChatServer} from '../packages/host/src/chat-server.ts';
+import {SessionStore} from '../packages/host/src/chat-store.ts';
 
 const seconds=Number(process.env.LONG_SOAK_SECONDS??120);
 assert.ok(Number.isInteger(seconds)&&seconds>=10&&seconds<=14400);

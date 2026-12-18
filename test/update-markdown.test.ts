@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { syncChildren } from '../examples/web/update-markdown.js';
+import { syncChildren } from '../apps/web/src/shared/update-markdown.js';
 
 class Node {
   parent: Node | undefined;

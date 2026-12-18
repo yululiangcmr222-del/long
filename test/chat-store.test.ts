@@ -5,8 +5,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { SessionStore, WorkspaceRegistry, deriveTitle, toMeta, workspaceId } from '../examples/chat-store.ts';
-import type { RunStats } from '../examples/chat-store.ts';
+import { SessionStore, WorkspaceRegistry, deriveTitle, toMeta, workspaceId } from '../packages/host/src/chat-store.ts';
+import type { RunStats } from '../packages/host/src/chat-store.ts';
 
 let dataDir: string;
 let sandbox: string;

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { initSidebarResize } from '../../../examples/web/sidebar-resize.js';
-import { getLocale, setLocale, onLocaleChange, t } from '../../../examples/web/i18n.js';
+import { initSidebarResize } from './shared/sidebar-resize.js';
+import { getLocale, setLocale, onLocaleChange, t } from '@long/shared/i18n';
 import { api, mutate, latestOnly, loadSession, pollSession, loadSidebar, type Session, type Snapshot, type Workspace, type Info } from './api';
 import { channelFor, useChannel, notifySession, onSessionUpdate } from './runs';
 import { Home } from './Home';
@@ -56,7 +56,7 @@ function SessionMenu({item,change,close,generate,generating,rename}:{rename:()=>
     <button className="button danger" data-reader-delete disabled={disabled} onClick={()=>{if(confirm(t('feedback.deleteChat')))change(item.id,null);close();}}>{t('settings.delete')}</button>
   </dialog>;
 }
-function Detail({id,change,info}:{id:string;change:Change;info?:Info}) {
+function Detail({id,change,info,openSession}:{id:string;change:Change;info?:Info;openSession:(id:string)=>void}) {
   const channel = channelFor(id);
   const revision = useChannel(channel,channel.revision);
   const load = useMemo(() => (signal:AbortSignal) => loadSession(id, signal), [id,revision]);
@@ -91,7 +91,7 @@ function Detail({id,change,info}:{id:string;change:Change;info?:Info}) {
     let timer=setTimeout(poll,1200);
     return () => {disposed=true;clearTimeout(timer);};
   },[channel,value,request,status,load,owner]);
-  return status ?? (value && <History snapshot={value} channel={channel} change={change} info={info}/>);
+  return status ?? (value && <History snapshot={value} channel={channel} change={change} info={info} openSession={openSession}/>);
 }
 
 const Row = memo(function Row({id,title,archived,running,current,select}:{id:string;title:string;archived:boolean;running:boolean;current:boolean;select:(id:string)=>void}) {
@@ -412,13 +412,13 @@ export function App() {
       <div className="sidebar-foot">
         <select id="ui-locale" className="model-select" aria-label={t('language.label')} value={locale} onChange={e=>setLocale(e.target.value==='en'?'en':'zh-CN')}><option value="zh-CN">{t('language.chinese')}</option><option value="en">{t('language.english')}</option></select>
         <button className="button ghost" id="model-settings-open"><svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--bg)"/><circle cx="15" cy="17" r="3" fill="var(--bg)"/></svg>{t('nav.settings')}</button>
-        <span id="runtime-safety" className="runtime-safety" title={t(`runtime.${safety}Hint`)}>{t(`runtime.${safety}`)}</span><a href="/legacy/">{t('reader.back')}</a>
+        <span id="runtime-safety" className="runtime-safety" title={t(`runtime.${safety}Hint`)}>{t(`runtime.${safety}`)}</span>
       </div>
       <div id="sidebar-resize" className="sidebar-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-valuemin={220} aria-label={t('settings.resize')} title={t('settings.resizeHelp')}/>
     </nav>
     {folders && value && <Folders initial={value.workspaces.find(w=>w.id===workspaceId)?.path??''} workspaces={value.workspaces} close={()=>setFolders(false)} added={reload}/>}
     {visible && <button className="reader-scrim" aria-label={t('reader.close')} onClick={()=>showNav(false)}/>}
-    <main className="main">{selected ? <Detail key={selected} id={selected} change={change} info={info}/> : target ?
+    <main className="main">{selected ? <Detail key={selected} id={selected} change={change} info={info} openSession={choose}/> : target ?
       <Home key={target.id} target={target} info={info} workspaces={value!.workspaces} pick={id=>{
         navigation.current++;
         setLastWorkspace(id);

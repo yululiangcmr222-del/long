@@ -1,4 +1,4 @@
-import { pageStarts } from '../../../examples/history-pages.ts';
+import { pageStarts } from '@long/shared/history-pages';
 export { pageStarts };
 
 export interface HistoryMessage {

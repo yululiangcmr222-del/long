@@ -1,4 +1,4 @@
-import { createChatServer } from '../../examples/chat-server.ts';
+import { createChatServer } from '../../packages/host/src/chat-server.ts';
 import { MockProvider, toolCallTurn } from '@long/ai';
 
 const provider = new MockProvider([toolCallTurn([{ name: 'write', arguments: { path: 'effects.txt', content: 'once\n', mode: 'append' } }]), async () => {

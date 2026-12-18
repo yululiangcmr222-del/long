@@ -1,0 +1,29 @@
+{
+  "name": "@long/host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/chat-server.d.ts",
+      "import": "./dist/chat-server.js"
+    },
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@long/shared": "0.1.0",
+    "@long/agent-core": "0.1.0",
+    "@long/agent-runtime": "0.1.0",
+    "@long/coding-agent": "0.1.0",
+    "@long/ai": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.9.1"
+  }
+}

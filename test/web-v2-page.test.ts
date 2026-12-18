@@ -4,8 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockProvider } from '@long/ai';
-import { createChatServer } from '../examples/chat-server.ts';
-import { SessionStore } from '../examples/chat-store.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
+import { SessionStore } from '../packages/host/src/chat-store.ts';
 
 test('an idle detail read spanning a complete run reloads the saved revision',async t=>{
   const dataDir=await mkdtemp(join(tmpdir(),'long-detail-'));

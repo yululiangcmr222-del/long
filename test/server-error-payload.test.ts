@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { errorPayload, localizedError, withRequestLocale } from '../examples/server-locale.ts';
+import { errorPayload, localizedError, withRequestLocale } from '../packages/host/src/server-locale.ts';
 
 test('dynamic errors retain creation language and external details', () => {
  const error = localizedError('server.listFiles', { error: new Error('ENOENT: /tmp/private') });

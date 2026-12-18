@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 import {MockProvider} from '@long/ai';
-import {createChatServer} from '../examples/chat-server.ts';
-import {SessionStore} from '../examples/chat-store.ts';
+import {createChatServer} from '../packages/host/src/chat-server.ts';
+import {SessionStore} from '../packages/host/src/chat-store.ts';
 const executablePath=[process.env.CHROME_PATH,'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium'].find(p=>p&&existsSync(p));
 const dataDir=await mkdtemp(join(tmpdir(),'long-execution-'));
 const server=createChatServer({dataDir,workspace:dataDir,mode:'demo',model:'test',restrictedMode:true,provider:new MockProvider([])});
@@ -20,7 +20,7 @@ try{
  session.messages=Array.from({length:18},(_,i)=>({role:'user',content:`history ${i}\n`+'scroll fixture\n'.repeat(8)}));
  await new SessionStore(dataDir).save(session);
  browser=await chromium.launch({executablePath});
- for(const path of ['/legacy/','/v2/']){
+ for(const path of ['/','/v2/']){
   const page=await browser.newPage({baseURL,viewport:{width:1280,height:800}});page.setDefaultTimeout(5000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{
@@ -48,8 +48,8 @@ try{
    };
   });
   await page.goto(path);const row=page.locator(`[data-session-id="${session.id}"]`).first();
-  await (path==='/legacy/'?row.locator('.session-main'):row).click();
-  await page.locator(path==='/legacy/'?'#session-title':'.reader-info h1').filter({hasText:'Execution'}).waitFor();
+  await row.click();
+  await page.locator('.reader-info h1').filter({hasText:'Execution'}).waitFor();
   const input=page.locator('.composer textarea').first();await input.fill('fixture');await page.locator('#send:enabled').waitFor();await input.press('Enter');
   const trace=page.locator('.tool-trace').last();await trace.locator(':scope > summary').waitFor();
   await page.waitForFunction(()=>window.mountMs>0);

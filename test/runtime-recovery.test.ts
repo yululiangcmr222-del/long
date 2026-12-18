@@ -6,14 +6,14 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { sealCheckpoint } from '../examples/compaction-checkpoints.ts';
-import { compactingProvider, projectContext } from '../examples/context-compaction.ts';
+import { sealCheckpoint } from '../packages/host/src/compaction-checkpoints.ts';
+import { compactingProvider, projectContext } from '../packages/host/src/context-compaction.ts';
 import { AgentRuntime } from '@long/agent-runtime';
 import { Agent } from '@long/agent-core';
 import { MockProvider, textTurn } from '@long/ai';
-import { SessionStore, WorkspaceRegistry } from '../examples/chat-store.ts';
-import { lockDataDirectory } from '../examples/data-directory-lock.ts';
-import { createChatServer } from '../examples/chat-server.ts';
+import { SessionStore, WorkspaceRegistry } from '../packages/host/src/chat-store.ts';
+import { lockDataDirectory } from '../packages/host/src/data-directory-lock.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 const agent = () => new Agent({ provider: new MockProvider([textTurn('ok')]), model: 'mock' });
 
 for (const main of ['missing', 'corrupt']) test(`snapshot-only recovery (${main} main) reports the same conflict for status and chat`, async () => {
@@ -243,7 +243,7 @@ for (const repair of [false, true]) test(repair ? 'repaired snapshot narrows hol
     const post = (path: string, data: object) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
     if (!repair) {
       assert.equal((await fetch(base + '/workspaces/' + a.id, { method: 'DELETE' })).status, 409);
-      const {PathWorkspaceRegistry}=await import('../examples/path-workspace-registry.ts');
+      const {PathWorkspaceRegistry}=await import('../packages/host/src/path-workspace-registry.ts');
       const reopened = new PathWorkspaceRegistry(dir); await reopened.load([]);
       assert.ok(reopened.get(a.id));
       return;

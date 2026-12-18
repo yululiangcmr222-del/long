@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { connectMcp } from '../examples/mcp.ts';
+import { connectMcp } from '../packages/host/src/mcp.ts';
 
 test('MCP Streamable HTTP initializes and calls tools with configured headers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'long-mcp-http-'));

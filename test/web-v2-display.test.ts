@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {SessionStore} from '../examples/chat-store.ts';
+import {SessionStore} from '../packages/host/src/chat-store.ts';
 
 test('large indexed history reads a page by byte range, never mixing file versions',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'long-range-'));

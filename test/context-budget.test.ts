@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { estimateContextBudget } from '../examples/context-budget.ts';
+import { estimateContextBudget } from '../packages/host/src/context-budget.ts';
 
 test('counts the structured replay payload without double counting display reasoning', () => {
   const msg = { role: 'assistant', content: '', toolCalls: [] } as const;

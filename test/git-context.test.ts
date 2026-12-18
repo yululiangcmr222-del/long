@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtemp,mkdir,realpath,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import * as gitHelpers from '../examples/worktrees.ts';
+import * as gitHelpers from '../packages/host/src/worktrees.ts';
 test('Git context preserves subdirectory execution and reports detached HEAD',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'git-context-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const root=await realpath(dir), sub=join(root,'src');await mkdir(sub);

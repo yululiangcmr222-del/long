@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { loadSkills, skillTool } from '../examples/skills.ts';
-import { connectMcp } from '../examples/mcp.ts';
+import { loadSkills, skillTool } from '../packages/host/src/skills.ts';
+import { connectMcp } from '../packages/host/src/mcp.ts';
 const context = { toolCallId: 'test', signal: new AbortController().signal, messages: [] };
 
 test('skills discover lazily, project overrides user, body refreshes and unknown names fail', async () => {

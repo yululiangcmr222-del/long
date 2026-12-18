@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sidebarWidth } from '../examples/web/sidebar-resize.js';
+import { sidebarWidth } from '../apps/web/src/shared/sidebar-resize.js';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
@@ -15,7 +15,7 @@ test('sidebar width validates stored values and leaves room for chat', () => {
 });
 
 test('dragging, keyboard, reset and viewport changes preserve the preferred width', () => {
-  const source = readFileSync(new URL('../examples/web/sidebar-resize.js', import.meta.url), 'utf8').replaceAll('export ', '');
+  const source = readFileSync(new URL('../apps/web/src/shared/sidebar-resize.js', import.meta.url), 'utf8').replaceAll('export ', '');
   const handlers = new Map<string, (event?: any) => void>();
   const classes = new Set<string>();
   const saved = new Map([['sidebar-width', '420']]);

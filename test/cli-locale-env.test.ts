@@ -11,7 +11,7 @@ test('CLI loads .env locale before help, with shell environment taking precedenc
     writeFileSync(join(dir, '.env'), 'LONG_LOCALE=en\n');
     const env: NodeJS.ProcessEnv = { ...process.env, LANG: 'zh_CN.UTF-8' };
     delete env['LONG_LOCALE']; delete env['LC_ALL'];
-    const cli = new URL('../examples/cli.ts', import.meta.url);
+    const cli = new URL('../apps/cli/src/cli.ts', import.meta.url);
     // -e has no script argv entry; normalize argv before importing the CLI.
     const execute = (extra = {}) => spawnSync(process.execPath, ['--input-type=module', '-e', `process.argv = [process.execPath, 'cli.ts', '--help']; await import(${JSON.stringify(cli.href)});`], { cwd: dir, env: { ...env, ...extra }, encoding: 'utf8' });
     const english = execute();

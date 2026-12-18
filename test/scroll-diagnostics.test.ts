@@ -1,12 +1,12 @@
-import { bindTranslatedText } from '../examples/web/tool-locale.js';
+import { bindTranslatedText } from '../apps/web/src/shared/tool-locale.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { appendDiagnostic, startScrollDiagnostics } from '../examples/web/scroll-diagnostics.js';
+import { appendDiagnostic, startScrollDiagnostics } from '../apps/web/src/shared/scroll-diagnostics.js';
 
 test('enabled diagnostics capture visible block geometry and export without message text', async () => {
-  const source = readFileSync(new URL('../examples/web/scroll-diagnostics.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '');
+  const source = readFileSync(new URL('../apps/web/src/shared/scroll-diagnostics.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '');
   const elements: any[] = [];
   let blob!: Blob;
   let clicked = false;

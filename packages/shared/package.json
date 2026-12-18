@@ -1,0 +1,19 @@
+{
+  "name": "@long/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit" },
+  "dependencies": { "i18next": "27.2.11" },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./history-pages": { "types": "./dist/history-pages.d.ts", "import": "./dist/history-pages.js" },
+    "./locales/*.js": { "types": "./src/locales/*.js", "import": "./dist/locales/*.js" },
+    "./i18n": { "types": "./dist/i18n.d.ts", "import": "./dist/i18n.js" },
+    "./i18n.js": { "types": "./dist/i18n.d.ts", "import": "./dist/i18n.js" },
+    "./error-locale": { "types": "./dist/error-locale.d.ts", "import": "./dist/error-locale.js" },
+    "./shell-card": { "types": "./dist/shell-card.d.ts", "import": "./dist/shell-card.js" },
+    "./compact-request": { "types": "./dist/compact-request.d.ts", "import": "./dist/compact-request.js" },
+    "./session-overview": { "types": "./dist/session-overview.d.ts", "import": "./dist/session-overview.js" }
+  }
+}

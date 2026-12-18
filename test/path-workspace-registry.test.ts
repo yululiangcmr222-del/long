@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { PathWorkspaceRegistry } from '../examples/path-workspace-registry.ts';
+import { PathWorkspaceRegistry } from '../packages/host/src/path-workspace-registry.ts';
 
 test('missing registered workspace can be hidden and stays hidden after reload', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'missing-workspace-'));

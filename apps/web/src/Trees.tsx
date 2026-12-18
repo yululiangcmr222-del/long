@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { t } from '../../../examples/web/i18n.js';
+import { t } from '@long/shared/i18n';
 import { api, LocalTreeChanges, type Workspace } from './api';
 
 interface Tree { path:string; checkoutId?:string; branch?:string; main:boolean; locked:boolean }

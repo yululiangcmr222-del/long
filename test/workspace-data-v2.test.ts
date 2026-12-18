@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {upgradeWorkspaceData as upgrade} from '../examples/workspace-data.ts';
-import {withRequestLocale} from '../examples/server-locale.ts';
+import {upgradeWorkspaceData as upgrade} from '../packages/host/src/workspace-data.ts';
+import {withRequestLocale} from '../packages/host/src/server-locale.ts';
 const upgradeWorkspaceData=(...args:Parameters<typeof upgrade>)=>withRequestLocale('en',()=>upgrade(...args));
 
 test('v1 preserves historical execution paths and groups by recorded project root',()=>{

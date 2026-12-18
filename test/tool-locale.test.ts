@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLocale } from '../examples/web/i18n.js';
-import { traceLabel, bindTranslatedText, bindTranslatedAttribute, bindRenderedText, bindRenderedAttribute, refreshTranslatedText } from '../examples/web/tool-locale.js';
+import { createLocale } from '@long/shared/i18n';
+import { traceLabel, bindTranslatedText, bindTranslatedAttribute, bindRenderedText, bindRenderedAttribute, refreshTranslatedText } from '../apps/web/src/shared/tool-locale.js';
 
 test('rendered closures refresh in place unless externally overwritten', () => {
   const locale = createLocale();

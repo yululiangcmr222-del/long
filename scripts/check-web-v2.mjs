@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
 import { MockProvider, textTurn } from '@long/ai';
-import { createChatServer } from '../examples/chat-server.ts';
-import { SessionStore } from '../examples/chat-store.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
+import { SessionStore } from '../packages/host/src/chat-store.ts';
 
 const executablePath = [process.env.CHROME_PATH, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/google-chrome','/usr/bin/chromium',
@@ -16,6 +16,7 @@ const dataDir = await mkdtemp(join(tmpdir(), 'long-v2-'));
 class SlowProvider extends MockProvider {
   async *stream(request) {
     const input = request.messages.findLast(m => m.role === 'user').content;
+    if(input==='provider error test')throw Error('Provider rejected this request');
     if(input==='alpha')yield {type:'text-delta',text:'```js\nconst alphaCode = 7;\n```\n'};
     for (let i=0; i<(input==='remote stop'?110:50) && !request.signal?.aborted; i++) {
       yield {type:'text-delta',text:`${input}-${i}\n`};
@@ -60,6 +61,15 @@ try {
   const offlineInput=page.locator('.reader-footer textarea');
   await page.goto('/');
   await page.locator(`[data-session-id="${offlineId}"]`).click();
+  await offlineInput.fill('provider error test');
+  await offlineInput.press('Enter');
+  const runError=page.locator('.reader-page .run-error');
+  await runError.waitFor();
+  assert.match(await runError.textContent(),/Provider rejected this request/);
+  assert.equal(await page.locator('.composer-notice').count(),0,'saved run errors must not repeat above the composer');
+  await page.reload();
+  await runError.waitFor();
+  assert.match(await runError.textContent(),/Provider rejected this request/);
   const delayed=page.waitForRequest('**/api/chat');
   let failSend;
   const waitSend=new Promise(resolve=>{failSend=resolve;});
@@ -206,7 +216,7 @@ try {
   assert.ok(diagnostic.cache.recentEntries<=3 && diagnostic.cache.positions<=3);
   assert.ok(diagnostic.cache.recentWireBytes<=6000000 && diagnostic.cache.positionWireBytes<=6000000);
   assert.ok(Object.values(diagnostic.cache).every(Number.isSafeInteger));
-  assert.equal(await page.locator('a[href="/legacy/"]').count(),1);
+  assert.equal(await page.locator('a[href="/legacy/"]').count(),0);
   await page.route(`**/api/sessions/${empty}*`, route => route.fulfill({status:503}),{times:1});
   await select(empty);
   await page.getByRole('button',{name:'Retry'}).click();
@@ -412,24 +422,41 @@ try {
   const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
   const chooser=page.waitForEvent('filechooser');
   await page.locator('.attachment-trigger').click();
-  const originalResponse=page.waitForResponse('**/api/uploads');
+  await page.evaluate(()=>{
+    const decode=window.createImageBitmap;
+    window.createImageBitmap=async (...args)=>{
+      window.createImageBitmap=decode;
+      await new Promise(resolve=>{window.releaseDraftImage=resolve;});
+      return decode.apply(window,args);
+    };
+  });
+  await imagePicker.setInputFiles({name:'delayed.gif',mimeType:'image/gif',buffer:gif});
+  await page.waitForFunction(()=>typeof window.releaseDraftImage==='function');
+  await input.fill('edited during preview');
+  await page.evaluate(()=>window.releaseDraftImage());
+  await page.locator('.attachment-trigger:enabled').waitFor();
+  assert.equal(await input.inputValue(),'edited during preview');
+  assert.equal(await page.locator('.attachment-tile').count(),0);
+  await input.fill('');
+  const draftUploads=[];
+  const countDraftUpload=request=>{if(request.url().endsWith('/api/uploads'))draftUploads.push(request);};
+  page.on('request',countDraftUpload);
   await (await chooser).setFiles({name:'source.gif',mimeType:'image/gif',buffer:gif});
-  const originalPath=(await (await originalResponse).json()).path;
   await page.locator('.attachment-tile').waitFor();
-  assert.ok(!(await input.inputValue()).includes(originalPath),'upload must not write paths into the editor');
-  assert.deepEqual(await readFile(originalPath),gif,'original asset must be preserved byte-for-byte');
+  assert.ok(!(await input.inputValue()).includes('source.gif'),'choosing a file must not modify the editor');
 
   await page.waitForFunction(()=>document.querySelector('.attachment-tile img')?.src.startsWith('data:image/png;'));
   assert.equal(await page.getByText(/converted to a static first frame/).count(),0,'successful preparation is not an error');
   await page.locator('.attachment-remove').click();
-  assert.ok(!(await input.inputValue()).includes(originalPath),'removing preview also removes its untouched reference');
-  assert.deepEqual(await readFile(originalPath),gif,'removal must not delete the saved asset');
+  assert.equal(await page.locator('.attachment-tile[title="source.gif"]').count(),0);
   const broken=Buffer.alloc(13);broken.write('GIF89a');broken.writeUInt16LE(1,6);broken.writeUInt16LE(1,8);
   await imagePicker.setInputFiles({name:'broken.gif',mimeType:'image/gif',buffer:broken});
-  await page.getByText(/Original file saved: broken.gif/).waitFor();
+  await page.getByText(/Could not generate an image preview for broken.gif/).waitFor();
   assert.ok(!(await input.inputValue()).includes('broken.gif'),'failed preview must not modify the editor');
   assert.equal(await page.locator('.attachment-tile').count(),1,'original file remains removable after preview failure');
   await page.locator('.attachment-remove').click();
+  assert.equal(draftUploads.length,0,'picking or removing a draft must not upload files');
+  page.off('request',countDraftUpload);
   const mislabeled=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=2;return c.toDataURL('image/png').split(',')[1];});
   await imagePicker.setInputFiles({name:'photo.jpeg',mimeType:'image/jpeg',buffer:Buffer.from(mislabeled,'base64')});
   await page.waitForFunction(()=>document.querySelector('.attachment-tile img')?.naturalWidth===2);
@@ -462,38 +489,30 @@ try {
   await page.locator('.attachment-tile[title="demo.txt"]').waitFor();
   assert.ok(!(await input.inputValue()).includes('demo.txt'));
   const uploadId=await page.locator('[data-session-id][aria-current=true]').getAttribute('data-session-id');
-  const upload=page.locator('.reader-footer input[type=file]');
-  const file={name:'late.txt',mimeType:'text/plain',buffer:Buffer.from('late')};
+  const image=await page.locator('.reader-footer img').getAttribute('src');
   let release;
   const hold=new Promise(resolve=>{release=resolve;});
   await page.route('**/api/uploads',async route=>{await hold;await route.fulfill({status:503,json:{error:'Upload unavailable'}});},{times:1});
   const pendingUpload=page.waitForRequest('**/api/uploads');
-  await upload.setInputFiles(file);
-  await pendingUpload;
+  await send.click();
+  assert.equal((await pendingUpload).postDataJSON().sessionId,uploadId);
   await select(empty);
   await page.locator('.reader-info strong',{hasText:'Empty'}).waitFor();
   assert.equal(await page.locator('.reader-footer img').count(),0);
   await select(uploadId);
-  await page.locator('.reader-footer img').waitFor();
-  const disabled=await send.isDisabled();
+  await assert.doesNotReject(()=>page.locator('.reader-footer #stop[disabled]').waitFor());
   release();
-  assert.ok(disabled,'Sending must remain disabled after remount during upload');
   await page.locator('.reader-footer [role=alert]',{hasText:'Upload unavailable'}).waitFor();
-  assert.equal(await page.locator('.attachment-tile[title="demo.txt"]').count(),1);
+  await page.locator('.attachment-tile[title="demo.txt"]').waitFor();
   assert.ok(await send.isEnabled());
-  const draftBefore=await input.inputValue();
-  let finishFile;
-  const delayedFile=new Promise(resolve=>{finishFile=resolve;});
-  await page.route('**/api/uploads',async route=>{await delayedFile;await route.fulfill({json:{path:'late.txt'}});},{times:1});
-  const uploadingFile=page.waitForRequest('**/api/uploads');
-  await upload.setInputFiles(file);await uploadingFile;
-  await input.fill('different intent');await input.fill(draftBefore);finishFile();
-  await page.locator('.reader-footer input[type=file]:enabled').waitFor({state:'attached'});
-  assert.equal(await input.inputValue(),draftBefore,'late upload changed a replacement draft');
-  const image=await page.locator('.reader-footer img').getAttribute('src');
   const delivery=page.waitForRequest('**/api/chat');
+  const successfulUpload=page.waitForResponse('**/api/uploads');
   await send.click();
-  assert.deepEqual((await delivery).postDataJSON().images,[image]);
+  const file=(await (await successfulUpload).json());
+  const submitted=(await delivery).postDataJSON();
+  assert.deepEqual(submitted.images,[image]);
+  assert.deepEqual(submitted.attachments,[file.id]);
+  assert.equal(await readFile(join(dataDir,'sessions',uploadId,'attachments',file.id,'demo.txt'),'utf8'),'sample');
   await page.locator('.reader-page .msg.user img').waitFor({timeout:15000});
   const persisted=await (await fetch(`${baseURL}/api/sessions/${uploadId}`)).json();
   assert.deepEqual(persisted.messages.findLast(m=>m.role==='user').images,[image]);
@@ -545,10 +564,21 @@ try {
   await page.route(`**/api/sessions/${empty}*`, async route=>{
     const response=await route.fetch();
     const body=await response.json();
-    await route.fulfill({response,json:{...body,blockedRun:{reason:'outcome-unknown',runId:'test-run',recoveryAction:'acknowledge',toolHint:'CHECK-ME'}}});
+    await route.fulfill({response,json:{...body,blockedRun:{reason:'outcome-unknown',runId:'test-run',recoveryAction:'acknowledge',toolHint:'CHECK-ME '.repeat(200)}}});
   },{times:1});
   await select(empty);
-  await page.getByText(/CHECK-ME/).waitFor();
+  await page.setViewportSize({width:390,height:480});
+  const recoveryButton=page.locator('[data-reader-recover]');
+  await recoveryButton.waitFor();
+  const reviewDetails=page.locator('.reader-recovery-details');
+  assert.equal(await reviewDetails.evaluate(el=>el.open),false);
+  await reviewDetails.locator('summary').click();
+  await reviewDetails.getByText(/CHECK-ME/).waitFor();
+  assert.equal(await recoveryButton.evaluate(button=>{
+    const rect=button.getBoundingClientRect();
+    return rect.top>=0 && rect.bottom<=window.innerHeight && button.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2));
+  }),true,'recovery must stay directly reachable even with long details');
+  await page.setViewportSize({width:1280,height:800});
   page.once('dialog',d=>d.dismiss());
   const before=writes.length;
   await page.locator('[data-reader-recover]').click();
@@ -670,8 +700,14 @@ try {
   });
   await dependent.goto(baseURL+'/v2/');
   await dependent.locator(`[data-session-id="${empty}"]`).click();
-  await dependent.getByText('blocked by owner').waitFor({timeout:5000});
+  const openBlockingSession=dependent.locator('[data-open-blocking-session]');
+  await openBlockingSession.waitFor({timeout:5000});
   await dependent.locator('.reader-footer textarea').fill('dependent draft');
+  assert.ok(await dependent.locator('#send').isDisabled());
+  await openBlockingSession.click();
+  await dependent.locator('[data-reader-recover]').waitFor();
+  await dependent.locator(`[data-session-id="${empty}"]`).click();
+  await openBlockingSession.waitFor();
   blockedByOwner=false;
   recovery.once('dialog',d=>d.accept());
   await retrySave.click();
@@ -801,7 +837,7 @@ try {
   const samples = [];
   console.log(browser.version(), '1280x800');
   for (const [fixture,id] of Object.entries(fixtures)) {
-    for (const path of ['/legacy/', '/v2/']) {
+    for (const path of ['/v2/']) {
       const tab = await browser.newPage({baseURL,viewport:{width:1280,height:800}});
       tab.setDefaultTimeout(15000);
       await tab.goto(path);

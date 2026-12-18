@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bindTranslatedText } from '../examples/web/tool-locale.js';
-import { t } from '../examples/web/i18n.js';
+import { bindTranslatedText } from '../apps/web/src/shared/tool-locale.js';
+import { t } from '@long/shared/i18n';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
-const source = readFileSync(new URL('../examples/web/model-settings.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../apps/web/src/shared/model-settings.js', import.meta.url), 'utf8');
 const helpers = source.slice(source.indexOf('  function leaveEditor()'), source.indexOf('  function renderNavigation()'));
 
 test('leaving an untouched model removes only the empty draft, not real IDs or edited metadata', () => {

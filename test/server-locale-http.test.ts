@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { createChatServer } from '../examples/chat-server.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 
 test('HTTP errors honor each request locale, including concurrent requests', async () => {
  const dataDir = await mkdtemp(join(tmpdir(), 'long-locale-http-'));

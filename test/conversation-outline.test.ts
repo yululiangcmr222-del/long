@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { outlineLabel, railScrollTop, currentOutlineIndex } from '../examples/web/conversation-outline.js';
+import { outlineLabel, railScrollTop, currentOutlineIndex } from '../apps/web/src/shared/conversation-outline.js';
 
 test('outline floats without changing the conversation layout', () => {
-  const css = readFileSync(new URL('../examples/web/conversation-outline.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../apps/web/src/shared/conversation-outline.css', import.meta.url), 'utf8');
   assert.match(css, /#conversation-outline\s*\{[^}]*position:\s*absolute/);
   assert.doesNotMatch(css, /\.main|\.topbar|\.messages|\.composer/);
   assert.match(css, /\.outline-toggle\[hidden\]\s*\{\s*display:\s*none/);
 });
 
 test('hover rail leaves native scrollbar space and bounds its decorative ticks', () => {
-  const source = readFileSync(new URL('../examples/web/conversation-outline.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../apps/web/src/shared/conversation-outline.js', import.meta.url), 'utf8');
   assert.ok(source.includes('Math.max(16, container.offsetWidth - container.clientWidth)'));
   assert.ok(source.includes('toggle.style.right = `${gutter}px`'));
   assert.ok(source.includes('new ResizeObserver(() => { positionRail(); updateProgress(); })'));
@@ -24,8 +24,8 @@ test('hover rail leaves native scrollbar space and bounds its decorative ticks',
 });
 
 test('outline hides its own scrollbar and follows the active item without scrolling the page', () => {
-  const css = readFileSync(new URL('../examples/web/conversation-outline.css', import.meta.url), 'utf8');
-  const source = readFileSync(new URL('../examples/web/conversation-outline.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../apps/web/src/shared/conversation-outline.css', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../apps/web/src/shared/conversation-outline.js', import.meta.url), 'utf8');
   assert.match(css, /\.outline-list\s*\{[^}]*scrollbar-width:\s*none/);
   assert.match(css, /\.outline-list::-webkit-scrollbar\s*\{\s*display:\s*none/);
   assert.ok(source.includes('if (changed) revealActive()'));

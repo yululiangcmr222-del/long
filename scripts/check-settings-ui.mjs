@@ -1,6 +1,6 @@
 // Optional browser smoke: install Playwright separately and set PLAYWRIGHT_MODULE to its file URL.
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-import { createChatServer } from '../examples/chat-server.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

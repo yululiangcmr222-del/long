@@ -1,9 +1,9 @@
-import {memo,useEffect,useState,useSyncExternalStore} from 'react';
-import {getLocale,onLocaleChange,t} from '../../../examples/web/i18n.js';
+import {memo,useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {getLocale,onLocaleChange,t} from '@long/shared/i18n';
 import type {Snapshot} from './api';
 import type {ToolCall} from './stream';
 import {durationLabel} from './tool-display';
-import {describeToolWait,describeToolTarget} from '../../../examples/web/run-progress.js';
+import {describeToolWait,describeToolTarget} from './shared/run-progress.js';
 
 function Waiting({since}:{since?:number}){
   const [start]=useState(Date.now);
@@ -36,6 +36,21 @@ export const FileChanges=memo(function FileChanges({tools}:{tools:Array<{call?:T
   </details>;
 });
 
+// Error details start expanded so the message is visible without an extra click; users can still fold them.
+export function RunError({message}:{message:string}){
+  const ref=useRef<HTMLDetailsElement>(null);
+  const shown=useRef(message);
+  useEffect(()=>{
+    if(shown.current===message)return;
+    shown.current=message;
+    if(ref.current)ref.current.open=true;
+  },[message]);
+  return <details className="run-error" ref={ref} open>
+    <summary><strong>{t('reader.runFailed')}</strong></summary>
+    <div className="run-error-detail" role="alert">{message}</div>
+  </details>;
+}
+
 type Stats=NonNullable<Snapshot['runs']>[number];
 const endings=new Map([['length','feedback.length'],['max-steps','feedback.steps'],['content-filter','feedback.filter'],['aborted','feedback.aborted'],['error','feedback.error']]);
 let compactFormat:Intl.NumberFormat|undefined;
@@ -52,7 +67,7 @@ export function RunUsage({run}:{run:Stats}){
   const parts=usage?[`↑ ${count(usage.inputTokens)}`,`↓ ${count(usage.outputTokens)}`]:[];
   if(usage?.cacheReadTokens&&usage.cacheReadTokens>0)parts.push(`R ${count(usage.cacheReadTokens)}`);
   const key=endings.get(run.finishReason??'');
-  if(key)parts.push(t(key));
+  if(key && !(run.finishReason==='error' && run.error))parts.push(t(key));
   return parts.length?<div className="stats" title={t('feedback.usage')}>{parts.map(part=><span key={part}>{part}</span>)}</div>:null;
 }
 

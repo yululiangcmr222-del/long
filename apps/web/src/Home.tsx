@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {t} from '../../../examples/web/i18n.js';
+import {t} from '@long/shared/i18n';
 import {Composer} from './Live';
 import {ModelPicker} from './History.tsx';
 import {channelFor} from './runs';

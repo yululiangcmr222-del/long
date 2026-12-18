@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ToolRegistry } from '@long/agent-core';
 import { createAtomicTools } from '@long/coding-agent';
-import { serverText, withRequestLocale, localizedError, errorPayload } from '../examples/server-locale.ts';
+import { serverText, withRequestLocale, localizedError, errorPayload } from '../packages/host/src/server-locale.ts';
 
 test('dynamic errors are rendered once, not emitted with translation metadata', () => {
   const error = withRequestLocale('en', () => localizedError('server.messageLength', { count: 123 }));

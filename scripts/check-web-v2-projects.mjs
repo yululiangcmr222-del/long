@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
 import { MockProvider, textTurn } from '@long/ai';
-import { createChatServer } from '../examples/chat-server.ts';
-import { SessionStore } from '../examples/chat-store.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
+import { SessionStore } from '../packages/host/src/chat-store.ts';
 
 const executablePath=[process.env.CHROME_PATH,'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium','/usr/bin/google-chrome',

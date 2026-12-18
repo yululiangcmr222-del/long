@@ -1,4 +1,4 @@
-import { getLocale } from '../../../examples/web/i18n.js';
+import { getLocale } from '@long/shared/i18n';
 import type { ChatEvent } from './stream.ts';
 import type { HistoryMessage } from './history.ts';
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ToolRegistry } from '@long/agent-core';
 import { createAtomicTools } from '@long/coding-agent';
-import { buildSystemPrompt } from '../examples/system-prompt.ts';
+import { buildSystemPrompt } from '../packages/host/src/system-prompt.ts';
 
 test('prompt follows selected tools and keeps host guidance out of tool schemas', () => {
   const tools = createAtomicTools({ only: ['read', 'edit'], allowShell: false });

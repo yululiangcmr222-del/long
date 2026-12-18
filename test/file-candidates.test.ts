@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { defaultHidden, ignoredFiles } from '../examples/file-candidates.ts';
+import { defaultHidden, ignoredFiles } from '../packages/host/src/file-candidates.ts';
 
 test('candidate defaults hide internal files but keep project instructions', () => {
   for (const name of ['.git', 'node_modules', '__pycache__', '.long-upload-abc']) assert.equal(defaultHidden(name), true);

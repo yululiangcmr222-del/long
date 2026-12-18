@@ -1,18 +1,21 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023", "DOM"],
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": ["node"],
-
+    "types": [
+      "node"
+    ],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
-
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "allowJs": true,
@@ -20,5 +23,13 @@
     "rewriteRelativeImportExtensions": true,
     "noEmit": true
   },
-  "include": ["test", "examples"]
+  "include": [
+    "test"
+  ],
+  "exclude": [
+    "node_modules",
+    "packages",
+    "apps",
+    "examples"
+  ]
 }

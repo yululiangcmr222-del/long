@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {t} from '../../../examples/web/i18n.js';
+import {t} from '@long/shared/i18n';
 import {api,mutate,type Workspace} from './api';
 
 type Place={path:string;name:string};

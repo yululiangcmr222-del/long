@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import zh from '../examples/web/locales/zh-CN.js';
-import en from '../examples/web/locales/en.js';
+import zh from '../packages/shared/src/locales/zh-CN.js';
+import en from '../packages/shared/src/locales/en.js';
 import { checkLocales } from '../scripts/check-locales.mjs';
 
 test('shipped locale resources match', () => assert.deepEqual(checkLocales({ 'zh-CN': zh, en }), []));

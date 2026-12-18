@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { SkillManager } from '../examples/skill-manager.ts';
-import { loadSkills, skillSettings, skillTool } from '../examples/skills.ts';
+import { SkillManager } from '../packages/host/src/skill-manager.ts';
+import { loadSkills, skillSettings, skillTool } from '../packages/host/src/skills.ts';
 import { ToolRegistry } from '@long/agent-core';
 
 test('managed package discovery, preview and serialized toggles preserve installation metadata', async () => {

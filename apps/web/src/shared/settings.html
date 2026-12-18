@@ -1,0 +1,55 @@
+<dialog id="model-settings-dialog" class="folder-dialog" aria-labelledby="model-settings-title">
+      <header class="settings-header"><h2 id="model-settings-title" data-i18n="nav.settings">设置</h2><nav aria-label="设置分类" data-i18n-label="settings.categories"><button id="skills-model-tab" type="button" aria-current="page" aria-controls="model-settings-form" data-i18n="settings.models">模型</button><button id="skills-settings-open" type="button" aria-controls="skills-dialog" data-i18n="settings.skills">技能</button></nav><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭设置" data-i18n-label="settings.close"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+      <section id="skills-dialog" aria-label="技能设置" data-i18n-label="settings.skillTab" hidden>
+      <div class="skills-layout">
+        <aside class="skills-sidebar"><label class="skills-scope-label" for="skills-scope" data-i18n="settings.scope">技能范围</label><select id="skills-scope"><option value="global" data-i18n="settings.global">全局</option><option value="project" data-i18n="settings.project">当前项目</option></select><div class="skills-list-heading" data-i18n="settings.installed">已安装 <span id="skills-count">0</span></div><div id="skills-list"></div><button id="skills-add" class="button ghost" type="button" data-i18n="settings.add">＋ 添加技能</button></aside>
+        <main class="skills-main">
+          <section id="skills-add-panel"><div class="skills-heading"><h3 data-i18n="settings.addTitle">添加技能</h3><a href="https://skills.sh" target="_blank" rel="noreferrer">skills.sh ↗</a></div><p id="skills-root" class="skills-path"></p>
+            <div class="skills-install-tabs" aria-label="安装方式" data-i18n-label="settings.method"><button id="skills-search-tab" type="button" aria-pressed="true" data-i18n="settings.searchSkills">搜索技能</button><button id="skills-repo-tab" type="button" aria-pressed="false" data-i18n="settings.github">从 GitHub 安装</button></div>
+            <div id="skills-search-panel"><form id="skills-search-form" class="skills-input-row"><input id="skills-query" aria-label="搜索技能" placeholder="搜索技能，例如 superpowers" data-i18n-label="settings.searchSkills" data-i18n-placeholder="settings.query" /><button id="skills-search" class="button primary" type="submit" data-i18n="settings.search">搜索</button></form><div id="skills-results"><p class="skills-empty" data-i18n="settings.searchHelp">搜索社区技能，选择后安装到当前范围。</p></div></div>
+            <div id="skills-repo-panel" hidden><form id="skills-install-form" class="skills-input-row"><input id="skills-source" aria-label="GitHub 仓库" data-i18n-label="settings.repository" placeholder="owner/repository" /><button id="skills-install" class="button primary" type="submit" data-i18n="settings.installAll">安装整包</button></form><p class="settings-note" data-i18n="settings.repoHelp">例如 obra/superpowers。安装仓库 skills/ 下的全部技能，不执行安装脚本。</p></div>
+          </section>
+          <section id="skills-detail-panel" hidden><div class="skills-heading"><h3 id="skills-detail-title"></h3><button id="skills-toggle" class="button ghost" type="button" data-i18n="settings.disable">停用</button></div><p id="skills-detail-source" class="skills-path"></p><p id="skills-detail-description" class="settings-note"></p><pre id="skills-content"></pre><div id="skills-packages"></div></section>
+        </main>
+      </div>
+      <footer class="skills-footer"><p id="skills-message" role="status" aria-live="polite" data-i18n="settings.trust">仅安装可信技能，变更将在下一轮对话生效。</p><button id="skills-refresh" class="button ghost" type="button" data-i18n="settings.refresh">刷新列表</button></footer>
+      </section>
+      <form id="model-settings-form" class="model-settings-form">
+        <div class="settings-layout">
+        <nav class="settings-nav" aria-label="服务商与模型" data-i18n-label="settings.providers"><button id="settings-default-open" class="settings-provider-entry" type="button" data-i18n="settings.defaultModel">默认模型</button><div id="settings-provider-list"></div><button id="provider-add" class="button ghost" type="button" data-i18n="settings.addProvider">＋ 添加服务商</button></nav>
+        <div class="settings-body">
+        <div class="settings-columns">
+        <p id="settings-empty" class="settings-note" hidden data-i18n="settings.empty">尚未配置模型连接。点击“＋ 添加服务商”添加自己的服务地址、API Key 和模型；Long 不提供内置模型服务。</p>
+        <section id="settings-provider-panel" class="settings-section"><div class="settings-section-heading"><div><h3 data-i18n="settings.connection">服务连接</h3><p data-i18n="settings.connectionHelp">选择服务商，填写地址和凭证</p></div><button id="provider-delete" class="button danger settings-delete" type="button" data-i18n="settings.deleteProvider">删除服务商</button></div>
+        <label data-i18n="settings.displayName">显示名称<input id="settings-provider-name" required /></label>
+        <label data-i18n="settings.endpoint">接口地址 · Base URL<input id="settings-base-url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
+        <label>API Key<input id="settings-api-key" type="password" autocomplete="new-password" placeholder="留空保留现有密钥" data-i18n-placeholder="settings.keepKey" /></label>
+        <details class="settings-advanced"><summary data-i18n="settings.advanced">高级连接选项</summary>
+        <label data-i18n="settings.envKey">密钥环境变量<input id="settings-key-env" placeholder="例如 OPENAI_API_KEY" data-i18n-placeholder="settings.envExample" spellcheck="false" /></label>
+        <label class="settings-inline" data-i18n="settings.clearKey"><input id="settings-clear-key" type="checkbox" />清除已保存的密钥（本地服务可无需密钥）</label>
+        <label data-i18n="settings.providerId">服务商 ID<input id="settings-provider-id" required pattern="[A-Za-z0-9_-]+" /></label></details>
+        <div class="settings-actions"><button id="model-add" class="button ghost" type="button" data-i18n="settings.addModel">＋ 手动添加模型</button><button id="models-discover" class="button ghost" type="button" data-i18n="settings.discover">保存配置并获取模型 →</button></div><p class="settings-note" data-i18n="settings.discoverHelp">此操作会先保存当前全部配置，再访问该服务。返回的模型自动填入模型列表，导入结果需再次保存。</p></section>
+        <section id="settings-model-panel" class="settings-section" hidden><div class="settings-section-heading"><div><h3 data-i18n="settings.models">模型</h3><p data-i18n="settings.modelHelp">从获取的列表选择，或手动填写模型 ID</p></div></div>
+        <label data-i18n="settings.modelId">模型 ID<input id="settings-model-id" required placeholder="填写服务商提供的真实模型 ID" data-i18n-placeholder="settings.modelPlaceholder" spellcheck="false" /></label>
+        <label data-i18n="settings.modelName">模型显示名称<input id="settings-model-name" /></label>
+        <details class="settings-advanced"><summary data-i18n="settings.advancedModel">高级参数 · 输出限制与推理</summary><div class="settings-grid"><label data-i18n="settings.context">上下文窗口<input id="settings-context" type="number" min="1" placeholder="未指定" data-i18n-placeholder="settings.unspecified" /></label><label data-i18n="settings.autoCompact">自动压缩上下文<select id="settings-auto-compact"><option value="" data-i18n="settings.inheritCompact">跟随全局</option><option value="true" data-i18n="settings.compactOn">开启</option><option value="false" data-i18n="settings.compactOff">关闭</option></select></label><label data-i18n="settings.maxSummaryTokens">摘要最大 Token<input id="settings-summary-limit" type="number" min="1" data-i18n-placeholder="settings.defaultValue" /></label><label data-i18n="settings.reserveTokens">压缩预留 Token<input id="settings-reserve" type="number" min="1" data-i18n-placeholder="settings.defaultValue" /></label><label data-i18n="settings.keepRecentTokens">近期保留 Token<input id="settings-keep" type="number" min="1" data-i18n-placeholder="settings.defaultValue" /></label><label data-i18n="settings.maxTokens">最大输出 Token<input id="settings-output" type="number" min="1" placeholder="服务端默认" data-i18n-placeholder="settings.defaultValue" /></label><label>Temperature<input id="settings-temperature" type="number" min="0" max="2" step="0.05" placeholder="不发送" data-i18n-placeholder="settings.omit" /></label><label data-i18n="settings.effort">推理强度<select id="settings-effort"><option value="" data-i18n="settings.omit">不发送</option><option>low</option><option>medium</option><option>high</option></select></label></div>
+        <label data-i18n="settings.limitField">输出上限字段<select id="settings-token-param"><option>max_tokens</option><option>max_completion_tokens</option></select></label>
+        </details><div class="settings-actions"><button id="model-delete" class="button danger settings-delete" type="button" data-i18n="settings.deleteModel">删除当前模型</button></div></section>
+        </div>
+        <section id="settings-default-panel" class="settings-section settings-default" hidden><div class="settings-section-heading"><div><h3 data-i18n="settings.defaults">默认选择</h3><p data-i18n="settings.defaultsHelp">默认模型仅用于新会话</p></div></div>
+        <label data-i18n="settings.chatModel">新会话默认模型<select id="settings-default-model"></select></label>
+        <h3 data-i18n="settings.compactDefaults">全局压缩设置</h3>
+        <p class="settings-note" data-i18n="settings.compactHelp">对已有和新会话生效。模型单独设置优先，留空使用内置默认值。</p>
+        <div class="settings-grid">
+          <label data-i18n="settings.autoCompact">自动压缩上下文<input id="settings-global-auto" type="checkbox" checked /></label>
+          <label data-i18n="settings.maxSummaryTokens">摘要最大 Token<input id="settings-global-summary" type="number" min="1" /></label>
+          <label data-i18n="settings.reserveTokens">压缩预留 Token<input id="settings-global-reserve" type="number" min="1" /></label>
+          <label data-i18n="settings.keepRecentTokens">近期保留 Token<input id="settings-global-keep" type="number" min="1" /></label>
+        </div>
+        <details class="settings-advanced"><summary data-i18n="settings.security">协议支持与凭据安全</summary><p class="settings-note" data-i18n="settings.securityHelp">每个 Provider 独立保存地址和凭证，同名模型互不冲突。仅支持 Chat Completions，不包含 OAuth、Responses 或 Anthropic 原生 API。reasoning_effort 仅对支持该字段的接口生效，不等于通用思考开关。上下文窗口用于计算自动压缩阈值。明文密钥存于服务端数据目录，本机工具可能读取；更换地址不会沿用旧密钥。</p></details></section>
+        </div>
+        </div>
+        <div class="settings-save-area"><p id="model-settings-error" role="status"></p>
+        <div class="folder-footer"><button id="model-settings-save" class="button primary" type="submit" data-i18n="settings.save">保存并关闭</button></div></div>
+      </form>
+    </dialog>

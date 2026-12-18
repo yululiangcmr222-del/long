@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { loadEnvFile } from '../examples/env.ts';
+import { loadEnvFile } from '../packages/host/src/env.ts';
 
 const directory = mkdtempSync(join(tmpdir(), 'harness-env-'));
 const touched = ['HARNESS_TEST_A', 'HARNESS_TEST_B', 'HARNESS_TEST_C', 'HARNESS_TEST_D', 'HARNESS_TEST_E'];

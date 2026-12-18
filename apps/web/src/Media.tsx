@@ -1,7 +1,7 @@
 import {useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {t} from '../../../examples/web/i18n.js';
-import {renderEditDiff} from '../../../examples/web/edit-diff.js';
+import {t} from '@long/shared/i18n';
+import {renderEditDiff} from './shared/edit-diff.js';
 import {TextWindow} from './TextWindow';
 import type {ToolCall} from './stream';
 

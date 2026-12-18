@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { MockProvider, textTurn } from '@long/ai';
-import { createChatServer } from '../examples/chat-server.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 
 test('server exposes MCP and skills to requests; restricted mode exposes neither', async () => {
   for (const restrictedMode of [false, true]) {

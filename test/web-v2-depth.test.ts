@@ -21,7 +21,7 @@ test('formatting preserves fenced paragraphs, bounds oversized blocks and recons
   assert.ok(parts.every(p=>p.text.length<=16385 && Buffer.from(p.text).toString()===p.text));
   assert.ok(parts.at(-1)?.markdown);
 });
-import {renderMarkdown} from '../examples/web/markdown.js';
+import {renderMarkdown} from '../apps/web/src/shared/markdown.js';
 
 test('long code, tables and lists preserve source and render bounded continuations',()=>{
   for(const [source,markup] of [

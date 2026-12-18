@@ -4,9 +4,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { ModelSettingsStore, modelExtra } from '../examples/model-settings.ts';
-import { withRequestLocale } from '../examples/server-locale.ts';
-import { createChatServer } from '../examples/chat-server.ts';
+import { ModelSettingsStore, modelExtra } from '../packages/host/src/model-settings.ts';
+import { withRequestLocale } from '../packages/host/src/server-locale.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 
 const defaults = { baseUrl: 'https://example.com/v1', apiKey: 'secret-test', models: ['model-a'], defaultModel: 'model-a' };
 test('reasoning switches validate, survive edits and reload, and can be reset', async () => {
@@ -95,7 +95,7 @@ test('empty catalog can be configured, cleared and restored without fabricated d
     assert.deepEqual(store.value, { version: 2, providers: [], defaultModel: '' });
     await store.save(defaults);
     assert.equal(store.value.defaultModel, 'default/model-a');
-    const connectionOnly: import('../examples/model-settings.ts').ModelCatalog = JSON.parse(JSON.stringify(store.value));
+    const connectionOnly: import('../packages/host/src/model-settings.ts').ModelCatalog = JSON.parse(JSON.stringify(store.value));
     connectionOnly.providers[0]!.models = [];
     connectionOnly.defaultModel = '';
     await store.save(connectionOnly);

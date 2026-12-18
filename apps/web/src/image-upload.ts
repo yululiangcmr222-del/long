@@ -1,5 +1,5 @@
 import {imageInfo} from './image-info';
-import {t} from '../../../examples/web/i18n.js';
+import {t} from '@long/shared/i18n';
 
 const encodedLimit=4.5*1024*1024;
 export function imageSize(width:number,height:number){

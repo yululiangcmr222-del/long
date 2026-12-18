@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { generateSessionTitle } from '../examples/session-title.ts';
+import { generateSessionTitle } from '../packages/host/src/session-title.ts';
 
 test('title generation excludes tool outputs and bounds conversation input', async () => {
   const title = await generateSessionTitle({ name: 'test', async *stream(request) {

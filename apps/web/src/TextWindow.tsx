@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { splitBlocks } from './blocks';
 import type { ReactNode } from 'react';
-import { t } from '../../../examples/web/i18n.js';
+import { t } from '@long/shared/i18n';
 import { windowSize, windowText } from './output';
 
 export function TextWindow({text,live=false,format}:{text:string;live?:boolean;format?:(value:string)=>ReactNode}) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { saveUpload } from '../examples/file-upload.ts';
+import { saveUpload } from '../packages/host/src/file-upload.ts';
 
 test('uploads preserve bytes and never overwrite same-name files', async () => {
   const root = await mkdtemp(join(tmpdir(), 'long-upload-test-'));

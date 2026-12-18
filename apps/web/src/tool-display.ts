@@ -1,6 +1,6 @@
-import {t} from '../../../examples/web/i18n.js';
-import {resolveErrorOptions} from '../../../examples/web/error-locale.js';
-import {shellCardContent,codeCardContent} from '../../../examples/web/shell-card.js';
+import {t} from '@long/shared/i18n';
+import {resolveErrorOptions} from '@long/shared/error-locale';
+import {shellCardContent,codeCardContent} from '@long/shared/shell-card';
 
 // Read-only compatibility with old records. New results already carry final text.
 export interface ToolDisplay {

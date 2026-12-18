@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, describe, test } from 'node:test';
 import { MockProvider, textTurn, toolCallTurn } from '@long/ai';
 import type { ChatRequest } from '@long/ai';
-import { createChatServer, parseWorkspaceList, resolveToolSelection } from '../examples/chat-server.ts';
+import { createChatServer, parseWorkspaceList, resolveToolSelection } from '../packages/host/src/chat-server.ts';
 
 function echoProvider(): MockProvider {
   const turn = (request: ChatRequest) => {
@@ -135,8 +135,8 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
 }
 
 test('streamed manual compaction handles legacy messages, retries, recovery and terminal errors', async () => {
-  const {requestCompact} = await import('../examples/web/compact-request.js');
-  const {SessionStore} = await import('../examples/chat-store.ts');
+  const {requestCompact} = await import('@long/shared/compact-request');
+  const {SessionStore} = await import('../packages/host/src/chat-store.ts');
   const app = await startServer();
   try {
     const store = new SessionStore(app.dataDir);
@@ -193,7 +193,7 @@ test('streamed manual compaction handles legacy messages, retries, recovery and 
 
 test('manual compaction is exclusive, commits only a summary and rejects stale snapshots', async () => {
   const app = await startServer();
-  const { SessionStore } = await import('../examples/chat-store.ts');
+  const { SessionStore } = await import('../packages/host/src/chat-store.ts');
   const store = new SessionStore(app.dataDir);
   function deferred() {
     let resolve!: () => void;
@@ -264,7 +264,7 @@ test('ordinary retired historical owner can send without checkout recovery',asyn
  const dir=mkdtempSync(join(tmpdir(),'path-chat-'));temporaryDirs.push(dir);
  const cwd=mkdtempSync(join(tmpdir(),'path-chat-cwd-'));temporaryDirs.push(cwd);
  await writeFile(join(dir,'workspaces.json'),JSON.stringify({schemaVersion:1,workspaces:[{path:cwd,retiredId:'historical-owner'}]}));
- const {SessionStore}=await import('../examples/chat-store.ts');const historical=await new SessionStore(dir).create('historical-owner');
+ const {SessionStore}=await import('../packages/host/src/chat-store.ts');const historical=await new SessionStore(dir).create('historical-owner');
  const server=await startServer({},dir);try{
   const response=await api(server.baseUrl,'POST','/api/chat',{sessionId:historical.id,message:'continue'});assert.equal(response.status,200);await response.text();
   assert.equal(JSON.parse(readFileSync(join(dir,'workspaces.json'),'utf8')).schemaVersion,2);
@@ -275,7 +275,7 @@ test('simultaneous starts through different historical workspace IDs may share a
   const dir = mkdtempSync(join(tmpdir(), 'alias-lock-')); temporaryDirs.push(dir);
   const cwd = realpathSync.native(dir);
   await writeFile(join(dir, 'workspaces.json'), JSON.stringify([{path:cwd,retiredId:'first'}, {path:cwd,ownerId:'second'}]));
-  const {SessionStore} = await import('../examples/chat-store.ts');
+  const {SessionStore} = await import('../packages/host/src/chat-store.ts');
   const store = new SessionStore(dir);
   const sessions = [await store.create('first'), await store.create('second')];
   let release!: () => void;
@@ -314,7 +314,7 @@ test('explicit session cwd controls prompt and execution context instead of owne
 test('registering a retired directory permits new chat without rebinding history, including restart', async () => {
   const dir=mkdtempSync(join(tmpdir(),'new-history-'));temporaryDirs.push(dir);
   const repo=join(dir,'repo');await promisify(execFile)('git',['init',repo]);
-  const {workspaceId,SessionStore}=await import('../examples/chat-store.ts');
+  const {workspaceId,SessionStore}=await import('../packages/host/src/chat-store.ts');
   const path=realpathSync.native(repo),oldId=workspaceId(path);
   await writeFile(join(dir,'workspaces.json'),JSON.stringify([{retiredId:oldId,path,projectRoot:path}]));
   const store=new SessionStore(dir),history=await store.create(oldId);
@@ -336,7 +336,7 @@ test('registering a retired directory permits new chat without rebinding history
 test('unregistered history is visible without inventing a directory and cannot execute', async () => {
   const server = await startServer();
   try {
-    const {SessionStore} = await import('../examples/chat-store.ts');
+    const {SessionStore} = await import('../packages/host/src/chat-store.ts');
     const record = await new SessionStore(server.dataDir).create('orphan-owner');
     const {workspaces} = await (await fetch(server.baseUrl+'/api/workspaces')).json();
     const orphan = workspaces.find((w:{id:string})=>w.id==='orphan-owner');
@@ -389,7 +389,7 @@ test('worktree API selects a real checkout, preserves session ownership and reta
     const idFor = (path:string) => candidates.find(t=>t.path===path)!.checkoutId;
     assert.ok(idFor(workspace.path));
     assert.equal((await post({action:'remove',path:workspace.path})).status,409);
-    const { SessionStore } = await import('../examples/chat-store.ts');
+    const { SessionStore } = await import('../packages/host/src/chat-store.ts');
     const store = new SessionStore(server.dataDir);
     const saved = (await store.get(session.id))!;
     saved.messages = [{role:'user',content:'old '.repeat(500)}, {role:'user',content:'latest'}];
@@ -474,7 +474,7 @@ test('worktree API selects a real checkout, preserves session ownership and reta
       assert.equal(detail.workspaceUnavailable, true);
       assert.equal((await api(server.baseUrl,'POST','/api/chat',{sessionId:created.session.id,message:'no directory'})).status,409);
     } finally { await rename(moved, replacement.workspace.path); }
-    const {PathWorkspaceRegistry} = await import('../examples/path-workspace-registry.ts');
+    const {PathWorkspaceRegistry} = await import('../packages/host/src/path-workspace-registry.ts');
     const reloaded = new PathWorkspaceRegistry(server.dataDir);
     await reloaded.load([]);
     assert.equal(reloaded.get(workspace.id)?.path, workspace.path);
@@ -604,7 +604,7 @@ test('session list isolates a corrupt file, but workspace removal requires a com
 
 test('CLI help follows the selected locale without changing command names', async () => {
   for (const locale of ['zh-CN', 'en']) {
-    const { stdout } = await promisify(execFile)(process.execPath, ['examples/cli.ts', '--help'], { env: { ...process.env, LONG_LOCALE: locale } });
+    const { stdout } = await promisify(execFile)(process.execPath, ['apps/cli/src/cli.ts', '--help'], { env: { ...process.env, LONG_LOCALE: locale } });
     assert.match(stdout, locale === 'en' ? /Usage:/ : /用法：/);
     assert.ok(stdout.includes('/resume ID'));
   }
@@ -613,7 +613,7 @@ test('CLI help follows the selected locale without changing command names', asyn
 test('CLI streams an answer and continues the same session', async () => {
   const server = await startServer();
   try {
-    const run = (...args: string[]) => promisify(execFile)(process.execPath, ['examples/cli.ts', ...args], {
+    const run = (...args: string[]) => promisify(execFile)(process.execPath, ['apps/cli/src/cli.ts', ...args], {
       env: { ...process.env, LONG_LOCALE: 'en', PORT: new URL(server.baseUrl).port },
     });
     const first = await run('--workspace', server.dataDir, 'hello');
@@ -627,7 +627,7 @@ test('CLI streams an answer and continues the same session', async () => {
 test('interactive CLI accepts multiple prompts, reviews history and switches session model', async () => {
   const server = await startServer({ models: ['test-model', 'second-model'] });
   try {
-    const run = promisify(execFile)(process.execPath, ['examples/cli.ts', '--workspace', server.dataDir], {
+    const run = promisify(execFile)(process.execPath, ['apps/cli/src/cli.ts', '--workspace', server.dataDir], {
       env: { ...process.env, LONG_LOCALE: 'en', PORT: new URL(server.baseUrl).port },
     });
     run.child.stdin!.end('first\n/model second-model\nsecond\n/history\n/sessions\n/exit\n');
@@ -702,19 +702,19 @@ test('history revision is stable across reads and renames, but changes with hist
     await response.text();
     const changed = await (await fetch(server.baseUrl + path)).json();
     assert.notEqual(changed.historyRevision, first.historyRevision);
-    assert.equal((await fetch(`${server.baseUrl}/session-view-cache.js`)).status, 200);
+    assert.equal((await fetch(`${server.baseUrl}/session-view-cache.js`)).status, 404);
   } finally { await server.close(); }
 });
 
 describe('chat server: run limits', () => {
   test('long shell tasks have no default or outer deadline', () => {
-    const source = readFileSync(new URL('../examples/chat-server.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../packages/host/src/chat-server.ts', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /shellTimeoutMs:/);
     assert.match(source, /toolTimeoutMs: 0/);
   });
 
   test('non-editable controls hide the caret without removing keyboard focus', () => {
-    const css = readFileSync(new URL('../examples/web/styles.css', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../apps/web/src/shared/styles.css', import.meta.url), 'utf8');
     assert.match(css, /button, summary, \[role="button"\] \{ caret-color: transparent; user-select: none; \}/);
     assert.match(css, /input, textarea, \[contenteditable\]:not\(\[contenteditable="false"\]\) \{ caret-color: auto; user-select: text; \}/);
     assert.match(css, /\.session-rename\s*\{\s*cursor: text;/);
@@ -812,22 +812,18 @@ describe('chat server: static + info', () => {
   test('serves the page and its modules', async () => {
     const server = await startServer();
     try {
-      const page = await fetch(`${server.baseUrl}/legacy/`);
+      const retired = await fetch(`${server.baseUrl}/legacy/`);
+      assert.equal(retired.status, 404);
+      const page = await fetch(`${server.baseUrl}/`);
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type') ?? '', /text\/html/);
       const html = await page.text();
-      assert.match(html, /<title>Long<\/title>/);
-      for (const id of ['workspace-toggle', 'current-project', 'session-search', 'sidebar-backdrop', 'jump-bottom', 'model-select', 'stop']) {
-        assert.match(html, new RegExp(`id="${id}"`));
-      }
+      assert.match(html, /<title>Long(?: · V2)?<\/title>/);
+      assert.match(html, /src="\/v2\/assets\/[^\"]+\.js"/);
+      const webIndex = await fetch(`${server.baseUrl}/v2/`);
+      assert.equal(webIndex.status, 200);
+      assert.match(await webIndex.text(), /<title>Long · V2<\/title>/);
 
-      for (const asset of ['/app.js', '/markdown.js', '/styles.css', '/dragon.svg']) {
-        const response = await fetch(`${server.baseUrl}${asset}`);
-        assert.equal(response.status, 200, asset);
-      }
-
-      assert.match(html, /rel="icon"[^>]*href="\/long-pal\.svg"/);
-      assert.match(html, /class="long-wordmark"[^>]*src="\/long-word\.svg"/);
       for (const asset of ['/long-pal.svg', '/long-word.svg']) {
         const response = await fetch(`${server.baseUrl}${asset}`);
         assert.equal(response.status, 200, asset);
@@ -1027,8 +1023,8 @@ describe('chat server: chat', () => {
   });
 
   test('bash timeout notice survives SSE, reopening history and locale changes', async () => {
-    const { createLocale } = await import('../examples/web/i18n.js');
-    const { runErrorNotice } = await import('../examples/web/error-locale.js');
+    const { createLocale } = await import('@long/shared/i18n');
+    const { runErrorNotice } = await import('@long/shared/error-locale');
     const provider = new MockProvider([toolCallTurn([{ id: 'delay', name: 'bash', arguments: { command: 'printf raw-out; printf raw-err >&2; sleep 4', timeoutMs: 1500 } }])]);
     const server = await startServer({ provider, restrictedMode: false });
     try {
@@ -1042,7 +1038,7 @@ describe('chat server: chat', () => {
       assert.equal(`Run failed: ${events.find(e => e.type === 'error')?.detail}`, english);
       assert.equal(runErrorNotice(events.find(e => e.type === 'done')?.result, locale.t), english);
       const { runs, messages } = await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json();
-      const { shellCardContent } = await import('../examples/web/shell-card.js');
+      const { shellCardContent } = await import('@long/shared/shell-card');
       const liveTool = events.find(e => e.type === 'tool-result')?.result as unknown as { content: string };
       const savedTool = messages.find((m: {role: string}) => m.role === 'tool');
       for (const tool of [liveTool, savedTool]) {

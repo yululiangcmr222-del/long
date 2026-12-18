@@ -4,7 +4,7 @@
   "private": true,
   "workspaces": [
     "packages/*",
-    "apps/web"
+    "apps/*"
   ],
   "dependencies": {
     "@long/agent-core": "0.1.0",
@@ -17,7 +17,10 @@
     "ink-text-input": "^6.0.0",
     "marked": "^18.4.0",
     "react": "^19.3.1",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "@long/shared": "0.1.0",
+    "@long/host": "0.1.0",
+    "@long/cli": "0.1.0"
   },
   "description": "Long: a local-first AI coding agent in TypeScript with terminal, web and desktop clients, supporting OpenAI-compatible models.",
   "homepage": "https://github.com/yululiangcmr222-del/long#readme",
@@ -44,32 +47,37 @@
   },
   "scripts": {
     "build:ai": "npm run build --workspace @long/ai",
-    "build:packages": "node scripts/prepare-web-i18n.mjs && npm run build:ai && npm run build --workspace @long/agent-core && npm run build --workspace @long/agent-runtime && npm run build --workspace @long/coding-agent",
+    "build:packages": "npm run build:shared && npm run build:ai && npm run build --workspace @long/agent-core && npm run build --workspace @long/agent-runtime && npm run build --workspace @long/coding-agent && npm run build:host",
     "pretypecheck": "npm run build:packages",
-    "typecheck": "tsc -p tsconfig.json && npm run typecheck -w @long/web",
-    "build:web": "node scripts/prepare-web-i18n.mjs && npm run build -w @long/web",
-    "build": "npm run build:packages && npm run build:web",
-    "package:desktop": "gh workflow run desktop.yml",
+    "typecheck": "tsc -p tsconfig.json && npm run typecheck -w @long/web && npm run typecheck -w @long/host && npm run typecheck -w @long/server && npm run typecheck -w @long/cli",
+    "build:web": "npm run build:shared && npm run build:web:assets",
+    "build:web:assets": "npm run build -w @long/web && node scripts/copy-web-dist.mjs",
+    "build": "npm run build:packages && npm run build:web:assets",
+    "package:desktop": "npm --prefix apps/desktop run package",
     "pretest": "npm run build",
     "predemo": "npm run build:packages",
-    "prechat": "npm run build",
     "predemo:agent": "npm run build:packages",
     "demo:agent": "node examples/agent.ts",
     "predemo:ai": "npm run build:ai",
     "demo:ai": "node examples/ai.ts",
     "test": "node --test test/*.test.ts",
-    "test:scroll-browser": "node scripts/check-chat-scroll.mjs",
     "demo": "node examples/demo.ts",
     "precli": "npm run build:packages",
-    "cli": "node examples/cli.ts",
-    "chat": "node examples/chat-server.ts",
-    "check": "npm run typecheck && npm test"
+    "cli": "node apps/cli/src/cli.ts",
+    "chat": "node apps/server/src/main.ts",
+    "check": "npm run typecheck && npm test",
+    "build:host": "npm run build --workspace @long/host",
+    "build:shared": "npm run build --workspace @long/shared",
+    "prechat": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0",
     "playwright-core": "^1.66.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
   }
 }

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { listTrees, addTree, removeTree, checkoutIdentity, LocalTreeChanges, CheckoutChanged } from '../examples/worktrees.ts';
+import { listTrees, addTree, removeTree, checkoutIdentity, LocalTreeChanges, CheckoutChanged } from '../packages/host/src/worktrees.ts';
 test('local worktrees: grouped paths, occupied branches, dirty refusal and branch retention', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'long-wt-')); t.after(() => rm(dir,{recursive:true,force:true}));
   const root=join(dir,'repo'); await mkdir(root);
@@ -24,7 +24,7 @@ test('local worktrees: grouped paths, occupied branches, dirty refusal and branc
 });
 
 test('registered subdirectory stays bound to its original checkout', async t => {
-  const { WorkspaceRegistry } = await import('../examples/chat-store.ts');
+  const { WorkspaceRegistry } = await import('../packages/host/src/chat-store.ts');
   const dir = await mkdtemp(join(tmpdir(),'long-wt-subdir-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
   const root = join(dir,'repo'); await mkdir(root);
@@ -41,7 +41,7 @@ test('registered subdirectory stays bound to its original checkout', async t => 
 });
 
 test('v1 unverified Git subdirectory stays history-only until explicitly registered', async t => {
-  const { WorkspaceRegistry, workspaceId } = await import('../examples/chat-store.ts');
+  const { WorkspaceRegistry, workspaceId } = await import('../packages/host/src/chat-store.ts');
   const dir = await mkdtemp(join(tmpdir(),'long-wt-upgrade-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
   const root = join(dir,'repo'); await mkdir(root);

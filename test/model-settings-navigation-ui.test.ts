@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../examples/web/model-settings.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../apps/web/src/shared/model-settings.js', import.meta.url), 'utf8');
 test('editing a name does not replace the navigation button being clicked', () => {
   const start = source.indexOf("  for (const id of ['settings-provider-id'");
   const end = source.indexOf("  $('settings-default-open').addEventListener", start);

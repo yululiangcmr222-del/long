@@ -81,6 +81,7 @@ export interface ShellResult {
   aborted?: boolean;
   durationMs: number;
   terminationRequested?: boolean;
+  /** Child `close` observed after a termination request; not proof that detached work stopped. */
   cleanupConfirmed?: boolean;
   cleanupTimedOut?: boolean;
   outcomeUnknown?: boolean;
@@ -868,6 +869,7 @@ export function runShell(
       });
     });
     const requestTermination = () => {
+      if (terminationRequested) return;
       terminationRequested = true;
       killProcessTree(child.pid);
       closing.arm();
@@ -881,7 +883,7 @@ export function runShell(
       requestTermination();
     }, options.timeoutMs);
 
-    function finish(exitCode: number | null, extra?: Record<string, unknown>): void {
+    function finish(exitCode: number | null, extra?: Record<string, unknown>, closeObserved = false): void {
       if (settled) return;
       settled = true;
       closing.dispose();
@@ -924,7 +926,7 @@ export function runShell(
         aborted,
         durationMs: Date.now() - startedAt,
         ...(terminationRequested ? { terminationRequested } : {}),
-        ...(terminationRequested && !cleanupTimedOut ? { cleanupConfirmed: true } : {}),
+        ...(terminationRequested && closeObserved ? { cleanupConfirmed: true } : {}),
         ...(cleanupTimedOut ? { cleanupTimedOut } : {}),
         ...(timedOut || aborted ? { outcomeUnknown: true } : {}),
         ...extra,
@@ -963,7 +965,7 @@ export function runShell(
     child.stderr.on('data', (chunk: Buffer) => capture('stderr', chunk));
 
     child.on('error', (error: Error) => finish(null, { error: error.message }));
-    child.on('close', (code: number | null) => finish(code));
+    child.on('close', (code: number | null) => finish(code, undefined, true));
   });
 }
 

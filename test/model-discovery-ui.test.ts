@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeDiscoveredModels } from '../examples/web/model-discovery.js';
+import { mergeDiscoveredModels } from '../apps/web/src/shared/model-discovery.js';
 
 test('discovered models populate and select a real returned ID while preserving metadata', () => {
   const existing = { id: 'existing', name: 'My model', tokenParameter: 'max_tokens', contextWindow: 8192 };

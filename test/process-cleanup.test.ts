@@ -52,12 +52,16 @@ fs.writeFileSync('pid', String(child.pid)); child.unref(); process.stdout.write(
       const result = await tool.execute(kind === 'bash'
         ? { command: `"${process.execPath}" parent.cjs` } : { code },
       { toolCallId: 'pipes', signal: new AbortController().signal, messages: [] });
-      assert.equal((result as { outcomeUnknown: boolean }).outcomeUnknown, true);
+      const diagnostics = result as {
+        outcomeUnknown: boolean; cleanupTimedOut?: boolean; cleanupConfirmed?: boolean; durationMs: number;
+      };
+      assert.equal(diagnostics.outcomeUnknown, true);
+      assert.equal(diagnostics.cleanupTimedOut, true);
+      assert.equal(diagnostics.cleanupConfirmed, undefined);
+      assert.ok(diagnostics.durationMs >= 0);
       assert.equal(tool.outcomeUnknown!(result), true);
       if (kind === 'bash') {
-        const shell = result as { warning: string; outputFile: string; cleanupTimedOut?: boolean; durationMs: number };
-        assert.equal(shell.cleanupTimedOut, true);
-        assert.ok(shell.durationMs >= 0);
+        const shell = result as { warning: string; outputFile: string };
         assert.match(shell.warning, /cleanup could not be confirmed/);
         assert.match(shell.warning, /head\/tail preview/);
         assert.match(await readFile(shell.outputFile, 'utf8'), /partial-output/);

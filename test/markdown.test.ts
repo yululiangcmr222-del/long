@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { escapeHtml, renderMarkdown } from '../examples/web/markdown.js';
+import { escapeHtml, renderMarkdown } from '../apps/web/src/shared/markdown.js';
 
 describe('markdown: blocks', () => {
   test('renders headings, paragraphs and horizontal rules', () => {

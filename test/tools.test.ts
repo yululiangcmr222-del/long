@@ -28,7 +28,7 @@ const addTool = defineTool({
 
 test('registry renders diagnostics once and preserves external reasons', async () => {
   const registry = new ToolRegistry([addTool]);
-  const { createLocale } = await import('../examples/web/i18n.js');
+  const { createLocale } = await import('@long/shared/i18n');
   const locale = createLocale();
   for (const language of ['en', 'zh-CN']) {
     locale.setLocale(language);

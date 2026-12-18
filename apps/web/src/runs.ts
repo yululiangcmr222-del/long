@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import { getLocale, t } from '../../../examples/web/i18n.js';
+import { getLocale, t } from '@long/shared/i18n';
 import { readEvents, type ChatEvent } from './stream';
 
 import {mutate,ApiError} from './api';
-import { requestCompact } from '../../../examples/web/compact-request.js';
+import { requestCompact } from '@long/shared/compact-request';
 import {trimIdle} from './idle';
 import type {ToolCall} from './stream';
-import {createRunProgress,updateRunProgress} from '../../../examples/web/run-progress.js';
+import {createRunProgress,updateRunProgress} from './shared/run-progress.js';
 export type DraftFile = { key: string; name: string; source?: File; preview?: string };
 export type RunFolds={trace?:boolean;thought?:boolean;opened:Set<string>};
 export interface Run {
@@ -27,6 +27,7 @@ export interface Run {
   text:string;
   reasoning:string;
   tool?:string;
+  error?:string;
   notice?:string;
 }
 
@@ -64,10 +65,10 @@ export function applyEvent(run:Run, event:ChatEvent, batch:ReturnType<typeof too
       run.feedbacks=[...(run.feedbacks??[]),run.feedback!];
       break;
     }
-    case 'error': run.notice = event.detail ?? t('reader.error'); break;
+    case 'error': run.error = event.detail ?? t('reader.error'); break;
     case 'done':
       if (!run.text) run.text = event.result?.text ?? '';
-      if (event.result?.error) run.notice = event.result.error;
+      if (event.result?.error) run.error = event.result.error;
       if (event.result?.aborted) run.notice = t('reader.cancelled');
   }
 }
@@ -267,8 +268,10 @@ function createChannel(id:string) {
           return;
         }
         if (!response.body) throw Error('No SSE');
+        let savedError=false;
         await readEvents(response.body, event => {
           applyEvent(run,event,batch??=toolBatch(run.tools));
+          if(event.type==='done')savedError=!!event.result?.error;
           if(event.type==='run-start')runChanged(id);
           if(event.type==='steer' && event.instructionId && run.runId){
             if(run.steering)consumedDuringSend.add(event.instructionId);
@@ -276,11 +279,12 @@ function createChannel(id:string) {
           }
           if (!frame) frame = requestAnimationFrame(publish);
         });
-        notice = run.notice ?? '';
+        // A completed result is already persisted; its error belongs to the reply.
+        notice = run.notice ?? (run.error && !savedError ? run.error : '');
       } catch (error) {
         // A failed chat connection is ambiguous: retain input but never replay the POST.
         if(!receivedHeaders)restore();
-        notice = sendingChat ? run.notice ?? t('reader.lost') : (error as Error).message;
+        notice = sendingChat ? run.notice ?? run.error ?? t('reader.lost') : (error as Error).message;
       } finally {
         live = undefined;
         runChanged(id);

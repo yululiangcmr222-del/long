@@ -32,6 +32,11 @@ interface CodeEnvelope {
   error?: { name: string; message: string };
   exitCode: number | null;
   timedOut: boolean;
+  durationMs: number;
+  terminationRequested?: boolean;
+  cleanupConfirmed?: boolean;
+  cleanupTimedOut?: boolean;
+  outcomeUnknown?: boolean;
 }
 
 before(() => {
@@ -129,6 +134,27 @@ describe('run_js', () => {
     const payload = JSON.parse(result.content) as CodeEnvelope;
     assert.equal(payload.timedOut, true);
     assert.equal(payload.ok, false);
+    assert.equal(payload.terminationRequested, true);
+    assert.equal(payload.cleanupConfirmed, true);
+    assert.equal(payload.cleanupTimedOut, undefined);
+    assert.equal(payload.outcomeUnknown, true);
+    assert.equal(result.outcomeUnknown, true);
+    assert.ok(payload.durationMs >= 0);
+  });
+
+  test('keeps interruption diagnostics parseable when the child already wrote a large result', async () => {
+    const result = await registry.execute(call('run_js', {
+      code: 'setInterval(() => {}, 1000); console.log("keep me"); return "x".repeat(150000);',
+      timeoutMs: 2500,
+    }), { ...context, translate: key => key === 'feedback.codeOutputOmitted' ? '输出已省略' : key });
+    const payload = JSON.parse(result.content);
+    assert.equal(payload.timedOut, true);
+    assert.equal(payload.cleanupConfirmed, true);
+    assert.equal(payload.outcomeUnknown, true);
+    assert.equal(result.isError, true);
+    assert.equal(payload.result, null);
+    assert.deepEqual(payload.logs, ['log: keep me']);
+    assert.equal(payload.warning, '输出已省略');
   });
 
   test('can be the only tool', () => {

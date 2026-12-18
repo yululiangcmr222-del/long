@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { SessionStore } from '../examples/chat-store.ts';
+import { SessionStore } from '../packages/host/src/chat-store.ts';
 import { OpenAICompatibleProvider, TurnAssembler, type LLMProvider, type Message } from '@long/ai';
-import { compactingProvider, projectContext, type CompactionRecord } from '../examples/context-compaction.ts';
+import { compactingProvider, projectContext, type CompactionRecord } from '../packages/host/src/context-compaction.ts';
 
 test('ten offline compactions reload from disk without replaying archived tasks or losing tool pairs', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'long-compaction-'));

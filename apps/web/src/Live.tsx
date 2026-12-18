@@ -6,24 +6,24 @@ import type {ChatEvent} from './stream';
 import type {RunFolds} from './runs';
 import {toolText} from './tool-display';
 import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { getLocale, onLocaleChange, t } from '../../../examples/web/i18n.js';
-import {AssistantHead,CopyBody,ToolTrace,ToolSummary,FileChanges} from './MessageControls';
+import { getLocale, onLocaleChange, t } from '@long/shared/i18n';
+import {AssistantHead,CopyBody,ToolTrace,ToolSummary,FileChanges,RunError} from './MessageControls';
 import {Photo,ToolBody} from './Media';
 import { applyEvent, useChannel, type Run, type Channel } from './runs';
 import { api, type Snapshot } from './api';
 import type { DraftFile } from './runs';
 
 let nextDraftFile = 0;
-import { bindFileMentions } from '../../../examples/web/file-mentions.js';
+import { bindFileMentions } from './shared/file-mentions.js';
 import { TextWindow } from './TextWindow';
 import {stablePrefix} from './blocks';
 import {watchCode} from './highlight';
-import {renderMarkdown} from '../../../examples/web/markdown.js';
-import { updateMarkdown } from '../../../examples/web/update-markdown.js';
+import {renderMarkdown} from './shared/markdown.js';
+import { updateMarkdown } from './shared/update-markdown.js';
 
 type Props = { channel:Channel; snapshot:Snapshot };
 
-import {describeRunProgress} from '../../../examples/web/run-progress.js';
+import {describeRunProgress} from './shared/run-progress.js';
 
 function Activity({progress,lastActivity}:{progress:Run['progress'];lastActivity?:number}) {
   const [mounted]=useState(Date.now);
@@ -127,6 +127,7 @@ export function Live({channel,snapshot,follow}:Props & {follow:()=>void}) {
     {run.text.length<24000 ? <StreamingText text={run.text}/> : <TextWindow text={run.text} live format={value=><StreamingText text={value}/>}/>}
     {!local && preview?.truncated && <p>{t('reader.partial')}</p>}
     {run.tools&&<FileChanges tools={run.tools}/>}
+    {run.error && !run.tools?.some(item=>item.result?.isError) && <RunError message={run.error}/>}
     <div className="message-footer"><CopyBody text={run.text}/></div>
     <Activity progress={run.progress} lastActivity={run.lastActivity}/>
     </article>
@@ -139,18 +140,27 @@ function Recovery({channel,snapshot}:Props) {
   const saving=recovery?.pending;
   const error=recovery && recovery.runId===blocked?.runId ? recovery.error : undefined;
   if(!blocked) return null;
-  const {recoveryAction:action,toolHint,runId}=blocked;
-  const hint=typeof toolHint==='string' ? toolHint : toolHint && t(toolHint.phase==='requested'?'feedback.batchRequested':'feedback.batchReturned',{step:toolHint.step,batch:toolHint.batch});
+  const {recoveryAction:action,runId}=blocked;
+  const outcomeUnknown=blocked.reason==='outcome-unknown';
+  const hint=blocked.toolHint;
   const review=action==='acknowledge';
   async function recover() {
     if(saving || channel.busy() || !confirm(t(review?'feedback.confirmReview':'feedback.confirmSave')))return;
     if(action==='retry-save'||action==='acknowledge')await channel.recover(runId,action);
   }
-  return <div role="alert">
-    {t(blocked.reason==='outcome-unknown'?'feedback.reviewWarning':'feedback.saveWarning')}
-    {hint && t('feedback.lastTool',{hint})}
-    {(review || action==='retry-save') && <button className="button" data-reader-recover disabled={saving} onClick={()=>void recover()}>{t(review?'feedback.reviewed':'feedback.retrySave')}</button>}
-    {error}
+  return <div className="reader-recovery">
+    <div className="reader-recovery-row">
+      <div role="alert">
+        <strong>{t(outcomeUnknown?'reader.reviewTitle':'reader.saveTitle')}</strong>
+        <p>{t(outcomeUnknown?'reader.reviewSummary':'reader.saveSummary')}</p>
+      </div>
+      {(review || action==='retry-save') && <button type="button" className="button" data-reader-recover disabled={saving} onClick={()=>void recover()}>{t(review?'reader.confirmReviewed':'feedback.retrySave')}</button>}
+    </div>
+    {hint && <details className="reader-recovery-details">
+      <summary>{t('reader.recoveryDetails')}</summary>
+      <p>{t('feedback.lastTool',{hint:typeof hint==='string'?hint:t(hint.phase==='requested'?'feedback.batchRequested':'feedback.batchReturned',{step:hint.step,batch:hint.batch})})}</p>
+    </details>}
+    {error && <p className="reader-recovery-error" role="alert">{error}</p>}
   </div>;
 }
 
@@ -181,7 +191,7 @@ function SteeringQueue({channel,runId,sessionId,submitting,focus}:{channel:Props
   }}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>{t('reader.withdraw')}</button></div>)}</section>;
 }
 
-export function Composer({channel,snapshot,latest,options,before,submitHome}:Props & {latest:()=>void;options:React.ReactNode;before?:React.ReactNode;submitHome?:()=>void}) {
+export function Composer({channel,snapshot,latest,options,before,submitHome,openSession}:Props & {latest:()=>void;options:React.ReactNode;before?:React.ReactNode;submitHome?:()=>void;openSession?:(id:string)=>void}) {
   const draft = useChannel(channel,()=>channel.draft);
   const picker=useRef<HTMLInputElement>(null);
   const images = useChannel(channel,()=>channel.images);
@@ -208,18 +218,19 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
         if(!file.size || file.size>20*1024*1024) throw Error(t(image?'reader.imageSourceSize':'feedback.fileSize'));
         checkDraft();
         if(channel.busy()) break;
-        const asset:DraftFile={key:String(++nextDraftFile),name:file.name,source:file};
+        let preview: string | undefined;
+        let previewError='';
+        if(image) {
+          try{preview=(await prepareImage(file)).url;}catch(e){previewError=e instanceof Error?e.message:String(e);}
+          checkDraft();
+          if(channel.busy()) break;
+        }
+        if(!preview && channel.files.filter(asset=>asset.source).length>=4) throw Error(t('reader.fileLimit'));
+        const asset:DraftFile={key:String(++nextDraftFile),name:file.name,...(preview?{preview}:{source:file})};
         channel.setFiles([...channel.files,asset]);
         version=channel.submission().version;
-        if(image) {
-          let prepared:Awaited<ReturnType<typeof prepareImage>>;
-          try{prepared=await prepareImage(file);}catch(e){
-            failure=[failure,t('reader.previewFailed',{name:file.name})+' '+(e as Error).message].filter(Boolean).join('\n');
-            checkDraft();continue;
-          }
-          checkDraft();
-          channel.setFiles(channel.files.map(f=>f===asset?{key:f.key,name:f.name,preview:prepared.url}:f));
-          version=channel.submission().version;
+        if(image && !preview){
+          failure=[failure,t('reader.previewFailed',{name:file.name})+' '+previewError].filter(Boolean).join('\n');
         }
       }
     } catch(e){failure=[failure,(e as Error).message].filter(Boolean).join('\n');} finally {channel.finishUpload(failure);}
@@ -238,6 +249,7 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
   const pendingStop=useChannel(channel,()=>channel.stopping(active?.runId));
   const stopping = stoppingLocal || pendingStop || (!busy && snapshot.activeRun?.cancelling);
   const blocked = snapshot.workspaceUnavailable || snapshot.blockedRun || snapshot.startConflict;
+  const blockedOwner = snapshot.startConflict?.blockedSessionId;
   const can=capabilities({active:!!active,runId:active?.runId,stopping:!!stopping,steering:!!steering,
     text:!!draft.trim(),images:!!files.length || !!images.length,workspace:!!workspaceId,loading,blocked:!!blocked,recovery:!!snapshot.blockedRun});
   function submit() {
@@ -260,9 +272,13 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
     {error && <p role="alert">{error}</p>}
     <div className="image-previews">{files.map((file,i)=><div className="attachment-tile" key={file.key} title={file.name}>{file.preview?<Photo src={file.preview} size={64}/>:<span>{file.name}</span>}<button type="button" className="attachment-remove" onClick={()=>channel.setFiles(files.filter((_,j)=>i!==j))} title={t('feedback.removeImage')} aria-label={t('feedback.removeImage')}>×</button></div>)}</div>
 
-    {notice && <p role="alert">{notice}</p>}
+    {notice && <p className="composer-notice" role="alert">{notice}</p>}
     {snapshot.blockedRun && <Recovery key={snapshot.blockedRun.runId} channel={channel} snapshot={snapshot}/>}
-    {!active && !snapshot.blockedRun && !!blocked && <p role="alert">{snapshot.startConflict?.error ?? t('reader.blocked')}</p>}
+    {!active && !snapshot.blockedRun && !!blocked && (blockedOwner && openSession ?
+      <div className="reader-recovery reader-recovery-row">
+        <span role="alert">{t('reader.blockedBySession')}</span>
+        <button type="button" className="button" data-open-blocking-session onClick={()=>openSession(blockedOwner)}>{t('reader.openBlockingSession')}</button>
+      </div> : <p role="alert">{snapshot.startConflict?.error ?? t('reader.blocked')}</p>)}
     <form className="composer-inner" onSubmit={e => {e.preventDefault();submit();}}>
       <div className="file-mentions" ref={panel} hidden/>
       <input ref={picker} hidden type="file" multiple disabled={!can.upload} onChange={e=>{void attach(Array.from(e.target.files ?? []));e.target.value='';}}/>
@@ -285,6 +301,6 @@ export function Composer({channel,snapshot,latest,options,before,submitHome}:Pro
         : <button key="send" id="send" type="submit" title={t('chat.sendHint')} className="button primary" disabled={!can.send}>{t('reader.send')}<span aria-hidden="true"> ↑</span></button>}
       </div></div>
     </form>
-    <div className="composer-foot"><span role="status">{t(active?'reader.active':blocked?'reader.blocked':'chat.ready')}</span></div>
+    {(active || !blocked) && <div className="composer-foot"><span role="status">{t(active?'reader.active':'chat.ready')}</span></div>}
   </div>;
 }

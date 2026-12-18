@@ -2,7 +2,7 @@
 
 ## 对照依据
 
-Long 以本仓库 `examples/chat-server.ts`、`examples/path-workspace-registry.ts`、`examples/workspace-path-store.ts`、`examples/web/app.js` 及回归测试为准。Pi Web 以本机安装的 `@agegr/pi-web 0.15.0`（Pi coding agent 1.5.0）、构建包中的 `.next/server/app/api/worktrees/route.js`、服务端 chunks `5582.js`、`6429.js`，以及[上游工作树文档](https://github.com/agegr/pi-web/blob/main/docs/worktrees.md)为依据。上游文档可能比安装版本更新；没有对 Pi Web 做运行时对等验收。
+Long 以本仓库 `examples/chat-server.ts`、`examples/path-workspace-registry.ts`、`examples/workspace-path-store.ts`、`apps/web/src/App.tsx` 及回归测试为准。Pi Web 以本机安装的 `@agegr/pi-web 0.15.0`（Pi coding agent 1.5.0）、构建包中的 `.next/server/app/api/worktrees/route.js`、服务端 chunks `5582.js`、`6429.js`，以及[上游工作树文档](https://github.com/agegr/pi-web/blob/main/docs/worktrees.md)为依据。上游文档可能比安装版本更新；没有对 Pi Web 做运行时对等验收。
 
 | 机制 | Long | Pi Web（所查证据） |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connectMcp } from '../examples/mcp.ts';
+import { connectMcp } from '../packages/host/src/mcp.ts';
 
 test('initialization deadline aborts an unanswered initialized notification', async () => {
   const root = await mkdtemp(join(tmpdir(), 'long-init-'));

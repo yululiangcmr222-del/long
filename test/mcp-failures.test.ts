@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { connectMcp } from '../examples/mcp.ts';
+import { connectMcp } from '../packages/host/src/mcp.ts';
 
 test('MCP bounds empty pagination and never forwards private stderr in failure diagnostics', async () => {
   const root = await mkdtemp(join(tmpdir(), 'long-mcp-fail-'));

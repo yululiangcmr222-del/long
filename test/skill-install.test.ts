@@ -42,8 +42,8 @@ test('skill installation transactions', async t => {
   child.execFile = replacement as unknown as typeof child.execFile;
   syncBuiltinESMExports();
   try {
-    const { SkillManager } = await import('../examples/skill-manager.ts');
-    const { skillSettings, loadSkills } = await import('../examples/skills.ts');
+    const { SkillManager } = await import('../packages/host/src/skill-manager.ts');
+    const { skillSettings, loadSkills } = await import('../packages/host/src/skills.ts');
     const manager = new SkillManager();
     await t.test('rejects a candidate exceeding the root limit without activating it', async () => {
       const limited = join(root, 'limited');

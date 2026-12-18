@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { bindTranslatedText } from '../examples/web/tool-locale.js';
+import { bindTranslatedText } from '../apps/web/src/shared/tool-locale.js';
 import { runInNewContext as evaluate } from 'node:vm';
 const runInNewContext = (code: string, context: object) => evaluate(code, { ...context, bindTranslatedText });
-import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from '../examples/web/run-progress.js';
+import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from '../apps/web/src/shared/run-progress.js';
 
 test('run progress reflects received model events, not an estimated percentage', () => {
   const progress = createRunProgress(true);
@@ -47,31 +47,6 @@ test('progress consumes duplicate IDs one occurrence at a time',()=>{
   assert.equal(progress.pending.size,0);
   updateRunProgress(progress,{type:'tool-call',call});
   assert.equal(progress.pending.size,1);
-});
-
-test('individual tool results do not collapse the trace', () => {
-  const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf("    case 'tool-result':", source.indexOf('function handleEvent('));
-  const end = source.indexOf("    case 'error':", start);
-  assert.ok(!source.slice(start, end).includes('trace.open'));
-});
-
-test('finished tool traces preserve expansion and result rows', () => {
-  const source = readFileSync(new URL('../examples/web/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('function settleToolCards(');
-  const end = source.indexOf('\n}', start) + 2;
-  const pending = { dataset: { state: 'pending' }, textContent: '', removeAttribute() {} };
-  const done = { dataset: { state: 'ok' }, textContent: '完成' };
-  const view = { trace: { open: true }, toolCards: new Map([['a', { status: pending }], ['b', { status: done }]]) };
-  runInNewContext(`${source.slice(start, end)}\nsettleToolCards(view);`, { view, paintToolTrace() {} });
-  assert.equal(view.trace.open, true);
-  assert.equal(pending.dataset.state, 'missing');
-  assert.equal(done.textContent, '完成');
-  assert.equal(view.toolCards.size, 2);
-  done.dataset.state = 'error';
-  view.trace.open = false;
-  runInNewContext(`${source.slice(start, end)}\nsettleToolCards(view);`, { view, paintToolTrace() {} });
-  assert.equal(view.trace.open, false, 'finishing also respects a manually collapsed trace');
 });
 
 test('compaction progress distinguishes initial and retry attempts', () => {

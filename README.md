@@ -1,4 +1,4 @@
-# <img src="examples/web/dragon.svg" width="48" height="48" alt=""> Long — Local-first AI Coding Agent
+# <img src="apps/web/public/dragon.svg" width="48" height="48" alt=""> Long — Local-first AI Coding Agent
 
 **An open-source AI coding assistant for your terminal, browser and desktop. Built with TypeScript, powered by OpenAI-compatible models.**
 
@@ -78,11 +78,10 @@ Use the settings panel for model configuration or copy [`.env.example`](.env.exa
 
 | Target | Build from the repository root | Output |
 | --- | --- | --- |
-| Windows or macOS desktop | `npm ci`, then `npm --prefix desktop ci` and `npm --prefix desktop run package` on the target OS | `.exe` or `.dmg` in `dist/desktop/`; end users do not need Node.js |
-| Both desktop installers | Push the desired revision to the GitHub default branch, then run `npm run package:desktop` with the GitHub CLI authenticated and Actions enabled | Download `Long-windows-latest` and `Long-macos-latest` from the [workflow](.github/workflows/desktop.yml) run’s artifacts |
+| Desktop installer for the current OS | Run `npm run package:desktop` on Windows or macOS after `npm ci` and `npm --prefix apps/desktop ci` | `.exe` or `.dmg` in `dist/desktop/` |
 | Portable web client | `npm ci`, then `npm run build` and `python scripts/package.py` (or `python3` on macOS) | `dist/Long.zip`; requires Python 3 to build and Node.js 22.18+ to run |
 
-The desktop workflow builds the remote revision, not uncommitted local changes. Unsigned desktop builds may trigger operating-system trust warnings. For the portable edition, extract the ZIP and run `Start.cmd` on Windows or `sh Start.command` on macOS. Keep the terminal open while using the web client.
+The desktop workflow builds the checked-out revision in CI. Unsigned desktop builds may trigger operating-system trust warnings. For the portable edition, extract the ZIP and run `Start.cmd` on Windows or `sh Start.command` on macOS. Keep the terminal open while using the web client.
 
 ## Skills and MCP
 
@@ -106,7 +105,7 @@ Long is distributed under the [MIT License](LICENSE).
 
 ## Development
 
-The execution core is split into four npm workspaces. The host uses the official MCP SDK and YAML parser for integrations; the CLI uses Ink/React. The optional desktop client uses Electron.
+The execution core and product host are split into npm workspaces. The host uses the official MCP SDK and YAML parser for integrations; the CLI uses Ink/React. The optional desktop client uses Electron.
 
 | Package | Responsibility |
 | --- | --- |
@@ -114,5 +113,7 @@ The execution core is split into four npm workspaces. The host uses the official
 | [`@long/agent-core`](packages/agent-core) | Agent loop, tool contracts, and conversation state |
 | [`@long/agent-runtime`](packages/agent-runtime) | Active runs, cancellation, and persistence coordination |
 | [`@long/coding-agent`](packages/coding-agent) | Workspace file operations and command execution |
+| [`@long/shared`](packages/shared) | Cross-client locales, history pagination and display helpers |
+| [`@long/host`](packages/host) | HTTP API, sessions, persistence and integrations |
 
 Run `npm run check` before submitting changes. It builds the workspaces, checks TypeScript, and runs the test suite. For behavior changes, include a regression test and identify the affected platform or provider when relevant. See the [architecture overview](docs/architecture.md) for the execution path.

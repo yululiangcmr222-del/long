@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
-import { getLocale,t } from '../../../examples/web/i18n.js';
-import { compactionRows, describeContextBudget } from '../../../examples/web/session-overview.js';
+import { getLocale,t } from '@long/shared/i18n';
+import { compactionRows, describeContextBudget } from '@long/shared/session-overview';
 import { api, type Snapshot } from './api';
 
 export interface Summary {

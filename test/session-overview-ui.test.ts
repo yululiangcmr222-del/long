@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { compactionOverview } from '../examples/context-compaction.ts';
-import { compactionRows, describeContextBudget, summarizeSession } from '../examples/web/session-overview.js';
+import { compactionOverview } from '../packages/host/src/context-compaction.ts';
+import { compactionRows, describeContextBudget, summarizeSession } from '@long/shared/session-overview';
 
 test('compaction overview limits recent entries, separates total usage and handles legacy checkpoints', () => {
   const legacy = { summary: 'private', firstKept: 1, tokensBefore: 100 };
@@ -32,10 +32,4 @@ test('threshold uses input plus reserve, and unknown window cannot trigger it', 
   const estimate = describeContextBudget({ estimatedInputTokens: 75, contextWindow: 100, reservedOutputTokens: 10 });
   assert.deepEqual(estimate, { inputPercent: 75, budgetPercent: 85, high: true, status: '已达预警阈值' });
   assert.equal(describeContextBudget({ estimatedInputTokens: 75, contextWindow: null, reservedOutputTokens: null })?.status, '窗口未知');
-});
-
-test('overview toggle is in the header and controls the collapsed panel', () => {
-  const html = readFileSync(new URL('../examples/web/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<header class="topbar">(?:(?!<\/header>)[\s\S])*id="context-budget"[^>]*aria-expanded="false"[^>]*aria-controls="session-overview"/);
-  assert.match(html, /id="session-overview"[^>]*\bhidden>/);
 });

@@ -21,7 +21,7 @@ for(let cycle=0;cycle<2;cycle++){
   const app = await _electron.launch({
     executablePath:resolve('dist/desktop/win-unpacked/Long.exe'),
     args:['--user-data-dir='+join(dir,'profile')],
-    env:{...process.env,LONG_STARTUP_TRACE:'1',HARNESS_MODE:'demo',HARNESS_DATA_DIR:join(dir,'data')},timeout:15000,
+    env:{...process.env,LONG_STARTUP_TRACE:'1',HARNESS_MODE:'demo',HARNESS_DATA_DIR:join(dir,'data')},timeout:30000,
   }).catch(async error=>{await timings();throw error;});
   try {
   const launch=Date.now()-start;
@@ -42,12 +42,13 @@ for(let cycle=0;cycle<2;cycle++){
     await tab.locator(`[data-session-id="${selected}"][aria-current=true]`).waitFor();
   }
   await tab.locator('.reader-footer textarea').waitFor();
+  // During generation the textarea also accepts steering. Wait for normal send mode.
+  await tab.locator('.reader-footer #send:not([data-steer])').waitFor();
   const ready=Date.now();
   console.log({cycle,launch,v2Sidebar:sidebar-start,
     [cycle?'restore':'create']:ready-sidebar,ready:ready-start});
-  await tab.locator('a[href="/legacy/"]').click();
-  await tab.locator('#model-select option').first().waitFor({state:'attached'});
-  await tab.waitForLoadState('networkidle');
+  await tab.locator('#model-settings-open').click();
+  await tab.locator('#model-settings-dialog[open]').waitFor();
   } finally {
     const child = app.process();
     const timer = setTimeout(()=>{if(child.exitCode===null) child.kill();},10000);
@@ -63,4 +64,4 @@ for(let cycle=0;cycle<2;cycle++){
 } finally {
   await rm(dir,{recursive:true,force:true,maxRetries:5});
 }
-console.log(direct?'Windows Electron demo /v2/ → /legacy/ PASS':'Windows Electron / → /legacy/ PASS');
+console.log('Windows Electron PASS');

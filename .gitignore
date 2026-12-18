@@ -8,9 +8,9 @@ dist/
 *.pem
 *.key
 .harness-chat/
-/examples/web/vendor/
-/examples/web/v2/
+/apps/web/dist/
 
 # Local agent scratch files and new Superpowers working notes
 /.superpowers/
 /docs/superpowers/**/*.md
+/web-dist/

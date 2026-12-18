@@ -34,9 +34,38 @@ export interface CodeRunResult {
   exitCode: number | null;
   timedOut: boolean;
   aborted?: boolean;
+  terminationRequested?: boolean;
+  /** Child `close` observed after a termination request; not proof that detached work stopped. */
+  cleanupConfirmed?: boolean;
+  cleanupTimedOut?: boolean;
   outcomeUnknown?: boolean;
   durationMs: number;
   errorKey?: string;
+}
+
+type Translate = NonNullable<Parameters<typeof tryTranslate>[0]>;
+
+// Keep the diagnostic envelope parseable under the registry's default 100k
+// character cap, even when a child wrote a full result before being interrupted.
+function boundInterruptedResult(value: CodeRunResult, translate?: Translate): CodeRunResult & { warning?: string } {
+  const budget = 64_000;
+  const fits = (part: unknown, limit: number) => {
+    try { return JSON.stringify(part, null, 2).length <= limit; }
+    catch { return false; }
+  };
+  if (fits(value, budget)) return value;
+  const { result, logs, error, ...diagnostics } = value;
+  const bounded: CodeRunResult = { ...diagnostics, logs: [], result: null };
+  if (error && fits(error, 8_000)) bounded.error = error;
+  let logBudget = 12_000;
+  for (const log of logs) {
+    const size = JSON.stringify(log).length + 6;
+    if (size > logBudget) break;
+    bounded.logs.push(log);
+    logBudget -= size;
+  }
+  if (fits({ ...bounded, result }, budget)) bounded.result = result;
+  return { ...bounded, warning: tryTranslate(translate, 'feedback.codeOutputOmitted') ?? 'Some JavaScript output was omitted to preserve interruption diagnostics.' };
 }
 
 export interface CodeToolOptions {
@@ -108,11 +137,22 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
     let stderr = '';
     let timedOut = false;
     let aborted = false;
-    const closing = watchProcessClose(child, () => finish(child.exitCode, {
-      ok: false, outcomeUnknown: true, errorKey: 'feedback.codeCleanup',
-      error: { name: 'CleanupTimeout', message: 'Process cleanup could not be confirmed within 5000ms; background work may remain.' },
-    }));
-    const onAbort = () => { aborted = true; killProcessTree(child.pid); closing.arm(); };
+    let terminationRequested = false;
+    let cleanupTimedOut = false;
+    const closing = watchProcessClose(child, () => {
+      cleanupTimedOut = true;
+      finish(child.exitCode, {
+        ok: false, errorKey: 'feedback.codeCleanup',
+        error: { name: 'CleanupTimeout', message: 'Process cleanup could not be confirmed within 5000ms; background work may remain.' },
+      });
+    });
+    const requestTermination = () => {
+      if (terminationRequested) return;
+      terminationRequested = true;
+      killProcessTree(child.pid);
+      closing.arm();
+    };
+    const onAbort = () => { aborted = true; requestTermination(); };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
     let settled = false;
@@ -120,11 +160,10 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
 
     const timer = setTimeout(() => {
       timedOut = true;
-      killProcessTree(child.pid);
-      closing.arm();
+      requestTermination();
     }, options.timeoutMs);
 
-    function finish(exitCode: number | null, extra?: Partial<CodeRunResult>): void {
+    function finish(exitCode: number | null, extra?: Partial<CodeRunResult>, closeObserved = false): void {
       if (settled) return;
       settled = true;
       closing.dispose();
@@ -135,13 +174,17 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
       resolvePromise({
         ok: !aborted && !timedOut && parsed?.ok === true,
         result: parsed?.result ?? null,
-        logs: parsed?.logs ?? [],
+        logs: Array.isArray(parsed?.logs) ? parsed.logs.filter((log): log is string => typeof log === 'string') : [],
         ...(parsed?.error !== undefined ? { error: parsed.error } : {}),
         stderr: stderr.slice(-4000),
         exitCode,
         timedOut,
         aborted,
         durationMs: Date.now() - startedAt,
+        ...(terminationRequested ? { terminationRequested } : {}),
+        ...(terminationRequested && closeObserved ? { cleanupConfirmed: true } : {}),
+        ...(cleanupTimedOut ? { cleanupTimedOut } : {}),
+        ...((timedOut || aborted || cleanupTimedOut) ? { outcomeUnknown: true } : {}),
         ...extra,
       });
     }
@@ -153,7 +196,7 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
       if (stderr.length < maxOutput) stderr += chunk.toString('utf8');
     });
     child.on('error', (error: Error) => finish(null, { error: { name: 'SpawnError', message: error.message } }));
-    child.on('close', (code: number | null) => finish(code));
+    child.on('close', (code: number | null) => finish(code, undefined, true));
 
     child.stdin.on('error', () => {
       // EPIPE when the child died early; the close handler reports the real state.
@@ -242,14 +285,11 @@ export function createCodeTool(options: CodeToolOptions = {}): ToolDefinition<an
         memoryMb,
         signal: context.signal,
       });
-      if (result.timedOut && !result.outcomeUnknown) {
-        return { ok: false, timedOut: true, durationMs: result.durationMs, stderr: result.stderr, logs: result.logs };
-      }
       if (result.errorKey === 'feedback.codeCleanup') {
         if (context.translate && result.error) result.error.message = tryTranslate(context.translate, result.errorKey) ?? result.error.message;
         delete result.errorKey;
       }
-      return result;
+      return result.outcomeUnknown ? boundInterruptedResult(result, context.translate) : result;
     },
   });
 }

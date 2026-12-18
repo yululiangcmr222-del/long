@@ -32,7 +32,7 @@ after(() => {
 
 test('write limit renders byte counts in the execution language', async () => {
   const tools = new ToolRegistry(createAtomicTools({ workspace, maxWriteBytes: 2 }));
-  const { createLocale } = await import('../examples/web/i18n.js');
+  const { createLocale } = await import('@long/shared/i18n');
   const locale = createLocale();
   for (const language of ['zh-CN', 'en']) {
     locale.setLocale(language);

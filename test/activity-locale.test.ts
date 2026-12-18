@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setLocale } from '../examples/web/i18n.js';
-import {createRunProgress, updateRunProgress, describeRunProgress, describeToolWait} from '../examples/web/run-progress.js';
+import { setLocale } from '@long/shared/i18n';
+import {createRunProgress, updateRunProgress, describeRunProgress, describeToolWait} from '../apps/web/src/shared/run-progress.js';
 test('live progress renders current language without replacing run state', () => {
  const progress = createRunProgress();
  try {

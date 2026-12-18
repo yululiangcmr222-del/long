@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Agent } from '@long/agent-core';
 import { MockProvider, textTurn, toolCallTurn, OpenAICompatibleProvider, type ChatRequest, type LLMProvider, type Message } from '@long/ai';
-import { compactingProvider, cutContext, projectContext } from '../examples/context-compaction.ts';
+import { compactingProvider, cutContext, projectContext } from '../packages/host/src/context-compaction.ts';
 
 test('step-limit reports respect small windows and lower configured caps', async () => {
   for (const window of [4096,8192]) for (const key of ['max_tokens','max_completion_tokens']) {

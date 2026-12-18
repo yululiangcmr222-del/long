@@ -8,7 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MockProvider, textTurn } from '@long/ai';
-import { createChatServer } from '../examples/chat-server.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 import test, { type TestContext } from 'node:test';
 
 async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, cancelStatus = 200) {
@@ -43,7 +43,7 @@ async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, c
 }
 
 async function client(t: TestContext, port: number) {
-  const proc = spawn(process.execPath,['examples/cli.ts','acp'],{env:{...process.env,PORT:String(port)}});
+  const proc = spawn(process.execPath,['apps/cli/src/cli.ts','acp'],{env:{...process.env,PORT:String(port)}});
   t.after(()=>{proc.kill();});
   const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value!);

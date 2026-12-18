@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockProvider } from '@long/ai';
-import { createChatServer } from '../examples/chat-server.ts';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
 
-test('v2 is the default with an explicit legacy fallback and stable asset paths', async t => {
+test('v2 is the default and legacy UI routes are retired', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'long-static-'));
   const webRoot = join(dataDir, 'web');
   const server = createChatServer({ dataDir, webRoot, mode:'demo', model:'test', provider:new MockProvider([]) });
@@ -16,17 +16,15 @@ test('v2 is the default with an explicit legacy fallback and stable asset paths'
   assert.ok(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
   await mkdir(webRoot);
-  await writeFile(join(webRoot,'index.html'),'legacy');
-  assert.equal(await (await fetch(base+'/legacy/')).text(),'legacy');
+  for (const path of ['/index.html','/app.js','/styles.css']) assert.equal((await fetch(base+path)).status,404);
+  assert.equal((await fetch(base+'/legacy/')).status,404);
   assert.equal((await fetch(base)).status,404);
   assert.equal((await fetch(base+'/v2/')).status,404);
-  await mkdir(join(webRoot,'v2/assets'),{recursive:true});
-  await writeFile(join(webRoot,'v2/index.html'),'reader');
-  await writeFile(join(webRoot,'v2/assets/a.js'),'asset');
+  await mkdir(join(webRoot,'assets'));
+  await writeFile(join(webRoot,'index.html'),'reader');
+  await writeFile(join(webRoot,'assets/a.js'),'asset');
   assert.equal(await (await fetch(base+'/?q=1')).text(),'reader');
-  const legacy=await fetch(base+'/legacy?q=1');
-  assert.equal(legacy.url,base+'/legacy/?q=1');
-  assert.equal(await legacy.text(),'legacy');
+  assert.equal((await fetch(base+'/legacy?q=1')).status,404);
   assert.equal((await fetch(base,{method:'HEAD'})).status,200);
   const page = await fetch(base+'/v2?q=1');
   assert.equal(page.url,base+'/v2/?q=1');

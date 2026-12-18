@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {displayQueue} from '../examples/display-queue.ts';
+import {displayQueue} from '../packages/host/src/display-queue.ts';
 
 test('display refresh bounds concurrency and releases slots after failure',async()=>{
   let running=0,peak=0;

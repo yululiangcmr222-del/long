@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MockProvider, textTurn, type Message, type LLMProvider, type ProviderEvent } from '@long/ai';
-import { estimateContextBudget } from '../examples/context-budget.ts';
-import { compactingProvider, limitTrailingTools, projectContext, type CompactionRecord } from '../examples/context-compaction.ts';
+import { estimateContextBudget } from '../packages/host/src/context-budget.ts';
+import { compactingProvider, limitTrailingTools, projectContext, type CompactionRecord } from '../packages/host/src/context-compaction.ts';
 
 const history = (): Message[] => [
   { role: 'user', content: 'old request' },
