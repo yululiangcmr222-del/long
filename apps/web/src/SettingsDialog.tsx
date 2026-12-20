@@ -557,7 +557,7 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
   };
 
   return (
-    <section id="skills-dialog" className="flex min-h-0 flex-1 flex-col bg-muted/40" aria-label={t('settings.skillTab')} aria-busy={busy || undefined} hidden={hidden}>
+    <section id="skills-dialog" className="flex min-h-0 flex-1 flex-col bg-transparent" aria-label={t('settings.skillTab')} aria-busy={busy || undefined} hidden={hidden}>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-8 py-6 max-[760px]:px-4 max-[760px]:py-[18px]">
         <aside className="flex flex-col gap-2 rounded-xl border border-border bg-background px-[18px] py-4 shadow-[0_1px_2px_rgb(0_0_0/3%)]">
           <label className="px-2 text-xs text-muted-foreground" htmlFor="skills-scope">{t('settings.scope')}</label>
@@ -626,7 +626,7 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
             {issues.length > 0 && packages.map((pkg) => (
               <Button
                 type="button"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
                 key={`remove-${pkg.source}`}
                 data-mutation="true"
                 disabled={busy || !!data?.restrictedMode}
@@ -668,7 +668,7 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
                           </div>
                           <Button
                             type="button"
-                            className="inline-flex h-8 min-w-14 flex-none items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50"
+                            className="inline-flex h-8 min-w-14 flex-none items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
                             data-install-source={skill.source}
                             data-install-name={skill.name}
                             disabled={unavailable || installed}
@@ -692,7 +692,7 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
           <section id="skills-detail-panel" className="rounded-xl border border-border/75 bg-background px-6 py-5 shadow-[0_1px_2px_rgb(0_0_0/3%)] max-[760px]:p-4" hidden={selected === null}>
             <div className="flex items-center justify-between gap-3">
               <h3 id="skills-detail-title" className="m-0 text-base font-semibold [overflow-wrap:anywhere]">{detail?.name ?? ''}</h3>
-              <Button id="skills-toggle" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50" type="button" disabled={unavailable || !selected} onClick={skills.toggleSkill}>
+              <Button id="skills-toggle" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={unavailable || !selected} onClick={skills.toggleSkill}>
                 {t(data?.disabled.includes(selected ?? '') ? 'settings.enableSkill' : 'settings.disableSkill')}
               </Button>
             </div>
@@ -706,8 +706,8 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
                 return (
                   <>
                     <span>{t(pkg.disabled ? 'settings.packageInactive' : 'settings.packageRevision', { name: pkg.source, revision: pkg.revision.slice(0, 8) })}</span>
-                    <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.updatePackage(pkg.source)}>{t('settings.update')}</Button>
-                    <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.removePackage(pkg.source)}>{t('settings.removePkg')}</Button>
+                    <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.updatePackage(pkg.source)}>{t('settings.update')}</Button>
+                    <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.removePackage(pkg.source)}>{t('settings.removePkg')}</Button>
                   </>
                 );
               })()}
@@ -723,7 +723,7 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
               ? skills.message.text
               : (errorMessage(skills.message.cause) || t('settings.failed'))}
         </p>
-        <Button id="skills-refresh" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50" type="button" disabled={busy} onClick={() => skills.refresh()}>{t('settings.refresh')}</Button>
+        <Button id="skills-refresh" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={busy} onClick={() => skills.refresh()}>{t('settings.refresh')}</Button>
       </footer>
     </section>
   );
@@ -824,7 +824,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     <dialog
       id="model-settings-dialog"
       ref={dialogRef}
-      className="m-auto w-[min(940px,calc(100vw-32px))] flex-row overflow-hidden rounded-xl border border-border bg-muted/40 p-0 shadow-[var(--shadow-panel)] backdrop:bg-black/35 open:flex [&[open]]:h-[min(660px,calc(100dvh-40px))]"
+      className="m-auto w-[min(940px,calc(100vw-32px))] flex-row overflow-hidden rounded-xl border border-border bg-muted p-0 shadow-[var(--shadow-panel)] backdrop:bg-black/35 open:flex [&[open]]:h-[min(660px,calc(100dvh-40px))]"
       aria-labelledby="model-settings-title"
       onCancel={(event) => { if (blocking) event.preventDefault(); else setOpen(false); }}
       onClose={handleClose}
@@ -926,7 +926,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             </div>
             <Button
               id="provider-add"
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
               type="button"
               disabled={railBusy || !model.editable}
               hidden={!!q && !match(t('settings.addProvider'))}
@@ -950,14 +950,14 @@ export function SettingsDialog(props: SettingsDialogProps) {
             </Button>
           </div>
         </aside>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
           <section id="settings-general-panel" className="flex min-h-0 flex-1 flex-col" aria-label={t('settings.generalTab')} hidden={tab !== 'general'}>
             <AppearanceSettings />
           </section>
           <SkillsPanel skills={skillsPanel} hidden={tab !== 'skills'} />
           <form
             id="model-settings-form"
-            className="model-settings-form flex min-h-0 flex-1 flex-col bg-muted/40"
+            className="model-settings-form flex min-h-0 flex-1 flex-col bg-transparent"
             ref={model.formRef}
             hidden={tab !== 'models'}
             onSubmit={(event) => { event.preventDefault(); void model.save(); }}
@@ -1000,8 +1000,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
                     </label>
                   </details>
                   <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                    <Button id="model-add" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => model.addModel()}>＋ {t('settings.addModel')}</Button>
-                    <Button id="models-discover" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => void model.discover()}>{t('settings.discover')}</Button>
+                    <Button id="model-add" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => model.addModel()}>＋ {t('settings.addModel')}</Button>
+                    <Button id="models-discover" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => void model.discover()}>{t('settings.discover')}</Button>
                   </div>
                   <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{t('settings.discoverHelp')}</p>
                 </section>
