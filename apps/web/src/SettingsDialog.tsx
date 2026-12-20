@@ -805,8 +805,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
     model.reset();
   }
 
-  const providerList = model.entries.filter((entry) => entry.modelIndex === null);
-  const modelEntries = model.entries.filter((entry) => entry.modelIndex !== null);
   const q = query.trim().toLowerCase();
   const match = (text: string) => !q || text.toLowerCase().includes(q);
   const providerMatches = (provider: ProviderEntry) => {
@@ -887,26 +885,25 @@ export function SettingsDialog(props: SettingsDialogProps) {
               {t('settings.defaultModel')}
             </Button>
             <div id="settings-provider-list" className="mt-0.5 min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
-              {providerList.map((entry) => {
+              {model.entries.map((entry) => {
                 if (q && !providerMatches(entry.provider)) return null;
-                const selected = tab === 'models' && model.view === 'provider' && model.pi === entry.providerIndex;
-                return (
-                  <Button
-                    key={entry.key}
-                    type="button"
-                    className="settings-provider-entry mt-0.5 flex h-9 w-full items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent px-2 text-left text-[13px] text-foreground hover:bg-muted [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium"
-                    title={entry.title}
-                    aria-current={selected ? 'true' : undefined}
-                    disabled={railBusy || !model.editable}
-                    onClick={() => { setTab('models'); model.selectEntry(entry.providerIndex, null); }}
-                  >
-                    <ProviderIcon modelKey={`${entry.provider.id} ${entry.provider.name ?? ''} ${entry.provider.models.map((item) => item.id).join(' ')}`} className="rail-ic size-[18px] shrink-0" />
-                    {entry.title}
-                  </Button>
-                );
-              })}
-              {modelEntries.map((entry) => {
-                if (q && !providerMatches(entry.provider)) return null;
+                if (entry.modelIndex === null) {
+                  const selected = tab === 'models' && model.view === 'provider' && model.pi === entry.providerIndex;
+                  return (
+                    <Button
+                      key={entry.key}
+                      type="button"
+                      className="settings-provider-entry mt-0.5 flex h-9 w-full items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent px-2 text-left text-[13px] text-foreground hover:bg-muted [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium"
+                      title={entry.title}
+                      aria-current={selected ? 'true' : undefined}
+                      disabled={railBusy || !model.editable}
+                      onClick={() => { setTab('models'); model.selectEntry(entry.providerIndex, null); }}
+                    >
+                      <ProviderIcon modelKey={`${entry.provider.id} ${entry.provider.name ?? ''} ${entry.provider.models.map((item) => item.id).join(' ')}`} className="rail-ic size-[18px] shrink-0" />
+                      {entry.title}
+                    </Button>
+                  );
+                }
                 const selected = tab === 'models' && model.view === 'model' && model.pi === entry.providerIndex && model.mi === entry.modelIndex;
                 const modelName = entry.title || t('settings.missingId');
                 return (
@@ -932,7 +929,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               hidden={!!q && !match(t('settings.addProvider'))}
               onClick={() => { setTab('models'); model.addProvider(); }}
             >
-              ＋ {t('settings.addProvider')}
+              {t('settings.addProvider')}
             </Button>
           </div>
           <div className="mt-3.5 flex-none" hidden={!!q && !match(t('settings.skills'))}>
@@ -1000,7 +997,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                     </label>
                   </details>
                   <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                    <Button id="model-add" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => model.addModel()}>＋ {t('settings.addModel')}</Button>
+                    <Button id="model-add" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => model.addModel()}>{t('settings.addModel')}</Button>
                     <Button id="models-discover" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => void model.discover()}>{t('settings.discover')}</Button>
                   </div>
                   <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{t('settings.discoverHelp')}</p>
