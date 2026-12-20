@@ -637,7 +637,7 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
             ))}
           </div>
           <Button id="skills-add" className="inline-flex h-9 w-auto flex-none items-center justify-center gap-1.5 self-start rounded-lg border border-border bg-transparent px-3.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50 [&[aria-current=true]]:bg-muted" type="button" disabled={busy} aria-current={selected === null ? 'true' : 'false'} onClick={skills.showAdd}>
-            ＋ {t('settings.add')}
+            {t('settings.add')}
           </Button>
         </aside>
         <main className="flex min-w-0 flex-1 flex-col gap-4 overflow-visible">

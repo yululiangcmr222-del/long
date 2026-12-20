@@ -32,4 +32,5 @@ test('settings components translate every referenced key and avoid hardcoded Chi
   }
  }
  assert.deepEqual(errors, []);
+ assert.ok(!/[＋+]\s*\{t\(/.test(dialog), 'do not prepend a literal plus to localized button text');
 });
