@@ -1,50 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
-import { bindTranslatedText, bindRenderedText, refreshTranslatedText } from '../apps/web/src/shared/tool-locale.js';
-import { runInNewContext } from 'node:vm';
-import { renderEditDiff } from '../apps/web/src/shared/edit-diff.js';
+import { parseEditDiff } from '../apps/web/src/diffModel.ts';
 
-class Element {
-  dataset: Record<string, string> = {};
-  children: Element[] = [];
-  className = ''; textContent = ''; hidden = false;
-  tagName: string;
-  constructor(tagName = 'div') { this.tagName = tagName; }
-  attributes: Record<string, string> = {};
-  append(...children: Element[]) { this.children.push(...children); }
-  setAttribute(key: string, value: string) { this.attributes[key] = value; }
-  removeAttribute(key: string) { delete this.attributes[key]; }
-}
 const payload = JSON.stringify({ diff: { truncated: true, rows: [
   { kind: 'change', oldLine: 4, newLine: 4, oldText: '<script>old</script>', newText: '<img onerror=bad>' },
   { kind: 'change', oldLine: null, newLine: 5, oldText: null, newText: 'added' },
   { kind: 'gap', oldLine: null, newLine: null, oldText: '20 行未改动', newText: null },
 ] } });
-const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
-test('diff renders text-only aligned cells, line numbers, gaps and truncation', t => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => new Element() } });
-  t.after(() => previous ? Object.defineProperty(globalThis, 'document', previous) : Reflect.deleteProperty(globalThis, 'document'));
-  const result = renderEditDiff(payload)!;
-  const content = texts(result);
-  for (const text of ['修改前', '修改后', '<script>old</script>', '<img onerror=bad>', '20 行未改动', '4', '5', '+', '−']) assert.ok(content.includes(text), text);
-  assert.ok(content.some(text => text.includes('展示上限')));
-  assert.equal(result.attributes['tabindex'], '0');
+
+test('structured diffs keep text-only rows, line numbers, gaps and truncation', () => {
+  const diff = parseEditDiff(payload)!;
+  assert.ok(diff);
+  assert.equal(diff.truncated, true);
+  assert.equal(diff.rows.length, 3);
+  assert.deepEqual(diff.rows[0], { kind: 'change', oldLine: 4, newLine: 4, oldText: '<script>old</script>', newText: '<img onerror=bad>' });
+  assert.deepEqual(diff.rows[1], { kind: 'change', oldLine: null, newLine: 5, oldText: null, newText: 'added' });
+  assert.equal(diff.rows[2]!.kind, 'gap');
 });
-test('EOF newline changes are visible even without changed text lines', t => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => new Element() } });
-  t.after(() => previous ? Object.defineProperty(globalThis, 'document', previous) : Reflect.deleteProperty(globalThis, 'document'));
+
+test('EOF newline changes are preserved even without changed text lines', () => {
   for (const before of [true, false]) {
-    const result = renderEditDiff(JSON.stringify({ diff: { rows: [], truncated: false, eof: { before, after: !before } } }))!;
-    assert.ok(texts(result).includes(before ? '已移除文件末尾换行' : '已添加文件末尾换行'));
-    assert.ok(!texts(result).includes('无文本变化'));
+    const diff = parseEditDiff(JSON.stringify({ diff: { rows: [], truncated: false, eof: { before, after: !before } } }))!;
+    assert.ok(diff);
+    assert.deepEqual(diff.eof, { before, after: !before });
+    assert.equal(diff.rows.length, 0);
   }
 });
 
 test('old, malformed and untrusted diff structures fall back to original output', () => {
   for (const content of ['old output', '{}', '{"diff":{}}', JSON.stringify({ diff: { rows: [{ kind: 'change', oldLine: -1 }], truncated: false } })]) {
-    assert.equal(renderEditDiff(content), null);
+    assert.equal(parseEditDiff(content), null);
   }
 });

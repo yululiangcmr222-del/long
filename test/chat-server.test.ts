@@ -714,10 +714,11 @@ describe('chat server: run limits', () => {
   });
 
   test('non-editable controls hide the caret without removing keyboard focus', () => {
-    const css = readFileSync(new URL('../apps/web/src/shared/styles.css', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../apps/web/src/styles/tokens.css', import.meta.url), 'utf8');
+    const sidebar = readFileSync(new URL('../apps/web/src/Sidebar.tsx', import.meta.url), 'utf8');
     assert.match(css, /button, summary, \[role="button"\] \{ caret-color: transparent; user-select: none; \}/);
     assert.match(css, /input, textarea, \[contenteditable\]:not\(\[contenteditable="false"\]\) \{ caret-color: auto; user-select: text; \}/);
-    assert.match(css, /\.session-rename\s*\{\s*cursor: text;/);
+    assert.match(sidebar, /session-rename[^"']*cursor-text/);
     assert.match(css, /:focus-visible\s*\{ outline: 2px solid var\(--accent\)/);
   });
 
@@ -818,13 +819,13 @@ describe('chat server: static + info', () => {
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type') ?? '', /text\/html/);
       const html = await page.text();
-      assert.match(html, /<title>Long(?: · V2)?<\/title>/);
-      assert.match(html, /src="\/v2\/assets\/[^\"]+\.js"/);
-      const webIndex = await fetch(`${server.baseUrl}/v2/`);
+      assert.match(html, /<title>Long<\/title>/);
+      assert.match(html, /src="\/assets\/[^\"]+\.js"/);
+      const webIndex = await fetch(`${server.baseUrl}/`);
       assert.equal(webIndex.status, 200);
-      assert.match(await webIndex.text(), /<title>Long · V2<\/title>/);
+      assert.match(await webIndex.text(), /<title>Long<\/title>/);
 
-      for (const asset of ['/long-pal.svg', '/long-word.svg']) {
+      for (const asset of ['/long-pal.svg', '/long-word.svg', '/long-mark.svg']) {
         const response = await fetch(`${server.baseUrl}${asset}`);
         assert.equal(response.status, 200, asset);
         assert.match(response.headers.get('content-type') ?? '', /image\/svg\+xml/, asset);

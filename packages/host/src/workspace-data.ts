@@ -18,7 +18,7 @@ const oldId=(value:string)=>createHash('sha1').update(value.toLowerCase()).diges
 export function upgradeWorkspaceData(input:unknown):WorkspaceDataV2 {
  const envelope=record(input);
  if(envelope?.['schemaVersion']===2){
-  if(!Array.isArray(envelope['projects']) || !Array.isArray(envelope['aliases'])) throw localizedError('server.invalidWorkspaceDataV2');
+  if(!Array.isArray(envelope['projects']) || !Array.isArray(envelope['aliases'])) throw localizedError('server.invalidWorkspaceData');
   const projects:WorkspaceProject[]=envelope['projects'].map(value=>{
    const r=record(value);if(typeof r?.['id']!=='string' || !r['id']) throw localizedError('server.invalidProjectId');
    return {id:r['id'],root:path(r['root'])};

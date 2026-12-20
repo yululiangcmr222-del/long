@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MockProvider } from '@long/ai';
+import { createChatServer } from '../packages/host/src/chat-server.ts';
+
+test('web UI is served at root and legacy routes are retired', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'long-static-'));
+  const webRoot = join(dataDir, 'web');
+  const server = createChatServer({ dataDir, webRoot, mode:'demo', model:'test', provider:new MockProvider([]) });
+  t.after(async () => { await server.shutdown(); await rm(dataDir,{recursive:true,force:true}); });
+  await new Promise<void>(done => server.listen(0,'127.0.0.1',done));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = `http://127.0.0.1:${address.port}`;
+  await mkdir(webRoot);
+  for (const path of ['/index.html','/app.js','/styles.css']) assert.equal((await fetch(base+path)).status,404);
+  assert.equal((await fetch(base+'/legacy/')).status,404);
+  assert.equal((await fetch(base)).status,404);
+  assert.equal((await fetch(base+'/v2/')).status,404);
+  await mkdir(join(webRoot,'assets'));
+  await writeFile(join(webRoot,'index.html'),'reader');
+  await writeFile(join(webRoot,'assets/a.js'),'asset');
+  assert.equal(await (await fetch(base+'/?q=1')).text(),'reader');
+  assert.equal((await fetch(base+'/legacy?q=1')).status,404);
+  assert.equal((await fetch(base,{method:'HEAD'})).status,200);
+  assert.equal((await fetch(base+'/v2/')).status,404);
+  const page = await fetch(base+'/?q=1');
+  assert.equal(page.url,base+'/?q=1');
+  assert.equal(await page.text(),'reader');
+  const head = await fetch(base+'/',{method:'HEAD'});
+  assert.equal(head.status,200);
+  assert.equal(await head.text(),'');
+  assert.equal(await (await fetch(base+'/assets/a.js')).text(),'asset');
+});

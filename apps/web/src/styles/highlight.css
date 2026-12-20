@@ -1,0 +1,6 @@
+/* syntax highlight tokens for official markdown code blocks */
+.hljs-keyword, .hljs-selector-tag, .hljs-tag { color: #c678dd; }
+.hljs-number, .hljs-literal, .hljs-attr { color: #d19a66; }
+.hljs-string, .hljs-regexp { color: #79b888; }
+.hljs-title, .hljs-built_in { color: #579cd6; }
+.hljs-comment { opacity: .72; font-style: italic; }

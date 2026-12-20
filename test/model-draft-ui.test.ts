@@ -1,33 +1,63 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { bindTranslatedText } from '../apps/web/src/shared/tool-locale.js';
-import { t } from '@long/shared/i18n';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import {
+  defaultOptions,
+  leaveEditor,
+  newModel,
+  retargetDefault,
+  validateDraft,
+  type ModelDraft,
+} from '../apps/web/src/settings/modelDraft.ts';
 
-const source = readFileSync(new URL('../apps/web/src/shared/model-settings.js', import.meta.url), 'utf8');
-const helpers = source.slice(source.indexOf('  function leaveEditor()'), source.indexOf('  function renderNavigation()'));
+const draft = (models: Record<string, unknown>[]): ModelDraft => ({
+  version: 2,
+  defaultModel: '',
+  providers: [{ id: 'p', name: 'P', baseUrl: 'https://example.invalid/v1', models: models as never }],
+});
 
 test('leaving an untouched model removes only the empty draft, not real IDs or edited metadata', () => {
-  for (const m of [
+  for (const model of [
     { id: '', name: '', tokenParameter: 'max_tokens' },
     { id: 'model-id', name: 'model-id', tokenParameter: 'max_tokens' },
     { id: '', name: '', tokenParameter: 'max_tokens', temperature: 0 },
   ]) {
-    const p = { models: [m] };
-    runInNewContext(`${helpers}\nleaveEditor();`, { capture() {}, provider: () => p, model: () => m, mi: 0 });
-    assert.equal(p.models.length, m.id === '' && !('temperature' in m) ? 0 : 1);
+    const value = draft([model]);
+    leaveEditor(value, 0, 0);
+    assert.equal(value.providers[0]!.models.length, model.id === '' && !('temperature' in model) ? 0 : 1);
   }
 });
 
 test('save locates unfinished models in other providers before sending the catalog', () => {
-  const context = { t, bindTranslatedText,
-    draft: { providers: [{ models: [{ id: '' }] }, { models: [{ id: 'valid' }] }] },
-    pi: 1, mi: 0, view: 'provider', error: { textContent: '', dataset: {} },
-    capture() {}, render() {}, $: () => ({ focus() {} }),
+  const value: ModelDraft = {
+    version: 2,
+    defaultModel: '',
+    providers: [
+      { id: 'a', baseUrl: 'https://a.invalid', models: [newModel('')] },
+      { id: 'b', baseUrl: 'https://b.invalid', models: [newModel('valid')] },
+    ],
   };
-  assert.equal(runInNewContext(`${helpers}\nvalidateDraft();`, context), false);
-  assert.equal(context.pi, 0);
-  assert.equal(context.view, 'model');
-  assert.match(context.error.textContent, /模型 ID/);
+  const result = validateDraft(value);
+  assert.deepEqual(result, { ok: false, pi: 0, mi: 0 });
+});
+
+test('valid catalog keeps every model and lists default options', () => {
+  const value: ModelDraft = {
+    version: 2,
+    defaultModel: 'p/m1',
+    providers: [{ id: 'p', name: 'Provider', baseUrl: 'https://x.invalid/v1', models: [newModel('m1'), { id: 'm2', name: 'Model 2' }] }],
+  };
+  assert.deepEqual(validateDraft(value), { ok: true });
+  assert.deepEqual(defaultOptions(value), [['p/m1', 'Provider / m1'], ['p/m2', 'Provider / Model 2']]);
+});
+
+test('renaming a provider or model retargets the default selection', () => {
+  const value: ModelDraft = {
+    version: 2,
+    defaultModel: 'p/m1',
+    providers: [{ id: 'p', name: 'Provider', baseUrl: 'https://x.invalid/v1', models: [newModel('m1')] }],
+  };
+  retargetDefault(value, 'p/m1', 'p2/m1');
+  assert.equal(value.defaultModel, 'p2/m1');
+  retargetDefault(value, 'p/m1', 'p2/m1');
+  assert.equal(value.defaultModel, 'p2/m1');
 });

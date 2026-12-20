@@ -1367,16 +1367,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
 
     if (request.method === 'GET' || request.method === 'HEAD') {
-      if (path === '/v2') {
-        response.writeHead(308, { location: `${path}/${url.search}` });
-        response.end();
-        return;
-      }
-      if (path === '/' || path === '/v2/') {
+      if (path === '/') {
         await serveStatic(request, response, '/index.html');
-      } else if (path.startsWith('/v2/assets/') || path.startsWith('/v2/long-')) {
-        await serveStatic(request, response, path.slice(3));
-      } else if (path.startsWith('/icons/') || path === '/long-pal.svg' || path === '/long-word.svg') {
+      } else if (path.startsWith('/assets/') || path.startsWith('/long-')) {
+        await serveStatic(request, response, path);
+      } else if (path.startsWith('/icons/') || path === '/long-pal.svg' || path === '/long-word.svg' || path === '/long-mark.svg') {
         await serveStatic(request, response, path);
       } else {
         response.writeHead(404).end();
