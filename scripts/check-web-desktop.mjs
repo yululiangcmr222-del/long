@@ -27,11 +27,11 @@ for(let cycle=0;cycle<2;cycle++){
   const launch=Date.now()-start;
   const tab = await app.firstWindow({timeout:12000});
   tab.setDefaultTimeout(8000);
-  await tab.locator('.project-menu summary').first().waitFor();
+  await tab.locator('.project-menu').first().waitFor();
   assert.equal(new URL(tab.url()).pathname,direct?'/':'/');
   const sidebar=Date.now();
   if(!cycle){
-    await tab.locator('.project-menu summary').first().click();
+    await tab.locator('.project-menu').first().click();
     await tab.locator('[data-reader-new]').first().click();
     const draft=tab.locator('textarea').first();
     await draft.fill('desktop demo');

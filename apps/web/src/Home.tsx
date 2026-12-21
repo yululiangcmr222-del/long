@@ -21,7 +21,7 @@ export function Home({target,workspaces,info,pick,create,add,trees}:{target:Work
     return ()=>document.removeEventListener('pointerdown',close);
   },[]);
   return <>
-    <div className="reader-info topbar relative z-[5] flex min-h-12 items-center gap-2 overflow-visible border-b border-border bg-card pl-4 pr-12"><div className="brand-text mr-auto flex min-w-0 flex-1 items-center"><h1 className="m-0 min-w-0 truncate text-[15px] font-medium leading-tight">{t('nav.new')}</h1></div></div>
+    <div className="reader-info topbar relative z-[5] flex min-h-12 items-center gap-2 overflow-visible border-b border-border bg-background pl-12 pr-4"><div className="brand-text mr-auto flex min-w-0 flex-1 items-center"><h1 className="m-0 min-w-0 truncate text-sm font-medium leading-tight">{t('nav.new')}</h1></div></div>
     <div className="messages flex flex-none flex-col items-center justify-center overflow-visible pb-2 pt-6"><WelcomeHero/></div>
     <Composer channel={channel} snapshot={snapshot} latest={()=>{}} submitHome={()=>create(model,thinking)} before={<>
       {target.checkoutRoot&&<button

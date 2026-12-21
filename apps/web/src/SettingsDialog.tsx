@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import { Box, Layers, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Box, ChevronRight, Layers, Search, SlidersHorizontal, X } from 'lucide-react';
 import { getLocale, onLocaleChange, t } from '@long/shared/i18n';
 import { errorMessage } from '@long/shared/error-locale';
 import { api } from './api';
@@ -30,7 +30,6 @@ import {
 
 export type SettingsDialogProps = {
   workspaceId: () => string | undefined;
-  isBusy: () => boolean;
   onSaved: () => void;
 };
 
@@ -45,7 +44,7 @@ type ErrorSpec =
   | { kind: 'error'; error: unknown; retry?: boolean }
   | { kind: 'fetched'; total: number; added: number; omitted: number };
 
-function useModelSettings({ isBusy, onSaved, closeDialog }: { isBusy: () => boolean; onSaved: () => void; closeDialog: () => void }) {
+function useModelSettings({ onSaved, closeDialog }: { onSaved: () => void; closeDialog: () => void }) {
   const draftRef = useRef<ModelDraft | undefined>(undefined);
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [loading, setLoading] = useState(false);
@@ -369,7 +368,9 @@ function useSkillsSettings({ workspaceId }: { workspaceId: () => string | undefi
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<SkillDetail>();
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // Packages start collapsed so a large installed collection stays scannable.
+  // Only packages the user explicitly opens are kept in this set.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<'search' | 'repo'>('search');
   const [query, setQuery] = useState('');
   const [source, setSource] = useState('');
@@ -454,11 +455,7 @@ function useSkillsSettings({ workspaceId }: { workspaceId: () => string | undefi
 
   const openSkills = useCallback(() => {
     const activeRoute = route();
-    if (!dataRef.current || loadedRouteRef.current !== activeRoute) {
-      void run(() => refresh(activeRoute));
-    } else {
-      setMessage({ kind: 'key', key: dataRef.current.restrictedMode ? 'settings.restricted' : 'settings.trusted' });
-    }
+    void run(() => refresh(activeRoute));
   }, [route]);
 
   function changeScope(next: string) {
@@ -473,7 +470,7 @@ function useSkillsSettings({ workspaceId }: { workspaceId: () => string | undefi
   }
 
   function toggleGroup(sourceKey: string) {
-    setCollapsed((previous) => {
+    setExpanded((previous) => {
       const next = new Set(previous);
       if (next.has(sourceKey)) next.delete(sourceKey);
       else next.add(sourceKey);
@@ -511,7 +508,7 @@ function useSkillsSettings({ workspaceId }: { workspaceId: () => string | undefi
 
   return {
     scope, setScope: changeScope,
-    data, busy, selected, detail, collapsed, toggleGroup, listError,
+    data, busy, selected, detail, expanded, toggleGroup, listError,
     tab, setTab, query, setQuery, source, setSource, results, message, unavailable,
     queryRef, sourceRef,
     openSkills, refresh: () => run(() => refresh(route())), showAdd,
@@ -535,11 +532,31 @@ type SkillsApi = ReturnType<typeof useSkillsSettings>;
 
 function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean }) {
   useLocale();
-  const { data, busy, selected, detail, collapsed, unavailable } = skills;
+  const { data, busy, selected, detail, expanded, unavailable } = skills;
   const scope = skills.scope;
+  const addPanelRef = useRef<HTMLElement>(null);
+  const detailPanelRef = useRef<HTMLElement>(null);
+  const detailTitleRef = useRef<HTMLHeadingElement>(null);
+  const [addRequest, setAddRequest] = useState(0);
   const list = data?.skills ?? [];
   const packages = data?.packages ?? [];
   const issues = data?.issues ?? [];
+  // The add form lives below the installed list. Treat the button as a real
+  // action even when the add panel is already the selected view: bring the
+  // panel into the scrollport and put the caret in its active input.
+  useEffect(() => {
+    if (!addRequest) return;
+    addPanelRef.current?.scrollIntoView({ block: 'start' });
+    const input = skills.tab === 'search' ? skills.queryRef.current : skills.sourceRef.current;
+    input?.focus({ preventScroll: true });
+  }, [addRequest]);
+  // Selecting a skill fetches its detail asynchronously; reveal the detail
+  // once it is rendered instead of leaving the user on the list above it.
+  useEffect(() => {
+    if (selected === null) return;
+    detailPanelRef.current?.scrollIntoView({ block: 'start' });
+    detailTitleRef.current?.focus({ preventScroll: true });
+  }, [selected]);
   const grouped = new Map<string, SkillInfo[]>();
   const local: SkillInfo[] = [];
   for (const skill of list) {
@@ -558,15 +575,18 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
 
   return (
     <section id="skills-dialog" className="flex min-h-0 flex-1 flex-col bg-transparent" aria-label={t('settings.skillTab')} aria-busy={busy || undefined} hidden={hidden}>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-8 py-6 max-[760px]:px-4 max-[760px]:py-[18px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-8 py-6 max-[760px]:px-4 max-[760px]:py-[18px]">
         <aside className="flex flex-col gap-2 rounded-xl border border-border bg-background px-[18px] py-4 shadow-[0_1px_2px_rgb(0_0_0/3%)]">
           <label className="px-2 text-xs text-muted-foreground" htmlFor="skills-scope">{t('settings.scope')}</label>
           <Select id="skills-scope" value={scope} disabled={busy} onValueChange={(value) => skills.setScope(value)} options={[{ value: 'global', label: t('settings.global') }, { value: 'project', label: t('settings.project') }]} />
           <div className="mt-1.5 flex justify-between px-2 text-xs text-muted-foreground">{t('settings.installed')} <span id="skills-count">{list.length}</span></div>
-          <div id="skills-list" className="max-h-[220px] min-h-0 flex-1 overflow-auto text-[13px] leading-relaxed text-muted-foreground">
+          <Button id="skills-add" className="inline-flex h-9 w-auto flex-none items-center justify-center gap-1.5 self-start rounded-lg border border-border bg-transparent px-3.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50 [&[aria-current=true]]:bg-muted" type="button" disabled={busy} aria-current={selected === null ? 'true' : 'false'} aria-controls="skills-add-panel" onClick={() => { skills.showAdd(); setAddRequest((count) => count + 1); }}>
+            {t('settings.add')}
+          </Button>
+          <div id="skills-list" className="min-w-0 text-[13px] leading-relaxed text-muted-foreground">
             {packages.map((pkg) => {
               const key = `${skills.routeKey}:${pkg.source}`;
-              const isCollapsed = collapsed.has(key);
+              const isExpanded = expanded.has(key);
               const groupId = `skills-group-${key.replace(/[^a-z0-9]/gi, '-')}`;
               const enabled = pkg.names.filter((name) => !data?.disabled.includes(name)).length;
               return (
@@ -574,36 +594,32 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
                   <div className="skills-group-header flex items-center gap-2">
                     <Button
                       type="button"
-                      className="skills-group-heading relative min-w-0 flex-1 border-0 bg-transparent pl-4 text-left text-foreground before:absolute before:left-0 before:top-0 before:text-muted-foreground before:content-['▸'] [&[aria-expanded=true]::before]:content-['▾']"
-                      aria-expanded={!isCollapsed}
+                      className="skills-group-heading relative min-w-0 flex-1 justify-start border-0 bg-transparent pl-4 text-left text-foreground before:absolute before:left-0 before:top-0 before:text-muted-foreground before:content-['▸'] [&[aria-expanded=true]::before]:content-['▾'] hover:bg-muted"
+                      aria-expanded={isExpanded}
                       aria-controls={groupId}
                       title={pkg.source}
                       disabled={busy}
                       onClick={() => skills.toggleGroup(key)}
                     >
                       <strong>{pkg.source.split('/').at(-1)}</strong>
-                      <span className="skills-group-source block truncate text-xs text-muted-foreground">{pkg.source}</span>
+                      <span className="skills-group-source block min-w-0 truncate text-xs font-normal text-muted-foreground">{pkg.source}</span>
                     </Button>
-                    <Button
-                      type="button"
-                      className="skills-group-switch relative h-4 w-7 flex-none rounded-lg border-0 bg-muted p-0.5 after:block after:size-3 after:rounded-full after:bg-white aria-checked:bg-primary [&[aria-checked=true]::after]:translate-x-3"
-                      role="switch"
-                      aria-checked={!pkg.disabled}
+                    <Switch
+                      className="skills-group-switch flex-none"
                       aria-label={t(pkg.disabled ? 'settings.enableNamedPkg' : 'settings.disableNamedPkg', { name: pkg.source })}
                       title={t(pkg.disabled ? 'settings.enablePkg' : 'settings.disablePkg')}
                       data-mutation="true"
+                      checked={!pkg.disabled}
                       disabled={unavailable}
-                      onClick={() => skills.togglePackage(pkg)}
-                    >
-                      {t(pkg.disabled ? 'settings.enablePkg' : 'settings.disablePkg')}
-                    </Button>
+                      onCheckedChange={() => skills.togglePackage(pkg)}
+                    />
                   </div>
                   <p className="skills-group-status mb-2 ml-4 mt-1 text-xs text-muted-foreground">
                     {pkg.disabled
                       ? t('settings.disabledPkg')
                       : t('settings.enabledCount', { enabled, total: pkg.names.length })}
                   </p>
-                  <div className="skills-group-items pl-2" id={groupId} hidden={isCollapsed}>
+                  <div className="skills-group-items pl-2" id={groupId} hidden={!isExpanded}>
                     {(grouped.get(pkg.source) ?? []).map((skill) => (
                       <SkillRow key={skill.name} skill={skill} skills={skills} selected={selected} enabled={isEnabled(skill.name)} />
                     ))}
@@ -636,12 +652,9 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
               </Button>
             ))}
           </div>
-          <Button id="skills-add" className="inline-flex h-9 w-auto flex-none items-center justify-center gap-1.5 self-start rounded-lg border border-border bg-transparent px-3.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50 [&[aria-current=true]]:bg-muted" type="button" disabled={busy} aria-current={selected === null ? 'true' : 'false'} onClick={skills.showAdd}>
-            {t('settings.add')}
-          </Button>
         </aside>
         <main className="flex min-w-0 flex-1 flex-col gap-4 overflow-visible">
-          <section id="skills-add-panel" className="rounded-xl border border-border/75 bg-background px-6 py-5 shadow-[0_1px_2px_rgb(0_0_0/3%)] max-[760px]:p-4" hidden={selected !== null}>
+          <section id="skills-add-panel" ref={addPanelRef} className="rounded-xl border border-border/75 bg-background px-6 py-5 shadow-[0_1px_2px_rgb(0_0_0/3%)] max-[760px]:p-4" hidden={selected !== null}>
             <div className="flex items-center justify-between gap-3"><h3>{t('settings.addTitle')}</h3><a href="https://skills.sh" target="_blank" rel="noreferrer">skills.sh ↗</a></div>
             <p id="skills-root" className="my-2 font-mono text-[11px] leading-normal text-muted-foreground [overflow-wrap:anywhere]">{data?.root ?? ''}</p>
             <div className="mb-4 flex gap-1" role="group" aria-label={t('settings.method')}>
@@ -689,9 +702,9 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
               <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{t('settings.repoHelp')}</p>
             </div>
           </section>
-          <section id="skills-detail-panel" className="rounded-xl border border-border/75 bg-background px-6 py-5 shadow-[0_1px_2px_rgb(0_0_0/3%)] max-[760px]:p-4" hidden={selected === null}>
+          <section id="skills-detail-panel" ref={detailPanelRef} className="rounded-xl border border-border/75 bg-background px-6 py-5 shadow-[0_1px_2px_rgb(0_0_0/3%)] max-[760px]:p-4" hidden={selected === null}>
             <div className="flex items-center justify-between gap-3">
-              <h3 id="skills-detail-title" className="m-0 text-base font-semibold [overflow-wrap:anywhere]">{detail?.name ?? ''}</h3>
+              <h3 id="skills-detail-title" ref={detailTitleRef} tabIndex={-1} className="m-0 min-w-0 text-base font-semibold outline-none [overflow-wrap:anywhere]">{detail?.name ?? ''}</h3>
               <Button id="skills-toggle" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={unavailable || !selected} onClick={skills.toggleSkill}>
                 {t(data?.disabled.includes(selected ?? '') ? 'settings.enableSkill' : 'settings.disableSkill')}
               </Button>
@@ -699,15 +712,17 @@ function SkillsPanel({ skills, hidden }: { skills: SkillsApi; hidden: boolean })
             <p id="skills-detail-source" className="my-2 font-mono text-[11px] leading-normal text-muted-foreground [overflow-wrap:anywhere]">{detail?.path ?? ''}</p>
             <p id="skills-detail-description" className="m-0 text-[13px] leading-relaxed text-muted-foreground">{detail?.description ?? ''}</p>
             <pre id="skills-content" className="my-6 whitespace-pre-wrap font-mono text-xs leading-[1.7] text-foreground [overflow-wrap:anywhere]">{detail?.content ?? ''}</pre>
-            <div id="skills-packages" className="flex items-center justify-between gap-3 border-t border-border pt-4 text-xs text-muted-foreground empty:hidden">
+            <div id="skills-packages" className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-muted-foreground empty:hidden">
               {(() => {
                 const pkg = selected ? packages.find((item) => item.names.includes(selected)) : undefined;
                 if (!pkg) return null;
                 return (
                   <>
-                    <span>{t(pkg.disabled ? 'settings.packageInactive' : 'settings.packageRevision', { name: pkg.source, revision: pkg.revision.slice(0, 8) })}</span>
-                    <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.updatePackage(pkg.source)}>{t('settings.update')}</Button>
-                    <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.removePackage(pkg.source)}>{t('settings.removePkg')}</Button>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{t(pkg.disabled ? 'settings.packageInactive' : 'settings.packageRevision', { name: pkg.source, revision: pkg.revision.slice(0, 8) })}</span>
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.updatePackage(pkg.source)}>{t('settings.update')}</Button>
+                      <Button type="button" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" data-mutation="true" disabled={unavailable} onClick={() => skills.removePackage(pkg.source)}>{t('settings.removePkg')}</Button>
+                    </div>
                   </>
                 );
               })()}
@@ -735,7 +750,7 @@ function SkillRow({ skill, skills, selected, enabled }: { skill: SkillInfo; skil
   return (
     <Button
       type="button"
-      className="skills-list-item relative block w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-lg border-0 bg-transparent px-2 py-[9px] text-left text-[13px] text-muted-foreground before:mr-2 before:inline-block before:size-1.5 before:rounded-full before:bg-muted hover:bg-muted hover:text-foreground data-[enabled=true]:before:bg-primary [&[aria-current=true]]:bg-muted [&[aria-current=true]]:text-foreground"
+      className="skills-list-item relative block h-auto w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-lg border-0 bg-transparent px-2 py-[9px] text-left text-[13px] font-normal text-muted-foreground before:mr-2 before:inline-block before:size-1.5 before:rounded-full before:bg-muted hover:bg-muted hover:text-foreground data-[enabled=true]:before:bg-primary [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium [&[aria-current=true]]:text-foreground"
       aria-current={selected === skill.name ? 'true' : 'false'}
       data-enabled={String(enabled)}
       title={title}
@@ -755,35 +770,41 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'general' | 'models' | 'skills'>('general');
   const [query, setQuery] = useState('');
+  const [expandedProviders, setExpandedProviders] = useState<Set<ProviderEntry>>(new Set());
   const railRef = useRef<HTMLElement>(null);
 
   const closeDialog = useCallback(() => setOpen(false), []);
-  const model = useModelSettings({ isBusy: props.isBusy, onSaved: props.onSaved, closeDialog });
+  const model = useModelSettings({ onSaved: props.onSaved, closeDialog });
   const skills = useSkillsSettings({ workspaceId: props.workspaceId });
 
   const skillsPanel: SkillsApi = skills;
   const blocking = model.saving || skills.busy;
+  const ensureModelLoaded = useCallback(() => {
+    if (!model.draft && !model.loading) void model.load();
+  }, [model.draft, model.loading, model.load]);
 
   const openModels = useCallback(() => {
-    if (props.isBusy()) return;
     setTab('models');
     setOpen(true);
+    setExpandedProviders(new Set());
     void model.load();
     railRef.current?.scrollTo({ top: 0 });
-  }, [props.isBusy, model.load]);
+  }, [model.load]);
 
   const openGeneral = useCallback(() => {
     setTab('general');
     setOpen(true);
+    ensureModelLoaded();
     railRef.current?.scrollTo({ top: 0 });
-  }, []);
+  }, [ensureModelLoaded]);
 
   const openSkills = useCallback(() => {
     setTab('skills');
     setOpen(true);
+    ensureModelLoaded();
     skills.openSkills();
     railRef.current?.scrollTo({ top: 0 });
-  }, [skills.openSkills]);
+  }, [ensureModelLoaded, skills.openSkills]);
 
   // The sidebar "设置" button, skills shortcut and model picker open the dialog through the bus.
   useEffect(() => onOpenSettings((tab) => {
@@ -803,6 +824,21 @@ export function SettingsDialog(props: SettingsDialogProps) {
   function handleClose() {
     setOpen(false);
     model.reset();
+    setExpandedProviders(new Set());
+  }
+
+  function toggleProvider(provider: ProviderEntry) {
+    setExpandedProviders((previous) => {
+      const next = new Set(previous);
+      if (next.has(provider)) next.delete(provider);
+      else next.add(provider);
+      return next;
+    });
+  }
+
+  function revealProvider(provider: ProviderEntry | undefined) {
+    if (!provider) return;
+    setExpandedProviders((previous) => previous.has(provider) ? previous : new Set(previous).add(provider));
   }
 
   const q = query.trim().toLowerCase();
@@ -822,14 +858,14 @@ export function SettingsDialog(props: SettingsDialogProps) {
     <dialog
       id="model-settings-dialog"
       ref={dialogRef}
-      className="m-auto w-[min(940px,calc(100vw-32px))] flex-row overflow-hidden rounded-xl border border-border bg-muted p-0 shadow-[var(--shadow-panel)] backdrop:bg-black/35 open:flex [&[open]]:h-[min(660px,calc(100dvh-40px))]"
+      className="m-auto w-[min(940px,calc(100vw-32px))] flex-row overflow-hidden rounded-xl border border-border bg-muted p-0 shadow-[var(--shadow)] backdrop:bg-black/35 open:flex [&[open]]:h-[min(660px,calc(100dvh-40px))]"
       aria-labelledby="model-settings-title"
       onCancel={(event) => { if (blocking) event.preventDefault(); else setOpen(false); }}
       onClose={handleClose}
     >
       <h2 id="model-settings-title" className="sr-only">{t('nav.settings')}</h2>
-      <div className="flex h-full min-h-0 w-full min-w-0 flex-1">
-        <aside className="settings-rail flex w-[240px] flex-none flex-col overflow-hidden border-r border-border bg-[color-mix(in_srgb,var(--text)_2.5%,var(--surface))] px-2.5 py-3 max-[760px]:w-[200px]" aria-label={t('settings.categories')} ref={railRef}>
+      <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-row max-[600px]:flex-col">
+        <aside className="settings-rail flex w-[240px] flex-none flex-col overflow-x-hidden overflow-y-auto border-r border-border bg-[color-mix(in_srgb,var(--text)_2.5%,var(--surface))] px-2.5 py-3 [scrollbar-width:thin] max-[760px]:w-[200px] max-[600px]:max-h-[42%] max-[600px]:w-full max-[600px]:border-b max-[600px]:border-r-0 max-[600px]:border-border max-[600px]:py-2 max-[340px]:max-h-[31%]" aria-label={t('settings.categories')} ref={railRef}>
           <div className="settings-rail-head mb-2 flex h-8 flex-none items-center justify-between pl-2 pr-0.5">
             <span className="text-sm font-semibold text-foreground">{t('nav.settings')}</span>
             <Button
@@ -843,10 +879,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
               <X size={16} aria-hidden />
             </Button>
           </div>
-          <label className="settings-rail-search mb-2 flex h-9 w-full flex-none items-center gap-2 rounded-lg border border-border bg-background px-2 text-muted-foreground focus-within:border-border-strong">
+          <label className="settings-rail-search mb-2 flex h-9 w-full flex-none items-center gap-2 rounded-lg border border-border bg-background px-2 text-muted-foreground transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
             <Search size={16} aria-hidden />
             <Input
-              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-transparent focus-visible:ring-0"
               id="settings-search"
               type="search"
               placeholder={t('settings.searchSettings')}
@@ -861,7 +897,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <Button
               id="settings-general-tab"
               type="button"
-              className="rail-item flex h-9 w-full items-center gap-2 rounded-md border-0 bg-transparent px-2 text-left text-sm text-foreground hover:bg-muted [&[aria-current=page]]:bg-muted [&[aria-current=page]]:font-medium"
+              className="rail-item flex h-9 w-full items-center justify-start gap-2 rounded-md border-0 bg-transparent px-2 text-left text-sm font-normal text-foreground hover:bg-muted [&[aria-current=page]]:bg-muted [&[aria-current=page]]:font-medium"
               aria-current={tab === 'general' ? 'page' : 'false'}
               disabled={railBusy || skills.busy}
               onClick={openGeneral}
@@ -870,11 +906,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
               <span>{t('settings.general')}</span>
             </Button>
           </div>
-          <div className="rail-group-models mt-3.5 flex min-h-0 flex-1 flex-col" hidden={!!q && !match(t('settings.models')) && !model.draft?.providers.some(providerMatches)}>
+          <div className="rail-group-models mt-3.5 flex min-h-[204px] flex-1 flex-col max-[600px]:flex-none" hidden={!!q && !match(t('settings.models')) && !model.draft?.providers.some(providerMatches)}>
             <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">{t('settings.models')}</div>
             <Button
               id="settings-default-open"
-              className="settings-provider-entry mt-0.5 flex h-9 w-full items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent px-2 text-left text-[13px] text-foreground hover:bg-muted [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium"
+              className="settings-provider-entry mt-0.5 flex h-9 w-full items-center justify-start gap-2 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent px-2 text-left text-[13px] font-normal text-foreground hover:bg-muted [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium"
               type="button"
               aria-current={tab === 'models' && model.view === 'default' ? 'true' : undefined}
               disabled={railBusy || skills.busy || !model.editable}
@@ -884,40 +920,60 @@ export function SettingsDialog(props: SettingsDialogProps) {
               <Box className="rail-ic size-[18px] shrink-0" aria-hidden="true" />
               {t('settings.defaultModel')}
             </Button>
-            <div id="settings-provider-list" className="mt-0.5 min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
-              {model.entries.map((entry) => {
+            <div id="settings-provider-list" className="mt-0.5 min-h-[112px] flex-1 overflow-y-auto [scrollbar-width:thin] max-[600px]:max-h-[132px] max-[600px]:flex-none">
+              {model.entries.filter((entry) => entry.modelIndex === null).map((entry) => {
                 if (q && !providerMatches(entry.provider)) return null;
-                if (entry.modelIndex === null) {
-                  const selected = tab === 'models' && model.view === 'provider' && model.pi === entry.providerIndex;
-                  return (
-                    <Button
-                      key={entry.key}
-                      type="button"
-                      className="settings-provider-entry mt-0.5 flex h-9 w-full items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent px-2 text-left text-[13px] text-foreground hover:bg-muted [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium"
-                      title={entry.title}
-                      aria-current={selected ? 'true' : undefined}
-                      disabled={railBusy || !model.editable}
-                      onClick={() => { setTab('models'); model.selectEntry(entry.providerIndex, null); }}
-                    >
-                      <ProviderIcon modelKey={`${entry.provider.id} ${entry.provider.name ?? ''} ${entry.provider.models.map((item) => item.id).join(' ')}`} className="rail-ic size-[18px] shrink-0" />
-                      {entry.title}
-                    </Button>
-                  );
-                }
-                const selected = tab === 'models' && model.view === 'model' && model.pi === entry.providerIndex && model.mi === entry.modelIndex;
-                const modelName = entry.title || t('settings.missingId');
+                const selected = tab === 'models' && model.view === 'provider' && model.pi === entry.providerIndex;
+                const providerOpen = !!q || expandedProviders.has(entry.provider);
+                const listId = `settings-provider-models-${entry.providerIndex}`;
+                const disclosureLabel = t(providerOpen ? 'settings.collapseProviderModels' : 'settings.expandProviderModels', { name: entry.title });
                 return (
-                  <Button
-                    key={entry.key}
-                    type="button"
-                    className="settings-model-entry flex h-8 w-full items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent pl-[26px] pr-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium [&[aria-current=true]]:text-foreground"
-                    title={modelName}
-                    aria-current={selected ? 'true' : undefined}
-                    disabled={railBusy || !model.editable}
-                    onClick={() => { setTab('models'); model.selectEntry(entry.providerIndex, entry.modelIndex); }}
-                  >
-                    {modelName}
-                  </Button>
+                  <div className="settings-provider-group" key={entry.key}>
+                    <div className="mt-0.5 flex items-center gap-0.5">
+                      <Button
+                        type="button"
+                        className="settings-provider-entry flex h-9 min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent px-2 text-left text-[13px] font-normal text-foreground hover:bg-muted [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium"
+                        title={entry.title}
+                        aria-current={selected ? 'true' : undefined}
+                        disabled={railBusy || !model.editable}
+                        onClick={() => { setTab('models'); model.selectEntry(entry.providerIndex, null); }}
+                      >
+                        <ProviderIcon modelKey={`${entry.provider.id} ${entry.provider.name ?? ''} ${entry.provider.models.map((item) => item.id).join(' ')}`} className="rail-ic size-[18px] shrink-0" />
+                        <span className="min-w-0 truncate">{entry.title}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        className="settings-provider-toggle grid size-7 flex-none place-items-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                        aria-label={disclosureLabel}
+                        aria-expanded={providerOpen}
+                        aria-controls={listId}
+                        title={disclosureLabel}
+                        disabled={!!q || railBusy || !model.editable}
+                        onClick={() => toggleProvider(entry.provider)}
+                      >
+                        <ChevronRight size={15} aria-hidden className={`transition-transform ${providerOpen ? 'rotate-90' : ''}`} />
+                      </Button>
+                    </div>
+                    <div id={listId} className="settings-provider-models" hidden={!providerOpen}>
+                      {entry.provider.models.map((item, modelIndex) => {
+                        const modelSelected = tab === 'models' && model.view === 'model' && model.pi === entry.providerIndex && model.mi === modelIndex;
+                        const modelName = item.name || item.id || t('settings.missingId');
+                        return (
+                          <Button
+                            key={`m:${entry.providerIndex}:${modelIndex}:${item.id}`}
+                            type="button"
+                            className="settings-model-entry flex h-8 w-full items-center justify-start overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-transparent pl-[26px] pr-2 text-left text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground [&[aria-current=true]]:bg-muted [&[aria-current=true]]:font-medium [&[aria-current=true]]:text-foreground"
+                            title={modelName}
+                            aria-current={modelSelected ? 'true' : undefined}
+                            disabled={railBusy || !model.editable}
+                            onClick={() => { setTab('models'); model.selectEntry(entry.providerIndex, modelIndex); }}
+                          >
+                            {modelName}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -937,7 +993,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <Button
               id="skills-settings-open"
               type="button"
-              className="rail-item flex h-9 w-full items-center gap-2 rounded-md border-0 bg-transparent px-2 text-left text-sm text-foreground hover:bg-muted [&[aria-current=page]]:bg-muted [&[aria-current=page]]:font-medium"
+              className="rail-item flex h-9 w-full items-center justify-start gap-2 rounded-md border-0 bg-transparent px-2 text-left text-sm font-normal text-foreground hover:bg-muted [&[aria-current=page]]:bg-muted [&[aria-current=page]]:font-medium"
               aria-current={tab === 'skills' ? 'page' : 'false'}
               disabled={skills.busy}
               onClick={openSkills}
@@ -997,8 +1053,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
                     </label>
                   </details>
                   <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                    <Button id="model-add" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => model.addModel()}>{t('settings.addModel')}</Button>
-                    <Button id="models-discover" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => void model.discover()}>{t('settings.discover')}</Button>
+                    <Button id="model-add" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => { revealProvider(model.provider); model.addModel(); }}>{t('settings.addModel')}</Button>
+                    <Button id="models-discover" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50" type="button" disabled={disabledBase || !model.provider} onClick={() => { revealProvider(model.provider); void model.discover(); }}>{t('settings.discover')}</Button>
                   </div>
                   <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{t('settings.discoverHelp')}</p>
                 </section>
@@ -1080,7 +1136,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             </div>
             <div className="flex h-16 flex-none items-center gap-4 border-t border-border/80 bg-transparent px-6 max-[760px]:px-4">
               <p id="model-settings-error" className="m-0 max-h-[42px] overflow-auto text-[15px] md:text-[15px] text-destructive empty:hidden data-[state=pending]:text-muted-foreground data-[state=success]:text-[var(--ok)]" role="status" data-state={errorSpec?.kind === 'fetched' || (errorSpec?.kind === 'key' && errorSpec.state === 'success') ? 'success' : errorSpec ? (errorSpec.kind === 'key' && errorSpec.state === 'pending' ? 'pending' : 'error') : undefined}>
-                <ModelError spec={errorSpec} onRetry={() => void model.discover()} />
+                <ModelError spec={errorSpec} onRetry={() => { revealProvider(model.provider); void model.discover(); }} />
               </p>
               <div className="flex flex-none items-center gap-4 border-0 p-0 ml-auto">
                 <Button id="model-settings-save" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50" type="submit" disabled={disabledBase}>{t('settings.save')}</Button>

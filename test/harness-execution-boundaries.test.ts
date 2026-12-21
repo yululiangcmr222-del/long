@@ -35,22 +35,28 @@ test('shell cleanup uncertainty and run_js interruption propagate to the agent',
   }
 });
 
-test('a timed-out shell write is not repeated and later calls are skipped', async t => {
+test('a cleaned-up shell timeout is returned to the model and the run continues', { skip: process.platform !== 'win32' }, async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'long-shell-effects-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const provider = new MockProvider([
-    toolCallTurn([{ name: 'bash', arguments: { command: `node -e "require('node:fs').appendFileSync('effects', 'first\\n'); setTimeout(() => {}, 30000)"`, timeoutMs: 1000 } },
+    toolCallTurn([{ name: 'bash', arguments: { command: `node -e "require('node:fs').appendFileSync('effects', 'first\\n'); setTimeout(() => {}, 30000)"`, timeoutMs: 4000 } },
       { name: 'bash', arguments: { command: 'echo second >> effects' } }]),
     textTurn('Inspect partial results before retrying.'),
   ]);
   const agent = new Agent({ provider, model: 'mock', toolTimeoutMs: 0, parallelToolCalls: 'read-only',
     tools: createAtomicTools({ workspace, only: ['bash'] }) });
   const result = await agent.runToCompletion('run tests');
-  assert.equal(result.finishReason, 'error');
-  assert.equal(provider.callCount, 1);
-  assert.equal(agent.outcomeUnknown, true);
-  assert.equal((await readFile(join(workspace, 'effects'), 'utf8')).trim(), 'first');
-  assert.ok(result.messages.some(message => message.role === 'tool' && message.isError && message.content.includes('timed out')));
+  assert.equal(result.finishReason, 'stop');
+  assert.equal(provider.callCount, 2);
+  assert.equal(agent.outcomeUnknown, false);
+  assert.equal((await readFile(join(workspace, 'effects'), 'utf8')).trim(), 'first\nsecond');
+  const toolMessages = result.messages.filter(message => message.role === 'tool');
+  assert.equal(toolMessages.length, 2);
+  assert.equal(toolMessages[0]!.isError, true);
+  assert.match(toolMessages[0]!.content, /"timedOut": true/);
+  assert.match(toolMessages[0]!.content, /"cleanupConfirmed": true/);
+  assert.doesNotMatch(toolMessages[0]!.content, /"outcomeUnknown": true/);
+  assert.equal(toolMessages[1]!.isError, false);
 });
 
 for (const parallelToolCalls of [false, 'read-only'] as const) {

@@ -14,7 +14,7 @@ const CARD_ICONS = [Folder, Sparkles, CircleCheck];
 export function WelcomeHero() {
   return <section className="empty reader-home mx-auto flex w-full max-w-[var(--max-width)] flex-col items-center justify-center gap-1.5 text-center text-muted-foreground">
     <Mark className="welcome-mark mb-3.5 size-12 text-foreground"/>
-    <div className="welcome-copy"><h2 className="m-0 text-[26px] font-semibold leading-[1.3] tracking-[-0.4px] text-foreground">{t('chat.welcome')}</h2><p className="mt-1.5 text-[13px] text-muted-foreground">{t('home.hint')}</p></div>
+    <div className="welcome-copy"><h2 className="m-0 text-3xl font-semibold leading-tight tracking-tight text-foreground">{t('chat.welcome')}</h2><p className="mt-2 text-sm text-muted-foreground">{t('home.hint')}</p></div>
   </section>;
 }
 
@@ -23,8 +23,8 @@ export function HomeSuggestions({ onPick, after = false }: { onPick?: (prompt: s
     className={cn(
       'home-suggestions mx-auto grid w-full grid-cols-1 gap-2 sm:grid-cols-3',
       after
-        ? 'home-after mb-auto mt-6 px-[max(20px,calc((100%_-_672px)/2))]'
-        : 'mt-6 max-w-[672px] px-4',
+        ? 'home-after mb-auto mt-6 px-[max(16px,calc((100%_-_44rem)/2))]'
+        : 'mt-6 max-w-[44rem] px-4',
     )}
     aria-label={t('home.suggestions')}
   >
@@ -33,12 +33,12 @@ export function HomeSuggestions({ onPick, after = false }: { onPick?: (prompt: s
       return <button
         key={item.title}
         type="button"
-        className="suggestion-card group flex flex-col items-start gap-1 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:bg-accent"
+        className="suggestion-card group flex flex-col items-start gap-1 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:bg-accent"
         onClick={() => onPick?.(t(item.prompt))}
       >
         <Icon aria-hidden="true" strokeWidth={1.8} className="card-ic mb-1 size-4 text-muted-foreground"/>
         <strong className="text-sm font-medium leading-normal">{t(item.title)}</strong>
-        <span className="text-xs leading-normal text-muted-foreground">{t(item.body)}</span>
+        <span className="text-sm leading-relaxed text-muted-foreground">{t(item.body)}</span>
       </button>;
     })}
   </section>;

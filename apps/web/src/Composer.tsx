@@ -7,8 +7,11 @@ import { useChannel, type Channel, type DraftFile } from './runs';
 import { Photo } from './Media';
 import { useFileMentions } from './useFileMentions';
 import { fileIcon } from './shared/file-icons.js';
-import { ArrowUp, Plus, Undo2 } from 'lucide-react';
+import { ArrowUp, Plus, TriangleAlertIcon, Undo2 } from 'lucide-react';
 import { Button } from './components/ui/button';
+import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
+import { Badge } from './components/ui/badge';
+import { Card } from './components/ui/card';
 import { cn } from './lib/utils';
 
 let nextDraftFile = 0;
@@ -29,28 +32,31 @@ function Recovery({ channel, snapshot }: Props) {
     if (action === 'retry-save' || action === 'acknowledge') await channel.recover(runId, action);
   }
   return (
-    <div className="reader-recovery mb-2 rounded-lg border-l-[3px] border-l-destructive/50 bg-destructive/5 px-3 py-2 text-[15px] leading-normal [overflow-wrap:anywhere]">
-      <div className="reader-recovery-row flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div role="alert">
-          <strong>{t(outcomeUnknown ? 'reader.reviewTitle' : 'reader.saveTitle')}</strong>
-          <p className="m-0">{t(outcomeUnknown ? 'reader.reviewSummary' : 'reader.saveSummary')}</p>
+    <Alert variant="destructive" className="reader-recovery mx-auto mb-2 w-full max-w-[var(--max-width)] [overflow-wrap:anywhere]">
+      <TriangleAlertIcon aria-hidden="true" />
+      <AlertTitle>{t(outcomeUnknown ? 'reader.reviewTitle' : 'reader.saveTitle')}</AlertTitle>
+      <AlertDescription className="min-w-0 gap-1.5">
+        <p className="m-0 text-xs leading-relaxed">{t(outcomeUnknown ? 'reader.reviewSummary' : 'reader.saveSummary')}</p>
+        <div className="reader-recovery-row flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            {hint && (
+              <details className="reader-recovery-details text-xs text-muted-foreground">
+                <summary>{t('reader.recoveryDetails')}</summary>
+                <p className="m-0 max-h-[16vh] overflow-auto">
+                  {t('feedback.lastTool', { hint: typeof hint === 'string' ? hint : t(hint.phase === 'requested' ? 'feedback.batchRequested' : 'feedback.batchReturned', { step: hint.step, batch: hint.batch }) })}
+                </p>
+              </details>
+            )}
+          </div>
+          {(review || action === 'retry-save') && (
+            <Button type="button" variant="outline" size="sm" className="h-8 flex-none px-3 text-[13px]" data-reader-recover disabled={saving} onClick={() => void recover()}>
+              {t(review ? 'reader.confirmReviewed' : 'feedback.retrySave')}
+            </Button>
+          )}
         </div>
-        {(review || action === 'retry-save') && (
-          <Button type="button" variant="outline" size="sm" data-reader-recover disabled={saving} onClick={() => void recover()}>
-            {t(review ? 'reader.confirmReviewed' : 'feedback.retrySave')}
-          </Button>
-        )}
-      </div>
-      {hint && (
-        <details className="reader-recovery-details mt-1 text-muted-foreground">
-          <summary>{t('reader.recoveryDetails')}</summary>
-          <p className="m-0 max-h-[16vh] overflow-auto">
-            {t('feedback.lastTool', { hint: typeof hint === 'string' ? hint : t(hint.phase === 'requested' ? 'feedback.batchRequested' : 'feedback.batchReturned', { step: hint.step, batch: hint.batch }) })}
-          </p>
-        </details>
-      )}
-      {error && <p className="reader-recovery-error m-0 max-h-[16vh] overflow-auto" role="alert">{error}</p>}
-    </div>
+        {error && <p className="reader-recovery-error m-0 max-h-[16vh] overflow-auto text-xs">{error}</p>}
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -77,35 +83,37 @@ function SteeringQueue({ channel, runId, sessionId, submitting, focus }: { chann
   }, [sessionId, runId, submitting, revision]);
   if (!visible.length) return null;
   return (
-    <section className="steering-queue mb-2 rounded-xl border border-border bg-muted/40 px-4 py-2 max-[480px]:px-2" aria-live="polite">
-      <div className="steering-heading mb-1 flex items-center gap-2 text-[13px] font-medium text-muted-foreground">
+    <Card className="steering-queue mx-auto mb-2 w-full max-w-[var(--max-width)] gap-1.5 border-border py-2.5 shadow-none" aria-live="polite">
+      <div className="steering-heading flex items-center gap-2 px-3.5 text-xs font-medium text-muted-foreground">
         <span className="size-1.5 rounded-full bg-primary shadow-[0_0_0_3px_var(--accent-soft)]" aria-hidden="true" />
         {t('feedback.queuedCount', { count: visible.length })}
       </div>
-      {visible.map((item, index) => (
-        <div className="steering-item flex items-center gap-2 py-1 text-[15px] leading-normal" key={item.id ?? index}>
-          <span className="steering-badge flex-none rounded-md bg-accent-soft px-2 py-0.5 text-xs text-primary max-[480px]:hidden">{t('chat.steer')}</span>
-          <span className="min-w-0 flex-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{item.content}</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-withdraw
-            disabled={pending || !item.id}
-            className="min-h-[30px] flex-none gap-1 whitespace-nowrap px-2 text-xs max-[480px]:min-h-9"
-            onClick={async () => {
-              setPending(true);
-              if (item.id && await channel.withdraw(runId, item.id, item.content)) focus();
-              setPending(false);
-              refresh(n => n + 1);
-            }}
-          >
-            <Undo2 width={15} height={15} strokeWidth={1.8} aria-hidden="true" />
-            {t('reader.withdraw')}
-          </Button>
-        </div>
-      ))}
-    </section>
+      <div className="flex flex-col gap-0.5 px-2">
+        {visible.map((item, index) => (
+          <div className="steering-item flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-sm leading-normal" key={item.id ?? index}>
+            <Badge variant="secondary" className="steering-badge max-[480px]:hidden">{t('chat.steer')}</Badge>
+            <span className="min-w-0 flex-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{item.content}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-withdraw
+              disabled={pending || !item.id}
+              className="h-7 flex-none gap-1 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-foreground max-[480px]:h-8"
+              onClick={async () => {
+                setPending(true);
+                if (item.id && await channel.withdraw(runId, item.id, item.content)) focus();
+                setPending(false);
+                refresh(n => n + 1);
+              }}
+            >
+              <Undo2 width={15} height={15} strokeWidth={1.8} aria-hidden="true" />
+              {t('reader.withdraw')}
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -193,13 +201,13 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
   }
   if (snapshot.session.archivedAt) return null;
   return (
-    <div className="reader-footer composer relative w-full flex-none bg-background px-4 pb-2 pt-1 max-[900px]:px-3">
+    <div className="reader-footer composer relative w-full flex-none bg-background px-4 pb-3 pt-1 max-[900px]:px-3">
       {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} focus={() => input.current?.focus()} />}
-      {error && <p role="alert" className="my-1 text-[13px] text-destructive">{error}</p>}
+      {error && <p role="alert" className="my-1 text-sm text-destructive">{error}</p>}
       {!!files.length && (
         <div className="image-previews mx-auto flex w-full max-w-[var(--max-width)] gap-3 overflow-x-auto p-2">
           {files.map((file, i) => (
-            <div className="attachment-tile relative h-16 w-[76px] flex-none overflow-visible rounded-[10px] border border-border bg-muted" key={file.key} title={file.name}>
+            <div className="attachment-tile relative h-16 w-[76px] flex-none overflow-visible rounded-xl border border-border bg-muted" key={file.key} title={file.name}>
               {file.preview ? <Photo src={file.preview} size={64} /> : <span className="grid size-full place-items-center p-1 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]">{file.name}</span>}
               <Button
                 type="button"
@@ -215,20 +223,20 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
         </div>
       )}
 
-      {notice && <p className="composer-notice my-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]" role="alert">{notice}</p>}
+      {notice && <p className="composer-notice my-1 text-sm text-muted-foreground [overflow-wrap:anywhere]" role="alert">{notice}</p>}
       {snapshot.blockedRun && <Recovery key={snapshot.blockedRun.runId} channel={channel} snapshot={snapshot} />}
       {!active && !snapshot.blockedRun && !!blocked && (blockedOwner && openSession ? (
-        <div className="reader-recovery reader-recovery-row mx-auto mb-2 flex w-full max-w-[var(--max-width)] flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border-l-[3px] border-l-destructive/50 bg-destructive/5 px-3 py-2 text-[15px]">
+        <div className="reader-recovery reader-recovery-row mx-auto mb-2 flex w-full max-w-[var(--max-width)] flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-sm">
           <span role="alert">{t('reader.blockedBySession')}</span>
           <Button type="button" variant="outline" size="sm" data-open-blocking-session onClick={() => openSession(blockedOwner)}>{t('reader.openBlockingSession')}</Button>
         </div>
       ) : <p role="alert" className="my-1 text-center text-[13px] text-destructive">{snapshot.startConflict?.error ?? t('reader.blocked')}</p>)}
       <form
-        className="composer-inner relative mx-auto flex w-full max-w-[var(--max-width)] flex-col rounded-xl border border-border bg-background px-3.5 pb-2 pt-3 shadow-xs transition-[border-color,box-shadow] focus-within:border-ring"
+        className="composer-inner relative mx-auto flex w-full max-w-[var(--max-width)] flex-col rounded-[24px] border border-border bg-background p-2.5 shadow-[0_4px_16px_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-ring"
         onSubmit={e => { e.preventDefault(); submit(); }}
       >
         <div
-          className="file-mentions absolute inset-x-0 bottom-full z-[120] mb-2 max-h-[min(40dvh,320px)] overflow-auto overscroll-contain rounded-xl border border-border bg-popover p-2 text-[13px] shadow-[0_-6px_20px_rgb(0_0_0/12%)]"
+          className="file-mentions absolute inset-x-0 bottom-full z-[120] mb-2 max-h-[min(40dvh,320px)] overflow-auto overscroll-contain rounded-2xl border border-border bg-popover p-2 text-sm shadow-lg"
           ref={panel}
           hidden={!mentions.state.open}
           onMouseDown={event => event.preventDefault()}
@@ -250,7 +258,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
         <input ref={picker} hidden type="file" multiple disabled={!can.upload} onChange={e => { void attach(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
         <textarea
           ref={input}
-          className="block max-h-[20vh] min-h-14 w-full resize-none bg-transparent pb-2 text-[15px] leading-7 outline-none placeholder:text-muted-foreground/80 max-[480px]:min-h-[32px] [field-sizing:content]"
+          className="block max-h-[20vh] min-h-14 w-full resize-none bg-transparent px-1.5 pb-1 text-base leading-relaxed outline-none placeholder:text-muted-foreground/80 max-[480px]:min-h-[32px] [field-sizing:content]"
           onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
           onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); void attach(Array.from(e.dataTransfer.files)); } }}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void attach(Array.from(e.clipboardData.files)); } }}
@@ -265,7 +273,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
             }
           }}
         />
-        <div className="composer-toolbar mt-1 flex min-w-0 items-center justify-start gap-2 max-[480px]:gap-1">
+        <div className="composer-toolbar mt-1 flex min-w-0 items-center justify-start gap-1.5 px-0.5 max-[480px]:gap-1">
           <div className="composer-options flex min-w-0 flex-1 items-center gap-0.5">
             <Button type="button" variant="ghost" size="icon" className="icon-button attachment-trigger size-8 rounded-lg p-0 text-muted-foreground hover:bg-muted hover:text-foreground" title={t('reader.attachImageHint')} aria-label={t('settings.attach')} disabled={!can.upload} onClick={() => picker.current?.click()}>
               <Plus width={18} height={18} strokeWidth={1.7} aria-hidden="true" />
@@ -275,7 +283,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
           </div>
           <div className="send-actions flex flex-none items-center gap-2">
             {active?.runId && (
-              <Button id="send" className={cn('h-8 rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90', !can.steer && 'hidden')} title={t('chat.steerHint')} aria-label={t('chat.steerHint')} data-steer disabled={!can.steer} type="submit">{t('chat.steer')}</Button>
+              <Button id="send" className={cn('h-8 rounded-full bg-primary px-3 text-sm text-primary-foreground hover:bg-primary/80', !can.steer && 'hidden')} title={t('chat.steerHint')} aria-label={t('chat.steerHint')} data-steer disabled={!can.steer} type="submit">{t('chat.steer')}</Button>
             )}
             {compacting
               ? <Button id="stop" type="button" className="size-8 rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90" title={t('chat.stop')} aria-label={t('chat.stop')} onClick={() => channel.cancelCompact()}><span className="size-2.5 rounded-[2px] bg-current" aria-hidden="true" /></Button>
@@ -286,7 +294,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
         </div>
       </form>
       {(active || !blocked) && (
-        <div className="composer-foot flex min-h-[22px] items-center justify-center gap-3 px-1 pt-1.5 text-[11px] leading-4 text-muted-foreground max-[480px]:px-2 max-[480px]:text-xs">
+        <div className="composer-foot flex min-h-[22px] items-center justify-center gap-3 px-1 pt-1.5 text-xs leading-4 text-muted-foreground max-[480px]:px-2">
           <span role="status">{t(active ? 'reader.active' : 'chat.ready')}</span>
         </div>
       )}

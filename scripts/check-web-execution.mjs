@@ -35,10 +35,10 @@ try{
      function tool(){const call={id:`id${i}`,name:'edit',arguments:{path:`file${i++}.ts`}};emit({type:'tool-call',call});emit({type:'tool-result',result:{call,content,durationMs:20,isError:false}});}
      window.mountStart=performance.now();
      const cards=new MutationObserver(()=>{
-       if(document.querySelectorAll('.tool-trace .tool').length<80)return;
+       if(![...document.querySelectorAll('.tool-trace [data-slot="tool-run"]')].some(el=>Number(el.getAttribute('data-tool-count'))>=80))return;
        cards.disconnect();requestAnimationFrame(()=>requestAnimationFrame(()=>window.mountMs=performance.now()-window.mountStart));
      });
-     cards.observe(document.querySelector('.messages'),{subtree:true,childList:true});
+     cards.observe(document.querySelector('.messages'),{subtree:true,childList:true,attributes:true,attributeFilter:['data-tool-count']});
      for(let j=0;j<80;j++)tool();
      window.finishFixture=()=>{emit({type:'done',result:{text:'done'}});controller.close();};
      window.pauseFixture=()=>{clearInterval(timer);emit({type:'tool-call',call:{id:'waiting',name:'read',arguments:{path:'pending.txt'}}});};
@@ -51,18 +51,24 @@ try{
   await row.click();
   await page.locator('.reader-info h1').filter({hasText:'Execution'}).waitFor();
   const input=page.locator('.composer textarea').first();await input.fill('fixture');await page.locator('#send:enabled').waitFor();await input.press('Enter');
-  const trace=page.locator('.tool-trace').last();await trace.locator('[data-slot="tool-group-trigger"]').waitFor();
+  const trace=page.locator('.tool-trace').last();const runTrigger=trace.locator('[data-slot="tool-run-trigger"]');await runTrigger.waitFor();
   await page.waitForFunction(()=>window.mountMs>0);
   console.log(path,'80 tool mount through second frame ms',await page.evaluate(()=>window.mountMs));
-  const trigger=trace.locator('[data-slot="tool-group-trigger"]');
-  const isOpen=async()=>(await trigger.getAttribute('aria-expanded'))==='true';
-  const opened=await isOpen();
+  assert.equal(await trace.locator('[data-slot="tool-run"]').getAttribute('data-tool-count'),'80');
+  assert.equal(await runTrigger.getAttribute('aria-expanded'),'false','activity group starts collapsed');
+  await runTrigger.click();
+  const toolRows=trace.locator('[data-slot="tool-fallback-trigger"]');
+  await toolRows.first().waitFor();
+  assert.equal(await toolRows.first().getAttribute('aria-expanded'),'false','tool rows start collapsed');
   const metrics=[];
   for(const mode of ['collapsed','expanded','diff','multi']){
-   if((await isOpen())!==(mode!=='collapsed'))await trigger.click();
-   if(mode==='diff'){await trace.locator('[data-slot="tool-fallback-trigger"]').nth(40).click();await trace.locator('[data-slot="tool-fallback-args"]:visible').first().waitFor();}
+   if(mode==='expanded'){
+    for(let i=0;i<10;i++)await toolRows.nth(i).click();
+    await trace.locator('[data-slot="tool-fallback-args"]:visible').nth(9).waitFor();
+   }
+   if(mode==='diff'){await toolRows.nth(40).click();await trace.locator('[data-slot="tool-fallback-args"]:visible').first().waitFor();}
    if(mode==='multi'){
-    for(const index of [39,41,42])await trace.locator('[data-slot="tool-fallback-trigger"]').nth(index).click();
+    for(const index of [39,41,42])await toolRows.nth(index).click();
     await trace.locator('[data-slot="tool-fallback-content"]:visible').nth(3).waitFor();
    }
    if(mode!=='collapsed')await trace.locator('.tool').nth(79).waitFor({state:'attached'});
@@ -98,7 +104,7 @@ try{
    }
    const wheel=await page.evaluate(()=>window.endWheel());console.log(path,mode,'wheel',wheel);
   }
-  console.log(path,{opened,metrics,errors});assert.deepEqual(errors,[]);assert.ok(opened);assert.ok(metrics.slice(1).every(m=>m.drift<=1));
+  console.log(path,{metrics,errors});assert.deepEqual(errors,[]);assert.ok(metrics.slice(1).every(m=>m.drift<=1));
   const scroller=page.locator('.messages');
   await scroller.hover({position:{x:80,y:120}});
   const top=()=>scroller.evaluate(el=>el.scrollTop);
@@ -110,7 +116,7 @@ try{
   assert.ok(await trace.locator('[data-slot="tool-fallback-content"]:visible').count());
   assert.equal(await page.locator('.msg.assistant .message-footer + .run-activity').count(),1);
   assert.equal(await page.locator('.msg.assistant .file-changes > summary').last().isVisible(),true);
-  await trigger.click();await trigger.click();
+  await toolRows.nth(0).click();await toolRows.nth(0).click();
   await trace.locator('[data-slot="tool-fallback-content"]:visible').first().waitFor();
   assert.equal(await page.locator('#send').isVisible(),false);
   await input.fill('more');await page.locator('#send').waitFor();

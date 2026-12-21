@@ -23,9 +23,21 @@ export function Select({
   ariaLabel?: string;
 }) {
   const selected = options.find((option) => option.value === value);
+  const triggerRef = React.useRef<React.ComponentRef<typeof SelectPrimitive.Trigger>>(null);
+  const [portalContainer, setPortalContainer] = React.useState<HTMLElement | null>(null);
+
+  // A native modal <dialog> lives in the top layer. A portal appended to
+  // document.body sits behind that layer, so the popup is visible to the DOM
+  // yet cannot be seen or clicked. Mount it inside the owning dialog instead.
+  React.useLayoutEffect(() => {
+    const dialog = triggerRef.current?.closest('dialog');
+    setPortalContainer(dialog instanceof HTMLElement ? dialog : null);
+  }, []);
+
   return (
     <SelectPrimitive.Root value={value} onValueChange={(next) => onValueChange(String(next ?? ''))} disabled={disabled}>
       <SelectPrimitive.Trigger
+        ref={triggerRef}
         id={id}
         aria-label={ariaLabel}
         data-slot="select-trigger"
@@ -39,7 +51,7 @@ export function Select({
           <ChevronDown className="size-3.5" />
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
-      <SelectPrimitive.Portal>
+      <SelectPrimitive.Portal container={portalContainer ?? undefined}>
         <SelectPrimitive.Positioner sideOffset={4} alignItemWithTrigger={false} className="z-50 outline-none">
           <SelectPrimitive.Popup data-slot="select-content" className="min-w-[var(--anchor-width)] overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none">
             <SelectPrimitive.List>

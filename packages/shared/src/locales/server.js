@@ -86,6 +86,8 @@ const messages = {
  openDirectory: ['无法打开目录：{{error}}', 'Cannot open folder: {{error}}'],
  outsideWorkspace: ['不能访问工作区之外的目录', 'Cannot access folders outside the workspace'],
  listFiles: ['无法列出文件：{{error}}', 'Cannot list files: {{error}}'],
+ readFile: ['无法读取文件：{{error}}', 'Cannot read file: {{error}}'],
+ fileTooLarge: ['文件超过预览上限（{{limit}} 字节）。', 'File exceeds the preview limit ({{limit}} bytes).'],
  commandOrigin: ['仅允许已开启命令执行的本地同源请求。', 'Requires a local same-origin request with command execution enabled.'],
  wrongRepository: ['工作区不属于当前仓库。', 'The worktree does not belong to this repository.'],
  cannotRemove: ['不能移除此工作区。', 'Cannot remove this worktree.'],

@@ -18,7 +18,7 @@ class SlowProvider extends MockProvider {
     const input = request.messages.findLast(m => m.role === 'user').content;
     if(input==='provider error test')throw Error('Provider rejected this request');
     if(input==='alpha')yield {type:'text-delta',text:'```js\nconst alphaCode = 7;\n```\n'};
-    for (let i=0; i<(input==='remote stop'?110:50) && !request.signal?.aborted; i++) {
+    for (let i=0; i<(input==='alpha'?120:input==='remote stop'?110:50) && !request.signal?.aborted; i++) {
       yield {type:'text-delta',text:`${input}-${i}\n`};
       await new Promise(resolve => setTimeout(resolve,40));
     }
@@ -117,7 +117,7 @@ try {
     await page.locator(`[data-session-id="${id}"]`).click();
   };
   await select(limit);
-  await page.locator('[data-slot="tool-group-trigger"]').click();
+  await page.locator('[data-slot="tool-run-trigger"]').click();
   const fallbackTriggers=page.locator('[data-slot="tool-fallback-trigger"]');
   await fallbackTriggers.first().waitFor();
   assert.match(await fallbackTriggers.last().innerText(),/读取文件|Reading file/);
@@ -141,16 +141,16 @@ try {
   await page.locator('main .msg.user').first().waitFor();
   assert.equal(await page.locator('main .msg.user').count(),20);
   assert.equal(await page.getByText('INTERNAL').count(),0);
-  await page.locator('[data-slot="tool-group-trigger"]').waitFor();
-  assert.equal(await page.locator('[data-slot="tool-group-trigger"]').first().getAttribute('aria-expanded'),'false');
-  await page.locator('[data-slot="tool-group-trigger"]').first().click();
   const toolTriggers=page.locator('[data-slot="tool-fallback-trigger"]');
   await toolTriggers.first().waitFor();
+  assert.equal(await page.locator('[data-slot="tool-group-trigger"]').count(),0,'activity rows have no group summary');
   assert.match(await toolTriggers.first().innerText(),/fixture\/sample\.ts/);
   await toolTriggers.first().click();
   await page.locator('[data-slot="tool-fallback-result"]').getByText('RESULT',{exact:true}).waitFor();
   await page.locator('[data-slot="tool-fallback-args"]').first().waitFor();
   assert.equal(await page.locator('.tool-trace').count(),1);
+  assert.equal(await page.locator('.tool-trace').evaluate(el=>getComputedStyle(el).borderTopWidth),'0px','tool groups must not draw a card border');
+  assert.ok(await page.locator('.tool-trace [data-slot="trace-line"] svg').count()>0,'tool rows use compact icon-and-title rows');
   assert.equal(await page.evaluate(()=>window.argSerializations),0,'closed Diff arguments must not serialize');
   await toolTriggers.nth(1).click();
   await page.locator('[data-slot="tool-fallback-args"]').filter({hasText:'fixture/edit.ts'}).waitFor();
@@ -163,14 +163,53 @@ try {
   await select(archived);
   await editCard.locator('[data-slot="tool-fallback-args"]').filter({hasText:'fixture/edit.ts'}).waitFor();
   await page.locator(`[data-session-id="${archived}"]`).click({button:'right'});
-  await page.locator('dialog[open] [data-menu-restore]').waitFor();
+  await page.locator('[data-slot="dropdown-menu-content"] [data-menu-restore]').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('[data-add-project]').click();
   await page.locator('#folder-current').filter({hasText:dataDir}).waitFor();
   await page.keyboard.press('Escape');
-  await page.locator('[data-toggle-nav]').click();
+  const navToggle=page.locator('[data-toggle-nav]');
+  const workbenchToggle=page.locator('[data-workbench-toggle]');
+  const topbarBox=await page.locator('.reader-info').boundingBox();
+  await navToggle.click();
   await page.locator('.reader > nav').waitFor({state:'hidden'});
-  await page.locator('[data-toggle-nav]').click();
+  assert.equal(await navToggle.getAttribute('aria-expanded'),'false');
+  assert.match(await navToggle.locator('svg').getAttribute('class'),/lucide-panel-left(?:\s|$)/,'sidebar trigger keeps the standard panel-left icon');
+  await navToggle.click();
+  await page.locator('.reader > nav').waitFor({state:'visible'});
+  assert.equal(await navToggle.getAttribute('aria-expanded'),'true');
+  const navToggleBox=await navToggle.boundingBox();
+  assert.ok(navToggleBox.x<topbarBox.x+56,'sidebar toggle sits at the start of the main topbar');
+  assert.equal(await navToggle.evaluate(el=>el.closest('main')!==null),true,'sidebar toggle belongs to the main column');
+  assert.match(await workbenchToggle.textContent(),/\S/,'workbench toggle carries an accessible label');
+  assert.match(await workbenchToggle.locator('svg').getAttribute('class'),/lucide-files/,'workbench toggle uses an artifacts icon instead of another sidebar glyph');
+  assert.equal(await workbenchToggle.getAttribute('aria-expanded'),'false');
+  await workbenchToggle.hover();
+  const tooltip=page.locator('[data-slot="tooltip-content"][data-open]');
+  await tooltip.waitFor();
+  assert.match(await tooltip.innerText(),/\S/,'topbar icon buttons explain themselves with a shared tooltip');
+  await page.mouse.move(5,300);
+  await tooltip.waitFor({state:'hidden'});
+  await workbenchToggle.click();
+  const workbenchPanel=page.locator('#workbench-panel');
+  await workbenchPanel.waitFor();
+  assert.equal(await navToggle.getAttribute('aria-expanded'),'true','opening the workbench leaves the sidebar open');
+  const workbenchHeaderBox=await workbenchPanel.locator('header').boundingBox();
+  assert.ok(navToggleBox.x+navToggleBox.width<=workbenchHeaderBox.x,'sidebar toggle is not placed in the workbench header');
+  const artifactCard=workbenchPanel.locator('[data-workbench-path="fixture/edit.ts"]');
+  await artifactCard.waitFor();
+  await artifactCard.focus();
+  await page.keyboard.press('Enter');
+  const workbenchBack=workbenchPanel.locator('[data-workbench-back]');
+  await workbenchBack.waitFor();
+  assert.equal(await workbenchBack.evaluate(el=>el===document.activeElement),true,'opening an artifact moves focus into its detail');
+  const detailText=await workbenchPanel.innerText();
+  assert.match(detailText,/before/);assert.match(detailText,/after/);
+  await page.keyboard.press('Enter');
+  await artifactCard.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('data-workbench-path')==='fixture/edit.ts');
+  await workbenchToggle.click();
+  await workbenchPanel.waitFor({state:'hidden'});
   const sizeShift=await page.locator('.messages').evaluate(async el=>{
     const frame=()=>new Promise(r=>requestAnimationFrame(r));
     const rows=el.querySelectorAll('.msg.user');
@@ -206,7 +245,7 @@ try {
   await page.locator('.session-overview dd').first().waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>document.querySelector('#context-budget')?.getAttribute('aria-label')?.includes('%'));
-  assert.ok((await page.locator('#context-budget').getAttribute('title')).includes('131'));
+  assert.match(await page.locator('#context-budget').textContent(),/131/,'budget tooltip carries the token window');
   await page.locator('#context-budget').click();
   await page.locator('.topbar .session-overview dd').first().waitFor();
   assert.equal(await page.locator('.session-overview dl').count(),4);
@@ -259,6 +298,7 @@ try {
   await input.fill('alpha');
   await send.click();
   await page.locator('[data-live]').getByText(/alpha-2/).waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-live] pre code')?.textContent?.includes('const alphaCode = 7;'));
   assert.equal(await page.locator('[data-slot="model-selector-trigger"][aria-disabled="true"]').count(),1);
   assert.equal(await page.locator('#stop span').count(),1);
   await page.locator('[data-live].msg.assistant .message-copy').waitFor();
@@ -266,7 +306,6 @@ try {
   const liveCode=page.locator('[data-live] pre code');
   await liveCode.locator('.hljs-keyword').waitFor();
   await page.locator('[data-phase=replying]').waitFor({timeout:1200});
-  await page.waitForFunction(()=>document.querySelector('[data-live] pre code')?.textContent?.includes('const alphaCode = 7;'));
   await page.route('**/api/runs/steering?*',route=>route.fulfill({status:503,json:{error:'Queue read unavailable'}}));
   await input.fill('withdraw this');
   await page.locator('[data-steer]').click();
@@ -274,6 +313,19 @@ try {
   await withdraw.waitFor();
   await page.locator('.steering-item [data-withdraw]:enabled').waitFor();
   assert.equal(await page.locator('.steering-item').count(),1);
+  const queueLayout=await page.evaluate(()=>{
+    const queue=document.querySelector('.steering-queue');
+    const composer=document.querySelector('.composer-inner');
+    if(!queue||!composer)return null;
+    const q=queue.getBoundingClientRect(),c=composer.getBoundingClientRect();
+    return {slot:queue.getAttribute('data-slot'),width:[q.width,c.width],center:[(q.left+q.right)/2,(c.left+c.right)/2],left:q.left,right:q.right,viewport:innerWidth,scroll:[queue.clientWidth,queue.scrollWidth]};
+  });
+  assert.ok(queueLayout,'steering queue and composer must exist');
+  assert.equal(queueLayout.slot,'card','steering queue must use the shared Card component');
+  assert.ok(queueLayout.width[0]<=queueLayout.width[1]+1,'steering queue must not span the full window');
+  assert.ok(Math.abs(queueLayout.center[0]-queueLayout.center[1])<=1,'steering queue must align with the composer column');
+  assert.ok(queueLayout.left>=0&&queueLayout.right<=queueLayout.viewport,'steering queue must stay inside the viewport');
+  assert.ok(queueLayout.scroll[1]<=queueLayout.scroll[0]+1,'steering queue must not overflow horizontally');
   await input.fill('new draft');
   await withdraw.click();
   await page.waitForFunction(()=>document.querySelector('.reader-footer textarea').value==='new draft\nwithdraw this');
@@ -311,7 +363,7 @@ try {
   assert.equal(await input.inputValue(),'draft A');
   assert.ok(Math.abs(await page.locator('.messages').evaluate(el=>el.scrollTop)-readAt)<2,'paused reading position restored');
   // Let the run finish while reading the previous revision, then explicitly refresh.
-  await page.getByText('History changed. Reload the latest messages.',{exact:true}).waitFor({timeout:8000});
+  await page.getByText('History changed. Reload the latest messages.',{exact:true}).waitFor({timeout:15000});
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await page.locator('.messages').getByText(/additional instruction-0[\s\S]*finished/).waitFor({timeout:4000});
   await page.locator('.messages .steering-note',{hasText:'additional instruction'}).waitFor();
@@ -359,13 +411,20 @@ try {
   finishCompact();await page.locator('#stop').waitFor({state:'hidden'});
   assert.equal(await input.inputValue(),'/compact slow','same-text replacement is a new draft');
   await input.fill(prior);
-  await page.locator('.outline-toggle').hover();
-  await page.locator('#conversation-outline .outline-label').filter({hasText:/^Question 0$/}).waitFor();
-  await page.locator('#conversation-outline .outline-label').filter({hasText:/^Answer 0$/}).waitFor();
-  await page.locator('#conversation-outline [data-all-turns]').click();
-  const currentOutline=page.locator('.reader-results [aria-current="location"]');
+  const map=page.locator('[data-slot="conversation-map"]');
+  const jumpTick=map.locator('[data-slot="conversation-map-tick"][aria-label="Question 75"]');
+  await jumpTick.waitFor();
+  await messages.evaluate(el=>{el.scrollTop=0;});
+  await jumpTick.hover();
+  await page.locator('[data-base-ui-portal]').getByText('Question 75',{exact:true}).waitFor();
+  await jumpTick.click();
+  await page.waitForFunction(()=>document.querySelector('[data-slot="conversation-map-tick"][data-active]')?.getAttribute('aria-label')==='Question 75');
+  const searchToggle=page.locator('[data-reader-search]');
+  await searchToggle.click();
+  const searchPanel=page.locator('.reader-results');
+  const currentOutline=searchPanel.locator('[aria-current="location"]');
   await currentOutline.waitFor();
-  const progress=page.locator('.reader-results progress');
+  const progress=searchPanel.locator('progress');
   assert.equal(await progress.getAttribute('max'), '83'); // 81 original prompts + alpha and steer
   const turn=await progress.evaluate(el=>el.value);
   const beforeScroll=await currentOutline.textContent();
@@ -376,12 +435,12 @@ try {
   },beforeScroll);
   assert.notEqual(await progress.evaluate(el=>el.value),turn);
   await page.locator('.reader-results input').press('Escape');
-  assert.equal(await page.locator('[data-reader-search]:focus').count(),1);
-  await page.locator('.outline-toggle').hover();
-  await page.locator('#conversation-outline .outline-label').filter({hasText:/^Answer 0$/}).click();
-  await page.waitForFunction(()=>document.querySelector('.outline-progress')?.dataset.global==='true');
+  assert.equal(await searchToggle.evaluate(el=>el===document.activeElement),true);
+  await searchToggle.click();
+  await searchPanel.locator('input').fill('Question 0');
+  await searchPanel.locator('button').filter({hasText:'Question 0'}).first().click();
   await messages.getByText('Question 0',{exact:true}).waitFor();
-  await page.locator('[data-reader-search]').click();
+  await searchToggle.click();
   let searchAttempts=0;
   await page.route('**/sessions/*?*find=retryProbe*',route=>{
     if(!route.request().url().includes('after=0'))return route.fulfill({json:{matches:[{index:0,page:0,text:'first hit'}],next:0}});
@@ -389,7 +448,6 @@ try {
     return route.fulfill({json:{matches:[{index:2,page:0,text:'second hit'}]}});
   });
   await page.locator('.reader-results input').fill('retryProbe');
-  const searchPanel=page.locator('.reader-results');
   await searchPanel.getByText('first hit').waitFor();
   await searchPanel.getByText('…',{exact:true}).click();
   await searchPanel.getByRole('button',{name:'Retry'}).click({timeout:2500});
@@ -414,7 +472,7 @@ try {
   assert.equal(await page.locator('[data-session-id][aria-current=true]').getAttribute('data-session-id'),offlineId);
   await page.keyboard.press('Alt+n');await page.locator('#home-workspace-menu').waitFor();
   assert.equal(await input.inputValue(),'new-home-turn');await input.fill('');
-  await page.locator('.project-menu summary').first().click();
+  await page.locator('.project-menu').first().click();
   const beforeNew=await page.locator('[data-session-id]').count();
   await page.locator('[data-reader-new]').first().click();
   await page.locator('#home-workspace-menu').waitFor();
@@ -479,6 +537,14 @@ try {
   await page.locator('dialog[open] img').waitFor();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:390,height:780});
+  await workbenchToggle.click();
+  await workbenchPanel.waitFor();
+  assert.equal(await workbenchPanel.getAttribute('role'),'dialog','mobile workbench is a modal dialog');
+  assert.equal(await workbenchPanel.getAttribute('aria-modal'),'true');
+  await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-workbench-close'));
+  await page.keyboard.press('Escape');
+  await workbenchPanel.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-workbench-toggle'),'focus returns to the workbench toggle');
   await input.fill('a\nb\nc\nd\ne');
   assert.ok(await input.evaluate(el=>el.clientHeight>75));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -584,6 +650,18 @@ try {
     return rect.top>=0 && rect.bottom<=window.innerHeight && button.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2));
   }),true,'recovery must stay directly reachable even with long details');
   await page.setViewportSize({width:1280,height:800});
+  const recoveryLayout=await page.evaluate(()=>{
+    const banner=document.querySelector('.reader-recovery');
+    const composer=document.querySelector('.composer-inner');
+    if(!banner||!composer)return null;
+    const b=banner.getBoundingClientRect(),c=composer.getBoundingClientRect();
+    return {banner:{left:b.left,right:b.right,width:b.width},composer:{left:c.left,right:c.right,width:c.width},slot:banner.getAttribute('data-slot'),viewport:innerWidth};
+  });
+  assert.ok(recoveryLayout,'recovery banner and composer must exist');
+  assert.ok(recoveryLayout.banner.width<=recoveryLayout.composer.width+1,'recovery banner must not span the full window');
+  assert.ok(Math.abs((recoveryLayout.banner.left+recoveryLayout.banner.right)/2-(recoveryLayout.composer.left+recoveryLayout.composer.right)/2)<=1,'recovery banner must align with the composer column');
+  assert.ok(recoveryLayout.banner.left>=0&&recoveryLayout.banner.right<=recoveryLayout.viewport,'recovery banner must stay inside the viewport');
+  assert.equal(recoveryLayout.slot,'alert','recovery must use the shared Alert component');
   page.once('dialog',d=>d.dismiss());
   const before=writes.length;
   await page.locator('[data-reader-recover]').click();

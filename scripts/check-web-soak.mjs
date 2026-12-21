@@ -56,8 +56,11 @@ try{
     await page.locator('.messages .msg').last().waitFor();
   };
   const openTrace=async trace=>{
-    const trigger=trace.locator('[data-slot="tool-group-trigger"]');
-    if((await trigger.count())&&(await trigger.getAttribute('aria-expanded'))!=='true')await trigger.click();
+    const runs=trace.locator('[data-slot="tool-run-trigger"]');
+    for(let index=0;index<await runs.count();index++){
+      const trigger=runs.nth(index);
+      if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.click();
+    }
   };
   for(let i=0;i<3;i++){
     await select(i);
@@ -130,7 +133,7 @@ try{
     await page.reload();
     await page.locator('[data-session-id]').nth(3+(round+1)*15-1).waitFor({state:'attached',timeout:15000});
     // Leave the transcript so the idle measurement covers an empty reader.
-    await page.locator('.project-menu summary').first().click();
+    await page.locator('.project-menu').first().click();
     await page.locator('[data-reader-new]').first().click();
     await delay(500);
     await cdp.send('HeapProfiler.collectGarbage');

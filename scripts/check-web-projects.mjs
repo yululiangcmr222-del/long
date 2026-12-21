@@ -51,7 +51,7 @@ try {
   assert.equal(posts.filter(p=>p.url().endsWith('/generate-title')).length,1);
   await peer.close();
   console.log('Web title and peer PASS');
-  const open=async()=>{await tab.locator('.project-menu summary').first().click();await tab.locator(`[data-trees="${project.id}"]`).click();};
+  const open=async()=>{await tab.locator('.project-menu').first().click();await tab.locator(`[data-trees="${project.id}"]`).click();};
   const dialog=tab.locator('dialog[open]');
   const main=dialog.locator('[data-branch="main"]');
   const feature=dialog.locator('[data-branch="feature"]');

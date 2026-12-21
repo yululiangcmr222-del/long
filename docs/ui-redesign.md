@@ -132,8 +132,8 @@
 ### 4.3 顶栏
 
 - 高 48px，底部 1px `--border`
-- 左：页面标题 15px/600（单行截断），首页为「新会话」，会话页为会话标题
-- 右：概览（上下文预算）、会话内搜索、侧栏开关，均 32px 图标按钮，hover 圆角填充
+- 左：主区左上角放置 shadcn `SidebarTrigger` 风格的面板图标按钮（固定 `PanelLeftIcon`，用 `aria-expanded` 表达状态），之后是页面标题 15px/600（单行截断），首页为「新会话」，会话页为会话标题
+- 右：概览（上下文预算）、会话内搜索、工作台均为 32px 图标按钮；统一使用 assistant-ui 官方 `TooltipIconButton` 提供 hover/focus 浮层标签与可访问名称。工作台使用文件图标（产物与链接），不再在工具栏里常显文字；侧栏开关不放进右侧工具组，避免与工作台开关混淆
 - 面包屑、模式徽标等次要信息仅在必要时以 11px 次级色显示，不占第二行
 
 ### 4.4 首页
@@ -236,7 +236,8 @@
 ### 4.11 会话弹层与消息组件
 
 - **上下文概览浮层**：宽 min(1080px, 100%-24px)，12px 圆角，`--surface-2` 底；四列网格（三列指标 + 一列压缩）；标题 12/500，指标值 12px 等宽；「压缩上下文」按钮 28px 描边
-- **会话内搜索面板**：位于顶栏下方，高 ≤ 25vh；搜索框 32px 置顶，结果行 32px（当前项浅灰底 + 500 字重），进度条 4px
+- **会话内搜索面板**：位于顶栏下方，与阅读列同宽居中（`--max-width` 加两侧内边距），高 ≤ 25vh 内部滚动；吸顶头部为 36px 搜索框（放大镜、清空按钮）、状态行与 2px 中性进度条（不用原生 accent 色）；无查询时状态行为「对话导航」并按轮次编号单行列出，当前轮浅灰底 + 500 字重，并显示 `当前 / 总数`；有查询时显示「找到 N 条结果」或空态，命中词用浅灰底（不是黄色），结果最多三行
+- **对话导航轨**：保持 assistant-ui 的原始位置——消息区最右侧的 24px 竖轨（`right-0`、`px-3 py-10`），`@container` 宽度不足 760px 时隐藏；刻度按层级区分（当前轮 20×3px `foreground/85`，屏内 12×2px `foreground/35`，屏外 8×2px `foreground/15`），只放大指针下或键盘聚焦的那一档刻度；悬停预览卡 256px、`rounded-xl` + `shadow-md`，默认在轨道左侧打开；标题与预览是去掉行内 Markdown 记号的纯文本摘要
 - **思考过程**：折叠态为 12px 次级色单行 `▸ 思考过程`；展开态左侧 2px 边线 + `--bg` 底 12px/1.7，最大高 240px
 - **工具调用**：折叠为 12px 行（状态圆点 + 工具名等宽 + 目标截断 + 右侧耗时/状态）；错误行危险色；展开输出等宽 12px、最大高 220px、`--code-bg`
 - **文件改动列表**：折叠标题 12px 次级色；文件行 28px 等宽 12px，增删行数 11px 成功/危险色
@@ -245,7 +246,7 @@
 - **恢复 / 错误横幅**：左侧 3px 危险色边 + 5% 危险色底，12px 圆角；标题 14/600、正文 12px、操作按钮 32px
 - **@ 文件引用弹层**：宽度随输入区，最大高 320px，12px 圆角；行 32px 等宽 12px，hover/选中 `--surface-2`
 - **附件预览**：72×64 圆角卡片 1px 边框，移除按钮 22px 圆形；图片灯箱 16px 圆角、遮罩 75% 黑、关闭按钮 32px
-- **会话操作菜单**（dialog）：同菜单规范，危险操作最后一项
+- **会话操作菜单**（Base UI Menu）：同菜单规范，危险操作最后一项
 
 ### 4.12 状态设计
 
@@ -320,14 +321,9 @@
 ```
 apps/web/src/
   styles/
-    tokens.css        设计变量（颜色/字号/字重/行高/间距/圆角/阴影）
-    base.css          reset、排版基础、焦点、滚动条、通用工具类
-    components.css    按钮、图标按钮、输入、下拉、菜单、浮层、弹窗、提示
-    shell.css         应用骨架：网格、侧栏、顶栏
-    chat.css          消息、Markdown、代码、工具、diff、统计
-    composer.css      输入卡片、工具行、附件、队列、恢复提示
-    panels.css        设置、技能、文件夹、工作树
-    outline.css       会话大纲（保留）
+    index.css         Tailwind 入口与样式分层
+    tokens.css        shadcn/assistant-ui 设计变量与 Long 兼容别名
+    highlight.css     代码高亮主题
   components/
     ui/               Button、IconButton、Select、Menu、Dialog、Field、Popover、Spinner
     Sidebar.tsx       侧栏（含会话行、会话菜单）
@@ -423,16 +419,26 @@ Long API / 会话 / 快照 / 流式 / steering / 恢复
 ```
 
 - Long 保留全部业务状态与接口；assistant-ui 只负责渲染与消息分组
-- 工具调用、思考过程、Markdown、diff 仍使用 Long 的专用渲染器
+- 工具调用、思考过程、Markdown、消息内 diff 仍使用 Long 的专用渲染器
 - 折叠状态由 `src/aui/folds.ts` 保存，跨重挂载与会话切换保持
 - 模型选择器使用官方 `ModelSelector`，数据来自 Long 的模型目录
+- 顶栏图标按钮使用 assistant-ui 官方 `TooltipIconButton`（含 shadcn 的 `Tooltip`）；侧栏开关沿用 shadcn `SidebarTrigger` 的 `PanelLeftIcon` 与主区左上角位置。assistant-ui 的 `ThreadListSidebar` 绑定 runtime 的 thread list，Long 的多工作区分组列表仍保留自定义侧栏外壳，只复用标准触发器和按钮
+- 右侧对话导航使用 assistant-ui 的 `ConversationMapAui` / `ConversationMap`；Long 只把现有滚动容器注册进 assistant-ui 的 viewport state，滚动分页和阅读位置仍由 Long 管理
+- 右侧工作台由会话消息里的 `write` / `edit` 结果与正文链接驱动：`ArtifactCard` 文件列表、`CodeDiff` 代码差异、`LinkPreview` 链接；文件预览走 `/api/workspace-file`（文本、图片、超限/二进制提示），数据仍由 Long 持有
 
 ### 目录
 
 | 路径 | 内容 |
 |---|---|
 | `apps/web/src/aui/` | 适配层、运行时、线程组件、折叠状态 |
+| `apps/web/src/aui/conversationMap.ts` | 对话导航的轮次分组、摘要、脱敏与本地化模型 |
 | `apps/web/src/components/assistant-ui/` | 官方 thread / reasoning / tool-group / attachment 组件 |
+| `apps/web/src/components/assistant-ui/elements/conversation-map*.tsx` | assistant-ui 官方右侧对话导航元素 |
+| `apps/web/src/components/assistant-ui/elements/{artifact-card,code-diff,link-preview}.tsx` | assistant-ui 官方工作台元素（shadcn registry 源码） |
+| `apps/web/src/components/assistant-ui/elements/tooltip-icon-button.tsx` | assistant-ui 官方图标按钮（浮层标签 + 可访问名称） |
+| `apps/web/src/components/ui/tooltip.tsx` | shadcn Base UI 版 Tooltip 基础组件 |
+| `apps/web/src/Workbench.tsx` | 右侧工作台：产物、预览、差异、链接、宽度/开关持久化 |
+| `apps/web/src/workbenchModel.ts` | 从会话消息派生产物、结构化 diff 行与链接 |
 | `apps/web/src/components/ui/` | shadcn 基础组件 |
 | `apps/web/src/components/LongModelSelector.tsx` | 官方模型选择器 + Long 数据源 |
 | `apps/web/src/styles/index.css` | 样式入口与分层 |

@@ -79,13 +79,13 @@ export function AssistantHead({run,units,startedAt,model}:{model?:string;run?:St
   const at=run?.at?Date.parse(run.at):NaN;
   const displayModel=String(run?.model??model??'').split('/').pop()??'';
   const stamp=Number.isFinite(at)?new Date(at).toLocaleString(getLocale(),{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
-  return <div className="assistant-head flex min-h-7 items-center justify-end gap-2 text-xs text-muted-foreground">
+  return <div className="assistant-head ml-auto flex min-h-7 items-center justify-end gap-2 text-xs text-muted-foreground">
     <span className="meta inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><ProviderIcon modelKey={run?.model??model} className="pi size-3.5 shrink-0"/><span className="truncate">{displayModel}{stamp?` · ${stamp}`:''}</span></span>
     {tokens!==undefined&&<span className="throughput shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground" title={t(run?'feedback.reportedSpeed':'feedback.estimatedSpeed')}>↓ {tokens.toLocaleString(getLocale())}{elapsed>0&&<span className="throughput-speed ml-2 inline-block text-muted-foreground">{(tokens*1000/elapsed).toFixed(1)} t/s</span>}</span>}
   </div>;
 }
 
-export function CopyBody({text}:{text:string}){
+export function CopyBody({text,revealed}:{text:string;revealed?:boolean}){
   const [feedback,setFeedback]=useState('');
   const [pending,setPending]=useState(false);
   useEffect(()=>{
@@ -94,7 +94,7 @@ export function CopyBody({text}:{text:string}){
     return ()=>clearTimeout(timer);
   },[feedback]);
   if(!text.trim())return null;
-  return <button type="button" className="message-copy inline-flex size-8 items-center justify-center gap-1 rounded-md border-0 bg-transparent p-0 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100" aria-label={t('feedback.copyBody')} title={t('feedback.copyBody')} disabled={pending} onClick={async()=>{
+  return <button type="button" className={`message-copy inline-flex h-7 items-center justify-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-xs text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 ${revealed?'opacity-100':'opacity-0 group-hover:opacity-100'}`} aria-label={t('feedback.copyBody')} title={t('feedback.copyBody')} disabled={pending} onClick={async()=>{
     setPending(true);setFeedback('');
     try{await navigator.clipboard.writeText(text);setFeedback(t('feedback.copied'));}
     catch{setFeedback(t('feedback.copyFailed'));}

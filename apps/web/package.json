@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@assistant-ui/core": "^0.3.43",
-    "@assistant-ui/react": "^0.15.43",
+    "@assistant-ui/react": "^0.15.44",
     "@assistant-ui/react-markdown": "^0.14.29",
     "@base-ui/react": "^1.10.0",
     "@lobehub/icons": "^6.21.0",
@@ -23,6 +23,7 @@
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "shadcn": "^4.24.1",
     "tailwind-merge": "^3.7.3",

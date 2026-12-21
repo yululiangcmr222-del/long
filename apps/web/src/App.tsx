@@ -1,4 +1,4 @@
-import { PanelLeft } from 'lucide-react';
+import { PanelLeftIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getLocale, onLocaleChange, t } from '@long/shared/i18n';
 import { api, mutate, latestOnly, loadSession, pollSession, loadSidebar, type Session, type Snapshot, type Workspace, type Info } from './api';
@@ -9,7 +9,8 @@ import { SettingsDialog } from './SettingsDialog';
 import { openSettings } from './settingsBus';
 import { Folders } from './Folders';
 import { Trees } from './Trees';
-import { Sidebar, SessionMenu, type Change, type SidebarData } from './Sidebar';
+import { Sidebar, type Change, type SidebarData } from './Sidebar';
+import { TooltipIconButton } from './components/assistant-ui/elements/tooltip-icon-button';
 
 function useRead<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [value, setValue] = useState<T>();
@@ -71,7 +72,7 @@ function Detail({id,change,info,openSession}:{id:string;change:Change;info?:Info
   // the composer and any open menu); keep the last snapshot and surface the error.
   if (!value) return status;
   return <>
-    {status && <div className="px-4 py-2 text-[13px] text-destructive">{status}</div>}
+    {status && <div className="px-4 py-2 text-sm text-destructive">{status}</div>}
     <History snapshot={value} channel={channel} change={change} info={info} openSession={openSession}/>
   </>;
 }
@@ -128,7 +129,7 @@ export function App() {
   },[selected]);
   const pendingTitles=useRef(new Set<string>());
   const [generating,setGenerating]=useState(new Set<string>());
-  async function generate(id:string){
+  const generate=useCallback(async(id:string)=>{
     const pending=pendingTitles.current;
     if(pending.has(id))return;
     pending.add(id);
@@ -141,10 +142,15 @@ export function App() {
       reload();
     } catch(e){setError((e as Error).message);}
     finally {pending.delete(id);setGenerating(new Set(pending));}
-  }
+  },[reload]);
   const [menu,setMenu]=useState<string>();
   const [renaming,setRenaming]=useState<Session>();
-  const menuItem=menu && value?.sessions.find(s=>s.id===menu);
+  const sessions=useRef<Session[]>([]);
+  sessions.current=value?.sessions??[];
+  const renameSession=useCallback((id:string)=>{
+    const item=sessions.current.find(s=>s.id===id);
+    if(item)setRenaming(item);
+  },[]);
   const [folders,setFolders]=useState(false);
   const [visible,showNav]=useState(()=>!matchMedia('(max-width:900px)').matches);
   const navigation=useRef(0);
@@ -211,20 +217,20 @@ export function App() {
   },[reload]);
   const settingsBridge = useRef<(() => void) | null>(null);
   const onSettingsSaved = useCallback(() => settingsBridge.current?.(), []);
-  async function execute(task:()=>Promise<void>) {
+  const execute=useCallback(async(task:()=>Promise<void>)=>{
     if (lock.current) return;
     lock.current = true;
     setError('');
     try {await task(); reload();} catch(e) {setError((e as Error).message);} finally {lock.current=false;}
-  }
-  function change(id:string,patch:Parameters<Change>[1]) {
+  },[reload]);
+  const change=useCallback((id:string,patch:Parameters<Change>[1])=>{
     void execute(async()=>{
       await mutate(`/api/sessions/${encodeURIComponent(id)}`,patch?'PATCH':'DELETE',patch ?? undefined);
       notifySession(id);
       if (patch) channelFor(id).refresh();
       else select(previous=>previous===id ? undefined : previous);
     });
-  }
+  },[execute]);
   function create(workspaceId:string,home?:{model?:string;thinking:string}) {
     const source=home?channelFor(`home:${workspaceId}`):undefined;
     const submitted=source?.submission();
@@ -284,20 +290,14 @@ export function App() {
         if(search?.offsetWidth)search.focus();
         else requestAnimationFrame(()=>search?.focus());
       } else if(key==='escape') {
-        const menu=document.querySelector<HTMLDetailsElement>('.reader .row-menu[open]');
-        if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
-        else if(matchMedia('(max-width:900px)').matches)showNav(false);
+        if(matchMedia('(max-width:900px)').matches)showNav(false);
       } else if (event.altKey && key==='n' && !event.repeat) {
         event.preventDefault();
         start();
       }
     }
-    function outside(event:PointerEvent){
-      document.querySelectorAll<HTMLDetailsElement>('.project-menu[open]').forEach(el=>{if(!el.contains(event.target as Node))el.open=false;});
-    }
-    document.addEventListener('pointerdown',outside);
     document.addEventListener('keydown',shortcut);
-    return ()=>{document.removeEventListener('keydown',shortcut);document.removeEventListener('pointerdown',outside);};
+    return ()=>document.removeEventListener('keydown',shortcut);
   },[workspaceId,value]);
   const sidebar=useRef<HTMLElement>(null);
   const start=(workspace?:string)=>{
@@ -329,12 +329,7 @@ export function App() {
       if (w.id===(session?.executionWorkspaceId ?? session?.workspaceId)) select(undefined);
     });
   }
-  return <div className="reader relative flex h-dvh bg-card text-foreground" data-sidebar={visible}>
-    <header className="absolute right-0 top-0 z-[6] flex items-center">
-      <button className="mr-2 mt-2 grid size-8 place-items-center rounded-lg border-0 bg-transparent p-0 text-muted-foreground hover:bg-muted hover:text-foreground" data-toggle-nav aria-expanded={visible} aria-label={t('reader.sidebar')} onClick={()=>showNav(!visible)}><PanelLeft className="size-[18px]" aria-hidden="true"/></button>
-
-    </header>
-    {menuItem && <SessionMenu item={menuItem} rename={()=>setRenaming(menuItem)} generating={generating.has(menuItem.id)} generate={()=>void generate(menuItem.id)} close={()=>setMenu(undefined)} change={change}/>}
+  return <div className="reader relative flex h-dvh bg-background text-foreground" data-sidebar={visible}>
     <Sidebar
       visible={visible}
       sidebarRef={sidebar}
@@ -361,11 +356,19 @@ export function App() {
       openTrees={w=>setTrees(w)}
       removeWorkspace={removeWorkspace}
       openSkills={openSkills}
+      menu={menu}
       setMenu={setMenu}
+      change={change}
+      generate={generate}
+      renameSession={renameSession}
     />
     {folders && value && <Folders initial={value.workspaces.find(w=>w.id===workspaceId)?.path??''} workspaces={value.workspaces} close={()=>setFolders(false)} added={reload}/>}
     {visible && <button className="reader-scrim fixed inset-0 z-[9] border-0 bg-black/25 min-[901px]:hidden" aria-label={t('reader.close')} onClick={()=>showNav(false)}/>}
-    <main className="main relative flex min-h-0 min-w-0 flex-1 flex-col bg-card">{selected ? <Detail key={selected} id={selected} change={change} info={info} openSession={choose}/> : target ?
+    <main className="main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <header className="absolute left-2 top-2 z-[6] flex items-center max-[900px]:top-2.5">
+        <TooltipIconButton tooltip={t('reader.sidebar')} className="size-8 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground" data-toggle-nav aria-expanded={visible} onClick={()=>showNav(!visible)}><PanelLeftIcon className="size-[18px]" aria-hidden="true"/></TooltipIconButton>
+      </header>
+      {selected ? <Detail key={selected} id={selected} change={change} info={info} openSession={choose}/> : target ?
       <Home key={target.id} target={target} info={info} workspaces={value!.workspaces} pick={id=>{
         navigation.current++;
         setLastWorkspace(id);
@@ -378,6 +381,6 @@ export function App() {
       if(id)create(id);
       else {reload();if(selected)channelFor(selected).refresh();}
     }}/>}
-    <SettingsDialog workspaceId={()=>settingsWorkspace.current} isBusy={()=>!!current.current && channelFor(current.current.id).busy()} onSaved={onSettingsSaved}/>
+    <SettingsDialog workspaceId={()=>settingsWorkspace.current} onSaved={onSettingsSaved}/>
   </div>;
 }

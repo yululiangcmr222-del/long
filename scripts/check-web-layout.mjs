@@ -54,11 +54,13 @@ try {
       assert.equal(await page.locator('[data-slot="model-selector-trigger"]').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
       assert.equal(await page.locator('#ui-locale').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
       assert.ok(await page.locator('.workspace-group-name').count());
-      const rail=page.locator('.outline-toggle');
-      await rail.hover();
-      await page.locator('#conversation-outline .outline-question').first().waitFor();
-      await rail.press('Escape');
-      await page.locator('#conversation-outline').waitFor({state:'hidden'});
+      const rail=page.locator('[data-slot="conversation-map"]');
+      const firstTick=rail.locator('[data-slot="conversation-map-tick"]').first();
+      assert.equal(await firstTick.getAttribute('aria-label'),'Question 0');
+      await firstTick.hover();
+      await page.locator('[data-base-ui-portal]').getByText('Question 0',{exact:true}).waitFor();
+      await firstTick.click();
+      await page.waitForFunction(()=>document.querySelector('[data-slot="conversation-map-tick"][data-active]')?.getAttribute('aria-label')==='Question 0');
       const handle=page.locator('#sidebar-resize');
       assert.equal(await handle.count(),1,'restore resize handle');
       await handle.press('Home');
