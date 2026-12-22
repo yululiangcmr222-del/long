@@ -353,7 +353,7 @@ export function History({snapshot,channel,change,info,openSession}: {snapshot:Sn
   return <LongThreadRuntime messages={messages} running={busy || !!activeRun} viewport={scroller}>
     <div className="flex min-h-0 min-w-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-    <div className="reader-info topbar relative z-[5] flex min-h-12 items-center gap-2 overflow-visible border-b border-border bg-background pl-12 pr-4 max-[900px]:min-h-[52px] [@media(max-height:480px)]:min-h-11 [@media(max-height:480px)]:py-1">
+    <div className={`reader-info topbar relative ${overview?'z-20':'z-[5]'} flex min-h-12 items-center gap-2 overflow-visible border-b border-border bg-background pl-12 pr-4 max-[900px]:min-h-[52px] [@media(max-height:480px)]:min-h-11 [@media(max-height:480px)]:py-1`}>
       <ScrollDiagnostics diagnostics={diagnostics} />
       <div className="brand-text mr-auto flex min-w-0 flex-1 items-center"><h1 className="m-0 min-w-0 truncate text-sm font-medium leading-tight"><strong className="font-[inherit]">{session.title}</strong></h1></div>
       <TooltipIconButton id="context-budget" tooltip={budget.title} className="context-budget ml-auto size-8 flex-none text-muted-foreground data-[level=high]:text-destructive" data-reader-overview onMouseEnter={budget.load} onFocus={budget.load} data-level={budget.high?'high':undefined} aria-label={budget.label} aria-expanded={overview} aria-controls="session-overview" onClick={()=>{budget.load();setOverview(!overview);}}><ChartColumn className="size-4" aria-hidden="true"/></TooltipIconButton>
