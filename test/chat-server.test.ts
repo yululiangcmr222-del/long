@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { writeFile, rename } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import type { Server } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,19 @@ interface RunningServer {
 }
 
 const temporaryDirs: string[] = [];
+
+function rawGet(url: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, { headers }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { body += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, body }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
 
 async function startServer(overrides: { maxSteps?: number; models?: string[]; restrictedMode?: boolean; system?: string; provider?: MockProvider } = {}, existingDir?: string): Promise<RunningServer> {
   const dataDir = existingDir ?? mkdtempSync(join(tmpdir(), 'harness-chat-'));
@@ -687,6 +700,63 @@ test('workspace file picker lists files and rejects paths outside the workspace'
   } finally { await server.close(); }
 });
 
+test('workspace file preview reads text and images inside the workspace only', async () => {
+  const server = await startServer();
+  const root = mkdtempSync(join(tmpdir(), 'long-preview-'));
+  temporaryDirs.push(root);
+  const text = '# Preview\n\nA small document.\n';
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', 'base64');
+  await writeFile(join(root, 'hello.md'), text);
+  await writeFile(join(root, 'pixel.png'), png);
+  await writeFile(join(root, 'raw.bin'), Buffer.from([0, 1, 2, 3]));
+  await writeFile(join(root, 'big.txt'), 'a'.repeat(512 * 1024 + 1));
+  try {
+    const registered = await fetch(`${server.baseUrl}/api/workspaces`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: root }),
+    });
+    const { workspace } = await registered.json();
+    const endpoint = `${server.baseUrl}/api/workspace-file?workspaceId=${encodeURIComponent(workspace.id)}`;
+    const read = await fetch(`${endpoint}&path=hello.md`);
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get('cache-control'), 'no-store');
+    const document = await read.json();
+    assert.equal(document.kind, 'text');
+    assert.equal(document.text, text);
+    assert.equal(document.size, Buffer.byteLength(text));
+
+    const binary = await (await fetch(`${endpoint}&path=raw.bin`)).json();
+    assert.equal(binary.kind, 'binary');
+    const large = await (await fetch(`${endpoint}&path=big.txt`)).json();
+    assert.equal(large.kind, 'too-large');
+    assert.equal(large.limit, 512 * 1024);
+
+    const image = await (await fetch(`${endpoint}&path=pixel.png`)).json();
+    assert.equal(image.kind, 'image');
+    const raw = await fetch(`${endpoint}&path=pixel.png&raw=1`);
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get('content-type'), 'image/png');
+    assert.match(raw.headers.get('content-security-policy') ?? '', /sandbox/);
+    assert.equal(raw.headers.get('cross-origin-resource-policy'), 'same-origin');
+    assert.deepEqual(Buffer.from(await raw.arrayBuffer()), png);
+    assert.equal((await fetch(`${endpoint}&path=hello.md&raw=1`)).status, 400);
+
+    assert.equal((await fetch(`${endpoint}&path=..`)).status, 400);
+    assert.equal((await fetch(endpoint)).status, 400);
+    assert.equal((await fetch(`${server.baseUrl}/api/workspace-file?workspaceId=missing&path=hello.md`)).status, 404);
+
+    const crossOrigin = await rawGet(`${endpoint}&path=hello.md`, { origin: 'https://evil.example' });
+    assert.equal(crossOrigin.status, 403);
+    assert.doesNotMatch(crossOrigin.body, /Preview|SECRET|small document/);
+    assert.equal((await rawGet(`${endpoint}&path=hello.md`, { 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await rawGet(`${endpoint}&path=pixel.png&raw=1`, { origin: 'https://evil.example' })).status, 403);
+    const rebound = await rawGet(`${endpoint}&path=hello.md`, { host: 'evil.example:3210', origin: 'http://evil.example:3210' });
+    assert.equal(rebound.status, 403);
+    const sameOrigin = await rawGet(`${endpoint}&path=hello.md`, { host: new URL(server.baseUrl).host, origin: server.baseUrl });
+    assert.equal(sameOrigin.status, 200);
+    assert.match(sameOrigin.body, /Preview/);
+  } finally { await server.close(); }
+});
+
 test('history revision is stable across reads and renames, but changes with history', async () => {
   const server = await startServer();
   try {
@@ -714,11 +784,12 @@ describe('chat server: run limits', () => {
   });
 
   test('non-editable controls hide the caret without removing keyboard focus', () => {
-    const css = readFileSync(new URL('../apps/web/src/shared/styles.css', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../apps/web/src/styles/tokens.css', import.meta.url), 'utf8');
+    const sidebar = readFileSync(new URL('../apps/web/src/Sidebar.tsx', import.meta.url), 'utf8');
     assert.match(css, /button, summary, \[role="button"\] \{ caret-color: transparent; user-select: none; \}/);
     assert.match(css, /input, textarea, \[contenteditable\]:not\(\[contenteditable="false"\]\) \{ caret-color: auto; user-select: text; \}/);
-    assert.match(css, /\.session-rename\s*\{\s*cursor: text;/);
-    assert.match(css, /:focus-visible\s*\{ outline: 2px solid var\(--accent\)/);
+    assert.match(sidebar, /session-rename[^"']*cursor-text/);
+    assert.match(css, /:focus-visible\s*\{ outline: 2px solid var\(--ring\)/);
   });
 
   test('acknowledgement rejects cross-site, non-JSON, unconfirmed and stale requests', async () => {
@@ -818,13 +889,13 @@ describe('chat server: static + info', () => {
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type') ?? '', /text\/html/);
       const html = await page.text();
-      assert.match(html, /<title>Long(?: · V2)?<\/title>/);
-      assert.match(html, /src="\/v2\/assets\/[^\"]+\.js"/);
-      const webIndex = await fetch(`${server.baseUrl}/v2/`);
+      assert.match(html, /<title>Long<\/title>/);
+      assert.match(html, /src="\/assets\/[^\"]+\.js"/);
+      const webIndex = await fetch(`${server.baseUrl}/`);
       assert.equal(webIndex.status, 200);
-      assert.match(await webIndex.text(), /<title>Long · V2<\/title>/);
+      assert.match(await webIndex.text(), /<title>Long<\/title>/);
 
-      for (const asset of ['/long-pal.svg', '/long-word.svg']) {
+      for (const asset of ['/long-pal.svg', '/long-word.svg', '/long-mark.svg']) {
         const response = await fetch(`${server.baseUrl}${asset}`);
         assert.equal(response.status, 200, asset);
         assert.match(response.headers.get('content-type') ?? '', /image\/svg\+xml/, asset);
@@ -1022,10 +1093,12 @@ describe('chat server: chat', () => {
     }
   });
 
-  test('bash timeout notice survives SSE, reopening history and locale changes', async () => {
+  test('a cleaned-up bash timeout continues the run and its warning survives SSE, reopening history and locale changes', { skip: process.platform !== 'win32' }, async () => {
     const { createLocale } = await import('@long/shared/i18n');
-    const { runErrorNotice } = await import('@long/shared/error-locale');
-    const provider = new MockProvider([toolCallTurn([{ id: 'delay', name: 'bash', arguments: { command: 'printf raw-out; printf raw-err >&2; sleep 4', timeoutMs: 1500 } }])]);
+    const provider = new MockProvider([
+      toolCallTurn([{ id: 'delay', name: 'bash', arguments: { command: 'printf raw-out; printf raw-err >&2; sleep 8', timeoutMs: 3000 } }]),
+      textTurn('I will retry with a narrower command.'),
+    ]);
     const server = await startServer({ provider, restrictedMode: false });
     try {
       const { workspaces } = await (await fetch(`${server.baseUrl}/api/workspaces`)).json();
@@ -1034,12 +1107,17 @@ describe('chat server: chat', () => {
       const events = parseEvents(await response.text());
       const locale = createLocale();
       locale.setLocale('en');
-      const english = 'Run failed: Tool “bash” timed out or was interrupted. Check what ran before continuing.';
-      assert.equal(`Run failed: ${events.find(e => e.type === 'error')?.detail}`, english);
-      assert.equal(runErrorNotice(events.find(e => e.type === 'done')?.result, locale.t), english);
+      assert.equal(events.some(event => event.type === 'error'), false);
+      const liveTool = events.find(event => event.type === 'tool-result')?.result as unknown as { content: string; isError: boolean; outcomeUnknown?: boolean };
+      assert.equal(liveTool.isError, true);
+      assert.equal(liveTool.outcomeUnknown, undefined);
+      assert.equal(provider.callCount, 2, 'the timeout result must be sent back to the model for another turn');
+      assert.equal(events.find(event => event.type === 'done')?.result?.finishReason, 'stop');
       const { runs, messages } = await (await fetch(`${server.baseUrl}/api/sessions/${session.id}`)).json();
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0].finishReason, 'stop');
+      assert.equal(runs[0].error, undefined);
       const { shellCardContent } = await import('@long/shared/shell-card');
-      const liveTool = events.find(e => e.type === 'tool-result')?.result as unknown as { content: string };
       const savedTool = messages.find((m: {role: string}) => m.role === 'tool');
       for (const tool of [liveTool, savedTool]) {
         for (const language of ['zh-CN', 'en']) {
@@ -1051,10 +1129,6 @@ describe('chat server: chat', () => {
           assert.equal(shell.warningParts, undefined);
         }
       }
-      const notice = () => runErrorNotice(runs[0], locale.t);
-      assert.equal(notice(), english);
-      locale.setLocale('zh-CN');
-      assert.equal(notice(), '运行出错：Tool “bash” timed out or was interrupted. Check what ran before continuing.');
     } finally { await server.close(); }
   });
 

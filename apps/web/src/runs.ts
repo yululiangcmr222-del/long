@@ -1,14 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { getLocale, t } from '@long/shared/i18n';
-import { readEvents, type ChatEvent } from './stream';
+import { readEvents, type ChatEvent } from './stream.ts';
 
-import {mutate,ApiError} from './api';
+import {mutate,ApiError} from './api.ts';
 import { requestCompact } from '@long/shared/compact-request';
-import {trimIdle} from './idle';
-import type {ToolCall} from './stream';
+import {trimIdle} from './idle.ts';
+import type {ToolCall} from './stream.ts';
 import {createRunProgress,updateRunProgress} from './shared/run-progress.js';
 export type DraftFile = { key: string; name: string; source?: File; preview?: string };
-export type RunFolds={trace?:boolean;thought?:boolean;opened:Set<string>};
 export interface Run {
   startedAt?:number;
   outputUnits?:number;
@@ -31,7 +30,7 @@ export interface Run {
   notice?:string;
 }
 
-import {toolBatch} from './tool-batch';
+import {toolBatch} from './tool-batch.ts';
 
 export function applyEvent(run:Run, event:ChatEvent, batch:ReturnType<typeof toolBatch>) {
   run.lastActivity=Date.now();
@@ -114,7 +113,6 @@ function createChannel(id:string) {
   let remoteId:string|undefined;
   const listeners = new Set<()=>void>();
   let live:Run | undefined;
-  let lastFolds:{id?:string;folds:RunFolds;prompt:string;base:number}|undefined;
   let notice = '';
   let revision = 0;
   let draftVersion = 0;
@@ -166,16 +164,6 @@ function createChannel(id:string) {
     },
     subscribe(listener:()=>void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     current:()=>view,
-    folds(id:string|undefined,prompt:string,base:number){
-      if(!lastFolds||lastFolds.id!==id||lastFolds.prompt!==prompt)lastFolds={id,prompt,base,folds:{opened:new Set()}};
-      return lastFolds.folds;
-    },
-    takeFolds(base:number,prompt:string){
-      if(live||!lastFolds||lastFolds.base!==base||lastFolds.prompt!==prompt)return;
-      const folds=lastFolds.folds;
-      lastFolds=undefined;
-      return folds;
-    },
     busy:()=>!!view||!!compacting,
     compacting:()=>!!compacting,
     cancelCompact(){compacting?.abort();},

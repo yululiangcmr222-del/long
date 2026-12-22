@@ -1,13 +1,16 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { initSidebarResize } from './shared/sidebar-resize.js';
-import { getLocale, setLocale, onLocaleChange, t } from '@long/shared/i18n';
+import { PanelLeftIcon } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { getLocale, onLocaleChange, t } from '@long/shared/i18n';
 import { api, mutate, latestOnly, loadSession, pollSession, loadSidebar, type Session, type Snapshot, type Workspace, type Info } from './api';
 import { channelFor, useChannel, notifySession, onSessionUpdate } from './runs';
 import { Home } from './Home';
 import { History } from './History.tsx';
-import { mountSettings } from './settings';
+import { SettingsDialog } from './SettingsDialog';
+import { openSettings } from './settingsBus';
 import { Folders } from './Folders';
 import { Trees } from './Trees';
+import { Sidebar, type Change, type SidebarData } from './Sidebar';
+import { TooltipIconButton } from './components/assistant-ui/elements/tooltip-icon-button';
 
 function useRead<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [value, setValue] = useState<T>();
@@ -25,37 +28,11 @@ function useRead<T>(load: (signal: AbortSignal) => Promise<T>) {
     window.addEventListener('online', reconnect);
     return () => window.removeEventListener('online', reconnect);
   }, []);
-  const status = error ? <div role="alert">{error} <button className="button" onClick={() => setAttempt(n => n+1)}>{t('reader.retry')}</button></div>
+  const status = error ? <div role="alert">{error} <button className="ml-2 inline-flex h-7 items-center rounded-md border border-border px-2 text-xs" onClick={() => setAttempt(n => n+1)}>{t('reader.retry')}</button></div>
     : !value ? <p role="status">{t('reader.loading')}</p> : null;
   return { value, status, request, reload:useCallback(()=>setAttempt(n=>n+1),[]) };
 }
 
-type Change = (id:string,patch:(Partial<Session>&{archived?:boolean})|null)=>void;
-function SessionMenu({item,change,close,generate,generating,rename}:{rename:()=>void;item:Session;change:Change;close:()=>void;generate:()=>void;generating:boolean}) {
-  const ref=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{
-    const dialog=ref.current!;
-    const trigger=Array.from(document.querySelectorAll<HTMLElement>('[data-row-actions]')).find(el=>el.dataset.rowActions===item.id);
-    const anchor=trigger?.getBoundingClientRect();
-    dialog.showModal();
-    if(anchor && anchor.bottom>0 && anchor.top<innerHeight){
-      dialog.style.margin='0';
-      dialog.style.left=`${Math.max(6,Math.min(anchor.right-dialog.offsetWidth,innerWidth-dialog.offsetWidth-8))}px`;
-      const below=anchor.bottom+4;
-      const top=below+dialog.offsetHeight<=innerHeight-8 ? below : anchor.top-dialog.offsetHeight-4;
-      dialog.style.top=`${Math.max(6,top)}px`;
-    }
-  },[item.id]);
-  const disabled=!!item.running || channelFor(item.id).busy();
-  return <dialog ref={ref} className="reader-menu" onClick={e=>{if(e.target===e.currentTarget)close();}} aria-label={t('reader.actions')} onClose={close}>
-    <button className="button" data-generate-title disabled={generating} onClick={()=>{generate();close();}}>{t(generating?'chat.busy':'settings.generate')}</button>
-    <button className="button" data-reader-rename disabled={disabled} onClick={()=>{
-      close();rename();
-    }}>{t('settings.rename')}</button>
-    <button className="button" data-menu-restore data-reader-archive disabled={disabled} onClick={()=>{change(item.id,{archived:!item.archivedAt});close();}}>{t(item.archivedAt?'settings.restore':'settings.archive')}</button>
-    <button className="button danger" data-reader-delete disabled={disabled} onClick={()=>{if(confirm(t('feedback.deleteChat')))change(item.id,null);close();}}>{t('settings.delete')}</button>
-  </dialog>;
-}
 function Detail({id,change,info,openSession}:{id:string;change:Change;info?:Info;openSession:(id:string)=>void}) {
   const channel = channelFor(id);
   const revision = useChannel(channel,channel.revision);
@@ -91,18 +68,14 @@ function Detail({id,change,info,openSession}:{id:string;change:Change;info?:Info
     let timer=setTimeout(poll,1200);
     return () => {disposed=true;clearTimeout(timer);};
   },[channel,value,request,status,load,owner]);
-  return status ?? (value && <History snapshot={value} channel={channel} change={change} info={info} openSession={openSession}/>);
+  // A failed background revalidation must not unmount the reader (and with it
+  // the composer and any open menu); keep the last snapshot and surface the error.
+  if (!value) return status;
+  return <>
+    {status && <div className="px-4 py-2 text-sm text-destructive">{status}</div>}
+    <History snapshot={value} channel={channel} change={change} info={info} openSession={openSession}/>
+  </>;
 }
-
-const Row = memo(function Row({id,title,archived,running,current,select}:{id:string;title:string;archived:boolean;running:boolean;current:boolean;select:(id:string)=>void}) {
-  useSyncExternalStore(onLocaleChange,getLocale);
-  return <div className={`session${current?' active':''}`}>
-    <button className="session-main" data-session-id={id} title={title} onClick={()=>select(id)} aria-current={current} data-archived={archived}>
-      {running && <span className="running-indicator" aria-label={t('reader.active')}/>}<span className="session-title">{title}</span>
-    </button>
-    <button data-row-actions={id} className="icon-button" aria-label={t('settings.session',{name:title})} aria-haspopup="dialog">•••</button>
-  </div>;
-});
 
 declare global {
   interface Window {longSelection?:{get:()=>string|null;set:(value:string)=>void}}
@@ -111,37 +84,37 @@ declare global {
 export function App() {
   const locale = useSyncExternalStore(onLocaleChange, getLocale);
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
-  const {value, status,reload} = useRead(loadSidebar);
+  const {value, status,reload} = useRead<SidebarData>(loadSidebar);
   useEffect(()=>onSessionUpdate(reload),[reload]);
   const [selected,select] = useState<string>();
   const restored=useRef(false);
   const [folded,setFolded]=useState(()=>{
     try {
-      const ids:unknown=JSON.parse(sessionStorage.getItem('long-v2-folded') ?? '[]');
+      const ids:unknown=JSON.parse(sessionStorage.getItem('long-folded') ?? '[]');
       if(Array.isArray(ids))return new Set<string>(ids.filter(id=>typeof id==='string'));
     } catch { /* Use in-memory preferences when storage is unavailable. */ }
     return new Set<string>();
   });
   const [lastWorkspace,setLastWorkspace]=useState(()=>{
-    try { return sessionStorage.getItem('long-v2-workspace'); } catch { return null; }
+    try { return sessionStorage.getItem('long-workspace'); } catch { return null; }
   });
   useEffect(()=>{
     if(!value)return;
     const ids=value.workspaces.filter(w=>folded.has(w.id)).map(w=>w.id);
-    try { sessionStorage.setItem('long-v2-folded',JSON.stringify(ids)); } catch { /* Optional. */ }
+    try { sessionStorage.setItem('long-folded',JSON.stringify(ids)); } catch { /* Optional. */ }
   },[folded,value?.workspaces]);
   useEffect(()=>{
     if(!value || restored.current)return;
     restored.current=true;
     try {
-      const saved=sessionStorage.getItem('long-v2-session') ?? window.longSelection?.get() ?? localStorage.getItem('long-v2-session');
+      const saved=sessionStorage.getItem('long-session') ?? window.longSelection?.get() ?? localStorage.getItem('long-session');
       if(saved && value.sessions.some(s=>s.id===saved))select(saved);
     } catch { /* Storage may be disabled. */ }
   },[value]);
   useEffect(()=>{
     if(!restored.current)return;
     try {
-      const key='long-v2-session';
+      const key='long-session';
       const previous=sessionStorage.getItem(key);
       if(selected){
         sessionStorage.setItem(key,selected);
@@ -156,7 +129,7 @@ export function App() {
   },[selected]);
   const pendingTitles=useRef(new Set<string>());
   const [generating,setGenerating]=useState(new Set<string>());
-  async function generate(id:string){
+  const generate=useCallback(async(id:string)=>{
     const pending=pendingTitles.current;
     if(pending.has(id))return;
     pending.add(id);
@@ -169,10 +142,15 @@ export function App() {
       reload();
     } catch(e){setError((e as Error).message);}
     finally {pending.delete(id);setGenerating(new Set(pending));}
-  }
+  },[reload]);
   const [menu,setMenu]=useState<string>();
   const [renaming,setRenaming]=useState<Session>();
-  const menuItem=menu && value?.sessions.find(s=>s.id===menu);
+  const sessions=useRef<Session[]>([]);
+  sessions.current=value?.sessions??[];
+  const renameSession=useCallback((id:string)=>{
+    const item=sessions.current.find(s=>s.id===id);
+    if(item)setRenaming(item);
+  },[]);
   const [folders,setFolders]=useState(false);
   const [visible,showNav]=useState(()=>!matchMedia('(max-width:900px)').matches);
   const navigation=useRef(0);
@@ -200,7 +178,7 @@ export function App() {
   useEffect(()=>{
     if(!sessionWorkspace)return;
     setLastWorkspace(sessionWorkspace);
-    try { sessionStorage.setItem('long-v2-workspace',sessionWorkspace); } catch { /* Optional. */ }
+    try { sessionStorage.setItem('long-workspace',sessionWorkspace); } catch { /* Optional. */ }
   },[sessionWorkspace]);
   const listed=useRef<string|undefined>(undefined);
   useEffect(()=>{
@@ -233,28 +211,26 @@ export function App() {
     };
     settings?.addEventListener('message',refresh);
     refresh();
-    const cleanup = mountSettings(()=>settingsWorkspace.current,
-      ()=>!!current.current && channelFor(current.current.id).busy(),()=>{
-        refresh();
-        settings?.postMessage('changed');
-      });
+    settingsBridge.current = () => { refresh(); settings?.postMessage('changed'); };
     const timer = setInterval(()=>{if (!document.hidden && !lock.current) reload();},8000);
-    return ()=>{clearInterval(timer);settings?.close();request.cancel();cleanup();};
+    return ()=>{clearInterval(timer);settings?.close();request.cancel();settingsBridge.current=null;};
   },[reload]);
-  async function execute(task:()=>Promise<void>) {
+  const settingsBridge = useRef<(() => void) | null>(null);
+  const onSettingsSaved = useCallback(() => settingsBridge.current?.(), []);
+  const execute=useCallback(async(task:()=>Promise<void>)=>{
     if (lock.current) return;
     lock.current = true;
     setError('');
     try {await task(); reload();} catch(e) {setError((e as Error).message);} finally {lock.current=false;}
-  }
-  function change(id:string,patch:Parameters<Change>[1]) {
+  },[reload]);
+  const change=useCallback((id:string,patch:Parameters<Change>[1])=>{
     void execute(async()=>{
       await mutate(`/api/sessions/${encodeURIComponent(id)}`,patch?'PATCH':'DELETE',patch ?? undefined);
       notifySession(id);
       if (patch) channelFor(id).refresh();
       else select(previous=>previous===id ? undefined : previous);
     });
-  }
+  },[execute]);
   function create(workspaceId:string,home?:{model?:string;thinking:string}) {
     const source=home?channelFor(`home:${workspaceId}`):undefined;
     const submitted=source?.submission();
@@ -314,122 +290,97 @@ export function App() {
         if(search?.offsetWidth)search.focus();
         else requestAnimationFrame(()=>search?.focus());
       } else if(key==='escape') {
-        const menu=document.querySelector<HTMLDetailsElement>('.reader .row-menu[open]');
-        if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
-        else if(matchMedia('(max-width:900px)').matches)showNav(false);
+        if(matchMedia('(max-width:900px)').matches)showNav(false);
       } else if (event.altKey && key==='n' && !event.repeat) {
         event.preventDefault();
         start();
       }
     }
-    function outside(event:PointerEvent){
-      document.querySelectorAll<HTMLDetailsElement>('.project-menu[open]').forEach(el=>{if(!el.contains(event.target as Node))el.open=false;});
-    }
-    document.addEventListener('pointerdown',outside);
     document.addEventListener('keydown',shortcut);
-    return ()=>{document.removeEventListener('keydown',shortcut);document.removeEventListener('pointerdown',outside);};
+    return ()=>document.removeEventListener('keydown',shortcut);
   },[workspaceId,value]);
-  const safety = !info ? 'offline' : info.sandbox==='workspace' ? 'restricted' : 'unrestricted';
   const sidebar=useRef<HTMLElement>(null);
-  useEffect(()=>initSidebarResize(sidebar.current,{
-    get(key:string,fallback:string){try{return localStorage.getItem(key)??fallback;}catch{return fallback;}},
-    set(key:string,value:string){try{localStorage.setItem(key,value);}catch{/* session-only width */}},
-  }),[]);
   const start=(workspace?:string)=>{
     navigation.current++;
-    if(workspace){setLastWorkspace(workspace);try{sessionStorage.setItem('long-v2-workspace',workspace);}catch{/* Optional. */}}
+    if(workspace){setLastWorkspace(workspace);try{sessionStorage.setItem('long-workspace',workspace);}catch{/* Optional. */}}
     if(!target){setFolders(true);return;}
     setArchive(false);setQuery('');select(undefined);
     if(matchMedia('(max-width:900px)').matches)showNav(false);
     requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.reader-footer textarea')?.focus());
   };
-  return <div className="reader" data-sidebar={visible}>
-    <header>
-      <button className="button ghost" data-toggle-nav aria-expanded={visible} aria-label={t('reader.sidebar')} onClick={()=>showNav(!visible)}>☰</button>
-
-    </header>
-    {menuItem && <SessionMenu item={menuItem} rename={()=>setRenaming(menuItem)} generating={generating.has(menuItem.id)} generate={()=>void generate(menuItem.id)} close={()=>setMenu(undefined)} change={change}/>}
-    <nav ref={sidebar} onClick={e=>{
-      const id=(e.target as Element).closest<HTMLElement>('[data-row-actions]')?.dataset.rowActions;
-      if(id)setMenu(id);
-    }} onContextMenu={e=>{
-      const id=(e.target as Element).closest<HTMLElement>('[data-session-id]')?.dataset.sessionId;
-      if(id){e.preventDefault();setMenu(id);}
-    }} hidden={!visible} aria-label={t('reader.sessions')}>
-      <div className="sidebar-head">
-        <div className="workspace-brand"><img className="long-wordmark" src="/long-word.svg" alt="Long"/><button className="mobile-only" aria-label={t('settings.closeNav')} onClick={()=>showNav(false)}>×</button></div>
-        <button className="sidebar-new" disabled={!value} onClick={()=>start()}>{t('nav.new')}<kbd>Alt N</kbd></button>
-        <label className="session-search"><svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" aria-label={t('nav.search')} placeholder={t('nav.search')} value={query} onChange={e=>setQuery(e.target.value)}/><kbd>Ctrl K</kbd></label>
-      </div>
-      <div className="section-label history-label">{t('nav.workspaces')}<button className="icon-button" data-add-project title={t('settings.addDir')} aria-label={t('settings.addDir')} onClick={()=>setFolders(true)}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M20 13v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l3 4h3M19 2v8m-4-4h8"/></svg></button></div>
-      <div className="sidebar-history">
-      {status}{error && <p role="alert">{error}</p>}
-      {value?.unreadable?.length ? <p role="alert">{t('reader.unreadable')}</p> : null}
-      {value&&projects.filter(w=>(!archive&&!query.trim())||groups.has(w.id)).map(w => <section className="workspace-group" key={w.id}>
-        <details className="project-sessions" open={!!query.trim() || !folded.has(w.id)}>
-        <summary title={w.path} data-workspace-toggle aria-expanded={!!query.trim() || !folded.has(w.id)} onClick={event=>{
-          event.preventDefault();
-          if(query.trim())return;
-          setFolded(previous=>{
-            const next=new Set(previous);
-            if(next.has(w.id))next.delete(w.id);else next.add(w.id);
-            return next;
-          });
-        }}><span className="workspace-group-name">{w.projectName??w.name} {w.unavailable && t('reader.unavailable')}</span></summary>
-        <div className="session-list">
-        {!folded.has(w.id)&&!groups.has(w.id)&&<div className="project-empty">{t('nav.noChats')}</div>}
-        {(query.trim() || !folded.has(w.id)) && groups.get(w.id)?.map(s => renaming?.id===s.id ? <div key={s.id} className={`session${selected===s.id?' active':''}`}>
-          <input className="session-rename" aria-label={t('settings.rename')} autoFocus defaultValue={renaming.title} onFocus={e=>e.currentTarget.select()} onBlur={()=>setRenaming(undefined)} onKeyDown={e=>{
-            if(e.nativeEvent.isComposing||e.keyCode===229)return;
-            if(e.key==='Escape'){e.preventDefault();setRenaming(undefined);}
-            if(e.key==='Enter'){
-              e.preventDefault();const title=e.currentTarget.value.trim();
-              if(title&&title!==s.title&&!s.running&&s.title===renaming.title)change(s.id,{title});
-              setRenaming(undefined);
-            }
-          }}/></div> : <Row key={s.id} id={s.id} title={generating.has(s.id)?t('chat.busy'):s.title} current={selected===s.id} running={!!s.running} archived={!!s.archivedAt} select={choose}/>)}
-        </div></details>
-        <details className="project-menu row-menu" onToggle={e=>{
-          const panel=e.currentTarget.querySelector<HTMLElement>('.row-menu-panel');
-          if(panel&&e.currentTarget.open){panel.style.top='';if(panel.getBoundingClientRect().bottom>innerHeight-80)panel.style.top=`-${panel.offsetHeight}px`;}
-        }}>
-          <summary className="icon-button" aria-label={t('settings.projectMenu',{name:w.name})}>•••</summary>
-          <div className="row-menu-panel" onClick={e=>{if((e.target as Element).closest('button'))e.currentTarget.closest('details')!.open=false;}}>
-          <button className="button" data-reader-new disabled={w.unavailable} onClick={()=>start(w.id)}>{t('nav.new')}</button>
-          {w.checkoutRoot && <button className="button" data-trees={w.id} onClick={()=>setTrees(w)}>{t('settings.treeMenu')}</button>}
-          <button className="button" data-remove-project disabled={(!w.unavailable&&!value.workspaces.some(other=>other.id!==w.id&&!other.unavailable))||value.sessions.some(s=>(s.executionWorkspaceId??s.workspaceId)===w.id&&s.running)} title={t('settings.sidebarOnly')} onClick={()=>{
-            if (confirm(t('feedback.removeWorkspace',{name:w.name}))) void execute(async()=>{
-              await mutate(`/api/workspaces/${encodeURIComponent(w.id)}`,'DELETE');
-              if (w.id===(session?.executionWorkspaceId ?? session?.workspaceId)) select(undefined);
-            });
-          }}>{t('settings.remove')}</button>
-          </div>
-        </details>
-      </section>)}
-      {value&&!groups.size&&<p className="session-empty">{t(query.trim()?'nav.noMatches':archive?'nav.noArchived':'nav.firstChat')}</p>}
-      <button id="archived-sessions" aria-pressed={archive} onClick={()=>setArchive(!archive)}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM9 13h6"/></svg>{t(archive?'nav.back':'nav.archived')} · {value?.sessions.filter(s=>s.archivedAt).length??0}<span className="archive-chevron">›</span></button>
-      </div>
-      <div className="sidebar-foot">
-        <select id="ui-locale" className="model-select" aria-label={t('language.label')} value={locale} onChange={e=>setLocale(e.target.value==='en'?'en':'zh-CN')}><option value="zh-CN">{t('language.chinese')}</option><option value="en">{t('language.english')}</option></select>
-        <button className="button ghost" id="model-settings-open"><svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--bg)"/><circle cx="15" cy="17" r="3" fill="var(--bg)"/></svg>{t('nav.settings')}</button>
-        <span id="runtime-safety" className="runtime-safety" title={t(`runtime.${safety}Hint`)}>{t(`runtime.${safety}`)}</span>
-      </div>
-      <div id="sidebar-resize" className="sidebar-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-valuemin={220} aria-label={t('settings.resize')} title={t('settings.resizeHelp')}/>
-    </nav>
+  function toggleFold(id:string){
+    setFolded(previous=>{
+      const next=new Set(previous);
+      if(next.has(id))next.delete(id);else next.add(id);
+      return next;
+    });
+  }
+  function commitRename(item:Session,title:string){
+    if(title&&title!==item.title&&!item.running)change(item.id,{title});
+    setRenaming(undefined);
+  }
+  function openSkills(){
+    openSettings('skills');
+  }
+  function removeWorkspace(w:Workspace){
+    if(!confirm(t('feedback.removeWorkspace',{name:w.name})))return;
+    void execute(async()=>{
+      await mutate(`/api/workspaces/${encodeURIComponent(w.id)}`,'DELETE');
+      if (w.id===(session?.executionWorkspaceId ?? session?.workspaceId)) select(undefined);
+    });
+  }
+  return <div className="reader relative flex h-dvh bg-background text-foreground" data-sidebar={visible}>
+    <Sidebar
+      visible={visible}
+      sidebarRef={sidebar}
+      value={value}
+      status={status}
+      error={error}
+      projects={projects}
+      groups={groups}
+      folded={folded}
+      toggleFold={toggleFold}
+      archive={archive}
+      toggleArchive={()=>setArchive(!archive)}
+      query={query}
+      setQuery={setQuery}
+      selected={selected}
+      renaming={renaming}
+      cancelRename={()=>setRenaming(undefined)}
+      commitRename={commitRename}
+      generating={generating}
+      choose={choose}
+      start={start}
+      closeNav={()=>showNav(false)}
+      addProject={()=>setFolders(true)}
+      openTrees={w=>setTrees(w)}
+      removeWorkspace={removeWorkspace}
+      openSkills={openSkills}
+      menu={menu}
+      setMenu={setMenu}
+      change={change}
+      generate={generate}
+      renameSession={renameSession}
+    />
     {folders && value && <Folders initial={value.workspaces.find(w=>w.id===workspaceId)?.path??''} workspaces={value.workspaces} close={()=>setFolders(false)} added={reload}/>}
-    {visible && <button className="reader-scrim" aria-label={t('reader.close')} onClick={()=>showNav(false)}/>}
-    <main className="main">{selected ? <Detail key={selected} id={selected} change={change} info={info} openSession={choose}/> : target ?
+    {visible && <button className="reader-scrim fixed inset-0 z-[9] border-0 bg-black/25 min-[901px]:hidden" aria-label={t('reader.close')} onClick={()=>showNav(false)}/>}
+    <main className="main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <header className="absolute left-2 top-2 z-[6] flex items-center max-[900px]:top-2.5">
+        <TooltipIconButton tooltip={t('reader.sidebar')} className="size-8 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground" data-toggle-nav aria-expanded={visible} onClick={()=>showNav(!visible)}><PanelLeftIcon className="size-[18px]" aria-hidden="true"/></TooltipIconButton>
+      </header>
+      {selected ? <Detail key={selected} id={selected} change={change} info={info} openSession={choose}/> : target ?
       <Home key={target.id} target={target} info={info} workspaces={value!.workspaces} pick={id=>{
         navigation.current++;
         setLastWorkspace(id);
-        try{sessionStorage.setItem('long-v2-workspace',id);}catch{/* Optional. */}
+        try{sessionStorage.setItem('long-workspace',id);}catch{/* Optional. */}
       }} add={()=>setFolders(true)} trees={()=>setTrees(target)} create={(model,thinking)=>create(target.id,{model,thinking})}/> :
-      <section className="empty reader-home"><button className="button" disabled={!value} onClick={()=>start()}>{t('settings.addProject')}</button></section>}
+      <section className="empty reader-home mx-auto flex w-full max-w-[var(--max-width)] flex-col items-center justify-center gap-1.5 text-center text-muted-foreground"><button className="inline-flex h-8 items-center rounded-lg border border-border bg-background px-3 text-sm font-medium hover:bg-accent disabled:opacity-50" disabled={!value} onClick={()=>start()}>{t('settings.addProject')}</button></section>}
       {!visible && error && <p role="alert">{error}</p>}
     </main>
     {trees && <Trees workspace={trees} current={value?.workspaces.find(w=>w.id===(session?.executionWorkspaceId??session?.workspaceId))?.checkoutRoot} close={()=>setTrees(undefined)} select={id=>{
       if(id)create(id);
       else {reload();if(selected)channelFor(selected).refresh();}
     }}/>}
+    <SettingsDialog workspaceId={()=>settingsWorkspace.current} onSaved={onSettingsSaved}/>
   </div>;
 }

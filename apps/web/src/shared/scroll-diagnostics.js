@@ -1,4 +1,3 @@
-import { bindTranslatedText } from './tool-locale.js';
 // Opt-in, memory-only diagnostics: never record message text, paths or tool arguments.
 export function appendDiagnostic(events, event) {
   events.push(event);
@@ -56,13 +55,7 @@ export function startScrollDiagnostics(container, getState) {
   }
   listen(window, 'resize', () => sample('window-resize'));
   listen(document, 'visibilitychange', () => record('visibility', { hidden: document.hidden }));
-  const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;right:16px;top:60px;z-index:1000;display:flex;gap:8px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:8px;font-size:12px';
-  const marker = document.createElement('button');
-  marker.type = 'button';
-  marker.className = 'button';
-  bindTranslatedText(marker, 'settings.markDiagnostic');
-  marker.onclick = () => {
+  const mark = () => {
     const viewport = container.getBoundingClientRect();
     const blocks = [];
     for (const element of container.querySelectorAll('.msg, .markdown, .table-wrap, .tool-trace, .tools, .tool, .run-activity')) {
@@ -80,13 +73,8 @@ export function startScrollDiagnostics(container, getState) {
       if (blocks.length >= 100) break;
     }
     record('user-mark', { ...geometry(), viewport: { top: viewport.top, bottom: viewport.bottom }, blocks });
-    bindTranslatedText(marker, 'settings.markedDiagnostic');
   };
-  const download = document.createElement('button');
-  download.type = 'button';
-  download.className = 'button';
-  bindTranslatedText(download, 'settings.exportDiagnostic');
-  download.onclick = () => {
+  const exportDiagnostics = () => {
     sample('export');
     const data = { version: 1, started, userAgent: navigator.userAgent, devicePixelRatio,
       viewport: { width: innerWidth, height: innerHeight }, events };
@@ -97,15 +85,15 @@ export function startScrollDiagnostics(container, getState) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  panel.dataset.scrollDiagnostics = 'true';
-  panel.append(marker, download);
-  document.body.append(panel);
   sample('start');
-  return Object.assign(record, { dispose() {
-    for (const remove of listeners) remove();
-    tasks?.disconnect();
-    mutations.disconnect();
-    resize.disconnect();
-    panel.remove();
-  } });
+  return Object.assign(record, {
+    mark,
+    exportDiagnostics,
+    dispose() {
+      for (const remove of listeners) remove();
+      tasks?.disconnect();
+      mutations.disconnect();
+      resize.disconnect();
+    },
+  });
 }

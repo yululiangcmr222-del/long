@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLocale, t } from '@long/shared/i18n';
-import { outlineLabel } from '../apps/web/src/shared/conversation-outline.js';
+import { outlineLabel } from '../apps/web/src/outline.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 
 test('redaction and continuation copy follow locale without exposing secrets', () => {

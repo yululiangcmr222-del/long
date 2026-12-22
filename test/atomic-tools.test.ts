@@ -50,12 +50,12 @@ test('compact model views preserve file text and shell diagnostics', async () =>
   assert.ok(read.modelContent?.endsWith(body));
   const bash = createAtomicTools({ workspace }).find((tool) => tool.name === 'bash')!;
   const value = { command: 'private command', cwd: workspace, exitCode: 1, stdout: body, stderr: 'failure',
-    timedOut: true, aborted: true, stdoutTruncated: true, stderrTruncated: true,
+    timedOut: true, aborted: true, cleanupConfirmed: true, outcomeUnknown: true, stdoutTruncated: true, stderrTruncated: true,
     outputFile: '/tmp/output.log', outputFileTruncated: true, warning: 'incomplete output' };
   const compact = bash.renderForModel!(value, 100_000);
-  for (const text of [body, 'failure', 'exitCode=1', 'timedOut=true', 'aborted=true', 'stdoutTruncated=true', 'stderrTruncated=true', 'outputFileTruncated=true', '/tmp/output.log', 'incomplete output']) assert.ok(compact.includes(text));
+  for (const text of [body, 'failure', 'exitCode=1', 'timedOut=true', 'aborted=true', 'cleanupConfirmed=true', 'outcomeUnknown=true', 'stdoutTruncated=true', 'stderrTruncated=true', 'outputFileTruncated=true', '/tmp/output.log', 'incomplete output']) assert.ok(compact.includes(text));
   assert.ok(!compact.includes(value.command));
-  assert.equal(bash.renderForModel!({ ...value, stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, aborted: false,
+  assert.equal(bash.renderForModel!({ ...value, stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, aborted: false, cleanupConfirmed: false, outcomeUnknown: false,
     stdoutTruncated: false, stderrTruncated: false, outputFile: undefined, outputFileTruncated: false, warning: undefined }, 100_000), 'ok');
 });
 
@@ -257,7 +257,6 @@ describe('shell', () => {
       context,
     );
     assert.equal(result.isError, true);
-    assert.equal(result.outcomeUnknown, true);
     const payload = JSON.parse(result.content) as {
       timedOut: boolean;
       stdout: string;
@@ -265,14 +264,36 @@ describe('shell', () => {
       terminationRequested: boolean;
       cleanupConfirmed?: boolean;
       cleanupTimedOut?: boolean;
+      warning?: string;
     };
     assert.equal(payload.timedOut, true);
     assert.equal(payload.terminationRequested, true);
     assert.ok(payload.durationMs >= 400);
     assert.equal(payload.cleanupTimedOut, undefined);
+    if (process.platform === 'win32') {
+      assert.equal(result.outcomeUnknown, undefined);
+      assert.equal(payload.cleanupConfirmed, true);
+      assert.match(payload.warning ?? '', /process tree was stopped/);
+    } else {
+      assert.equal(result.outcomeUnknown, true);
+      assert.equal(payload.cleanupConfirmed, undefined);
+      assert.match(payload.warning ?? '', /cleanup could not be confirmed/i);
+    }
     assert.doesNotMatch(payload.stdout, /late/);
     // Cleanup has its own 5s deadline; the assertion must allow that documented grace period.
     assert.ok(Date.now() - started < 10000, 'timeout plus bounded cleanup must finish before the 30s command');
+  });
+
+  test('timeoutMs does not include the Windows guard startup', { skip: process.platform !== 'win32', timeout: 15000 }, async () => {
+    const result = await registry.execute(
+      call('bash', { command: 'printf guard-ready', timeoutMs: 1000 }),
+      context,
+    );
+    assert.equal(result.isError, false);
+    const payload = JSON.parse(result.content) as { timedOut: boolean; exitCode: number | null; stdout: string; durationMs: number };
+    assert.equal(payload.timedOut, false, `immediate command timed out after ${payload.durationMs}ms`);
+    assert.equal(payload.exitCode, 0);
+    assert.equal(payload.stdout, 'guard-ready');
   });
 
   test('truncates large output', async () => {

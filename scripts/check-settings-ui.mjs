@@ -70,12 +70,13 @@ try {
  await page.click('#skills-refresh');
  await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
  const heading = page.locator('.skills-group-heading');
- await heading.click();
- if (await page.getByRole('button', { name: 'healthy', exact: true }).isVisible()) throw Error('Group did not collapse');
+ if (await heading.getAttribute('aria-expanded') !== 'false') throw Error('Group did not start collapsed');
+ if (await page.getByRole('button', { name: 'healthy', exact: true }).isVisible()) throw Error('Collapsed group showed its skills');
  await page.click('#skills-refresh');
  await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));
- if (await page.locator('.skills-group-heading').getAttribute('aria-expanded') !== 'false') throw Error('Refresh lost collapse state');
+ if (await page.locator('.skills-group-heading').getAttribute('aria-expanded') !== 'false') throw Error('Refresh expanded a collapsed group');
  await page.locator('.skills-group-heading').click();
+ if (!await page.getByRole('button', { name: 'healthy', exact: true }).isVisible()) throw Error('Group did not expand');
  if (process.env.UI_SCREENSHOT) await page.screenshot({ path: process.env.UI_SCREENSHOT + '.groups.png' });
  await page.getByRole('button', { name: 'healthy', exact: true }).click();
  await page.waitForFunction(() => !document.querySelector('#skills-dialog').hasAttribute('aria-busy'));

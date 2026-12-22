@@ -86,6 +86,24 @@ const TOOL_PROFILES: Record<ToolProfile, readonly string[] | undefined> = {
   files: ['list', 'read', 'write', 'edit', 'stat', 'move', 'delete', 'search'],
 };
 
+/** Bounded reads for the read-only right-side file preview. */
+const WORKSPACE_PREVIEW_TEXT_BYTES = 512 * 1024;
+const WORKSPACE_PREVIEW_IMAGE_BYTES = 12 * 1024 * 1024;
+const WORKSPACE_PREVIEW_IMAGE_TYPES: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.avif': 'image/avif',
+};
+
+/** Sensitive local reads must not be reachable through a cross-site page or a rebound Host. */
+function isLocalSameOrigin(request: IncomingMessage): boolean {
+  const host = request.headers.host ?? '';
+  const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
+  const origin = request.headers.origin;
+  return ['127.0.0.1', 'localhost', '::1'].includes(hostname ?? '')
+    && request.headers['sec-fetch-site'] !== 'cross-site'
+    && (origin === undefined || origin === `http://${host}`);
+}
+
 export interface ChatServerInfo {
   mode: 'demo' | 'live';
   model: string;
@@ -710,6 +728,75 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         sendJson(response, 200, { entries: entries.slice(0, 200), truncated: entries.length > 200 });
       } catch (error) {
         sendError(response, 400, localizedError('server.listFiles', { error }));
+      }
+      return;
+    }
+
+    if (path === '/api/workspace-file' && request.method === 'GET') {
+      await ready;
+      if (!isLocalSameOrigin(request)) {
+        sendError(response, 403, localizedError('server.forbiddenAccessPeriod')); return;
+      }
+      response.setHeader('cache-control', 'no-store');
+      const workspace = registry.get(url.searchParams.get('workspaceId') ?? '');
+      if (!workspace) { sendError(response, 404, localizedError('server.missingWorkspace')); return; }
+      if (!await registry.available(workspace.id)) { sendError(response, 409, localizedError('server.missingFolder')); return; }
+      let target: string;
+      try {
+        const root = await realpath(workspace.path);
+        target = await realpath(resolve(root, url.searchParams.get('path') || '.'));
+        if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) {
+          sendError(response, 400, localizedError('server.outsideWorkspace')); return;
+        }
+      } catch (error) {
+        sendError(response, 400, localizedError('server.readFile', { error })); return;
+      }
+      try {
+        const info = await stat(target);
+        if (!info.isFile()) { sendError(response, 400, localizedError('server.notFile')); return; }
+        const imageType = WORKSPACE_PREVIEW_IMAGE_TYPES[extname(target).toLowerCase()];
+        if (url.searchParams.get('raw') === '1') {
+          if (!imageType) { sendError(response, 400, localizedError('server.notFile')); return; }
+          if (info.size > WORKSPACE_PREVIEW_IMAGE_BYTES) {
+            sendError(response, 413, localizedError('server.fileTooLarge', { limit: WORKSPACE_PREVIEW_IMAGE_BYTES })); return;
+          }
+          const bytes = await readFile(target);
+          if (bytes.length > WORKSPACE_PREVIEW_IMAGE_BYTES) {
+            sendError(response, 413, localizedError('server.fileTooLarge', { limit: WORKSPACE_PREVIEW_IMAGE_BYTES })); return;
+          }
+          response.writeHead(200, {
+            'Content-Type': imageType, 'Content-Length': String(bytes.length),
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin',
+            // If an SVG is opened directly instead of inside <img>, the sandbox
+            // keeps its scripts from running with the app's origin.
+            'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+          });
+          response.end(bytes);
+          return;
+        }
+        if (imageType) {
+          sendJson(response, 200, info.size > WORKSPACE_PREVIEW_IMAGE_BYTES
+            ? { kind: 'too-large', size: info.size, limit: WORKSPACE_PREVIEW_IMAGE_BYTES }
+            : { kind: 'image', size: info.size });
+          return;
+        }
+        if (info.size > WORKSPACE_PREVIEW_TEXT_BYTES) {
+          sendJson(response, 200, { kind: 'too-large', size: info.size, limit: WORKSPACE_PREVIEW_TEXT_BYTES }); return;
+        }
+        const bytes = await readFile(target);
+        if (bytes.length > WORKSPACE_PREVIEW_TEXT_BYTES) {
+          sendJson(response, 200, { kind: 'too-large', size: bytes.length, limit: WORKSPACE_PREVIEW_TEXT_BYTES }); return;
+        }
+        let text: string;
+        try {
+          if (bytes.includes(0)) throw new Error('binary');
+          text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch {
+          sendJson(response, 200, { kind: 'binary', size: info.size }); return;
+        }
+        sendJson(response, 200, { kind: 'text', size: info.size, text });
+      } catch (error) {
+        sendError(response, 400, localizedError('server.readFile', { error }));
       }
       return;
     }
@@ -1367,16 +1454,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
 
     if (request.method === 'GET' || request.method === 'HEAD') {
-      if (path === '/v2') {
-        response.writeHead(308, { location: `${path}/${url.search}` });
-        response.end();
-        return;
-      }
-      if (path === '/' || path === '/v2/') {
+      if (path === '/') {
         await serveStatic(request, response, '/index.html');
-      } else if (path.startsWith('/v2/assets/') || path.startsWith('/v2/long-')) {
-        await serveStatic(request, response, path.slice(3));
-      } else if (path.startsWith('/icons/') || path === '/long-pal.svg' || path === '/long-word.svg') {
+      } else if (path.startsWith('/assets/') || path.startsWith('/long-')) {
+        await serveStatic(request, response, path);
+      } else if (path.startsWith('/icons/') || path === '/long-pal.svg' || path === '/long-word.svg' || path === '/long-mark.svg') {
         await serveStatic(request, response, path);
       } else {
         response.writeHead(404).end();

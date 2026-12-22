@@ -1,4 +1,4 @@
-import { bindTranslatedText } from '../apps/web/src/shared/tool-locale.js';
+import { t } from '@long/shared/i18n';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -6,8 +6,8 @@ import { runInNewContext } from 'node:vm';
 import { appendDiagnostic, startScrollDiagnostics } from '../apps/web/src/shared/scroll-diagnostics.js';
 
 test('enabled diagnostics capture visible block geometry and export without message text', async () => {
-  const source = readFileSync(new URL('../apps/web/src/shared/scroll-diagnostics.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '');
-  const elements: any[] = [];
+  const raw = readFileSync(new URL('../apps/web/src/shared/scroll-diagnostics.js', import.meta.url), 'utf8');
+  const source = raw.split(String.fromCharCode(10)).filter((line) => !line.startsWith('import ')).join(String.fromCharCode(10)).replaceAll('export ', '');
   let blob!: Blob;
   let clicked = false;
   const rect = { top: 10, bottom: 50, left: 0, width: 300, height: 40 };
@@ -16,20 +16,19 @@ test('enabled diagnostics capture visible block geometry and export without mess
   const container = { scrollTop: 0, clientHeight: 500, scrollHeight: 700, clientWidth: 300, childElementCount: 1,
     lastElementChild: block, style: { getPropertyValue: () => '0px' }, addEventListener() {},
     getBoundingClientRect: () => ({ top: 0, bottom: 500 }), querySelectorAll: () => [block] };
-  runInNewContext(source + '\nstartScrollDiagnostics(container, () => ({ follow: false }));', {
-    bindTranslatedText, container, location: { search: '?scrollDebug=1' }, URLSearchParams, performance: { now: () => 10 },
-    ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} },
+  let controller: { mark(): void; exportDiagnostics(): void } | undefined;
+  runInNewContext(source + String.fromCharCode(10) + 'controller = startScrollDiagnostics(container, () => ({ follow: false }));', {
+    container, location: { search: '?scrollDebug=1' }, URLSearchParams, performance: { now: () => 10 },
+    ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
     window: { addEventListener() {} },
-    document: { addEventListener() {}, body: { append() {} }, createElement(tag: string) {
-      const element = { tag, dataset: {}, style: {}, append() {}, click() { clicked = true; } };
-      elements.push(element); return element;
-    } },
+    document: { addEventListener() {}, createElement() { return { click() { clicked = true; } }; } },
     getComputedStyle: () => ({ overflowX: 'hidden', overflowY: 'hidden' }),
     navigator: { userAgent: 'test-browser' }, devicePixelRatio: 1, innerWidth: 1000, innerHeight: 700,
     Blob, URL: { createObjectURL(value: Blob) { blob = value; return 'blob:test'; }, revokeObjectURL() {} }, setTimeout() {},
+    set controller(value: { mark(): void; exportDiagnostics(): void } | undefined) { controller = value; },
   });
-  elements.find((item) => item.textContent === '标记异常').onclick();
-  elements.find((item) => item.textContent === '导出滚动诊断').onclick();
+  controller!.mark();
+  controller!.exportDiagnostics();
   const text = await blob.text();
   const data = JSON.parse(text);
   assert.equal(clicked, true);

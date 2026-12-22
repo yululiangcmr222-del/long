@@ -15,9 +15,8 @@
  * - read/write/output sizes are capped, shell has a hard timeout
  * - destructive operations (delete, move) are explicit, never implicit
  */
-import { spawn } from 'node:child_process';
 import { resolveBash } from './bash-path.ts';
-import { killProcessTree, watchProcessClose } from './process-control.ts';
+import { launchShellCommand, watchProcessClose } from './process-control.ts';
 import { existsSync, mkdtempSync, openSync, writeSync, closeSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
@@ -81,7 +80,7 @@ export interface ShellResult {
   aborted?: boolean;
   durationMs: number;
   terminationRequested?: boolean;
-  /** Child `close` observed after a termination request; not proof that detached work stopped. */
+  /** The platform confirmed cleanup (currently the guarded Windows Job). POSIX/fallback never sets this. */
   cleanupConfirmed?: boolean;
   cleanupTimedOut?: boolean;
   outcomeUnknown?: boolean;
@@ -575,14 +574,20 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'bash',
-        promptGuidelines: ['用 bash 列目录、搜索、执行 git、构建、测试和脚本。搜索先限定目录、文件类型和结果上限；日志优先限定到 ./log 或明确日志目录，不要默认使用 grep -R ... . 扫描整个工作区；优先使用 rg 并排除 node_modules、.git 和临时目录。所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。命令超时或输出截断时先检查已有结果和副作用，再决定是否重试。'],
+        promptGuidelines: ['用 bash 列目录、搜索、执行 git、构建、测试和脚本。搜索先限定目录、文件类型和结果上限；日志优先限定到 ./log 或明确日志目录，不要默认使用 grep -R ... . 扫描整个工作区；优先使用 rg 并排除 node_modules、.git 和临时目录。不要用 find 扫描 /、C:\\Users、AppData 或整个磁盘，优先检查已知路径；可能较慢的文件系统搜索至少给 60000 毫秒 timeoutMs。所有平台统一 Bash 语法，Windows 使用 Git Bash，不使用 CMD 语法。超时被终止且清理已确认时不要原样重跑旧命令，先看已有输出，再缩小范围或调大 timeoutMs；输出截断时先检查已有结果和副作用，再决定是否重试。'],
         outcomeUnknown: (value) => (value as ShellResult).outcomeUnknown === true,
+        isError: (value) => {
+          const result = value as ShellResult;
+          return result.timedOut === true || result.aborted === true || result.cleanupTimedOut === true || result.outcomeUnknown === true;
+        },
         renderForModel: (value) => {
           const result = value as ShellResult;
           const status = [
             result.exitCode !== 0 ? `exitCode=${result.exitCode}` : '',
             result.timedOut ? 'timedOut=true' : '',
             result.aborted ? 'aborted=true' : '',
+            result.cleanupConfirmed ? 'cleanupConfirmed=true' : '',
+            result.outcomeUnknown ? 'outcomeUnknown=true' : '',
             result.stdoutTruncated ? 'stdoutTruncated=true' : '',
             result.stderrTruncated ? 'stderrTruncated=true' : '',
             result.outputFileTruncated ? 'outputFileTruncated=true' : '',
@@ -595,7 +600,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
           'Run a shell command and return its exit code, stdout and stderr.',
           'Always Bash, including Git Bash on Windows: use ls, grep, find and Bash quoting, never CMD syntax. Use read to inspect files and bash for listing, searching, git, builds and scripts.',
           'The general escape hatch: system information, package managers, git, builds, tests, anything without a dedicated tool.',
-          'Commands are non-interactive, with no default timeout unless configured by the host. Set timeoutMs when a deadline is needed. After a timeout, inspect partial output and side effects before deciding whether to retry; completed writes and remote operations are not undone. Long output returns a head/tail preview and outputFile for follow-up reading (read with offset/limit, or bash when outside the workspace). Check warning and truncation flags before drawing conclusions; a non-zero exit code is data, not a tool failure. Do not dump credentials or bulk database records; select only needed fields and records.',
+          'Commands are non-interactive, with no default timeout unless configured by the host. Set timeoutMs when a deadline is needed. After a timeout, inspect partial output and side effects before deciding whether to retry; completed writes and remote operations are not undone. A timedOut result with cleanupConfirmed=true is a recoverable error: the guarded process tree was stopped, so continue with a narrower command or a larger timeoutMs instead of rerunning the old command unchanged. A timedOut result with outcomeUnknown=true means cleanup could not be confirmed and requires review. Long output returns a head/tail preview and outputFile for follow-up reading (read with offset/limit, or bash when outside the workspace). Check warning and truncation flags before drawing conclusions; a non-zero exit code is data, not a tool failure. Do not dump credentials or bulk database records; select only needed fields and records.',
         ].join(' '),
         parameters: {
           type: 'object',
@@ -834,6 +839,7 @@ export function runShell(
   return new Promise<ShellResult>((resolvePromise, reject) => {
     const directory = mkdtempSync(resolve(tmpdir(), 'long-shell-'));
     const outputFile = resolve(directory, 'output.log');
+    const confirmationFile = resolve(directory, 'cleanup.confirmed');
     let fd: number;
     try { fd = openSync(outputFile, 'wx', 0o600); }
     catch (error) { rmSync(directory, { recursive: true, force: true }); reject(error); return; }
@@ -843,13 +849,14 @@ export function runShell(
     let outputErrorKey = 'save';
     const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
     const previewBytes = Math.max(0, Math.floor(options.maxOutputBytes / 2));
-    const child = spawn(bash, ['-c', command], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+    const launch = launchShellCommand(bash, command, {
       cwd: options.cwd,
-      windowsHide: true,
-      detached: process.platform !== 'win32',
-      env: process.env,
+      confirmationFile,
+      // Guarded Windows commands pay for a PowerShell start-up; keep the
+      // pre-existing path when no tool-level timeout can be hit.
+      guard: options.timeoutMs !== undefined,
     });
+    const child = launch.child;
 
     let stdout = '';
     let stderr = '';
@@ -861,34 +868,60 @@ export function runShell(
     let aborted = false;
     let terminationRequested = false;
     let cleanupTimedOut = false;
+    let timer: NodeJS.Timeout | undefined;
+    let startupTimer: NodeJS.Timeout | undefined;
+    let deadlineStarted = false;
+    const cleanupWarning = 'Process cleanup could not be confirmed; output is incomplete and background work may remain. Inspect processes and side effects before continuing.';
     const closing = watchProcessClose(child, () => {
       cleanupTimedOut = true;
       finish(child.exitCode, {
-        outcomeUnknown: true,
-        warning: 'Process cleanup could not be confirmed within 5000ms; output is incomplete and background work may remain. Inspect processes and side effects before continuing.',
+        warning: cleanupWarning,
       });
     });
     const requestTermination = () => {
       if (terminationRequested) return;
       terminationRequested = true;
-      killProcessTree(child.pid);
+      if (startupTimer !== undefined) { clearTimeout(startupTimer); startupTimer = undefined; }
+      launch.terminate();
       closing.arm();
     };
     const onAbort = () => { aborted = true; requestTermination(); };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
 
-    const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
-      timedOut = true;
-      requestTermination();
-    }, options.timeoutMs);
+    // Starting the guard can take a PowerShell/Add-Type startup. Keep a
+    // separate last-resort startup bound, but do not charge that overhead to
+    // the command deadline: the user's timeout starts when the helper admits
+    // bash through its stdin gate.
+    if (options.timeoutMs !== undefined) {
+      startupTimer = setTimeout(() => {
+        if (settled || deadlineStarted) return;
+        deadlineStarted = true;
+        timedOut = true;
+        requestTermination();
+      }, Math.max(30_000, options.timeoutMs));
+    }
+    void launch.ready.then((started) => { if (started) startDeadline(); });
+
+    function startDeadline(): void {
+      if (settled || deadlineStarted) return;
+      deadlineStarted = true;
+      if (startupTimer !== undefined) { clearTimeout(startupTimer); startupTimer = undefined; }
+      if (terminationRequested || options.timeoutMs === undefined) return;
+      timer = setTimeout(() => {
+        timedOut = true;
+        requestTermination();
+      }, options.timeoutMs);
+    }
 
     function finish(exitCode: number | null, extra?: Record<string, unknown>, closeObserved = false): void {
       if (settled) return;
       settled = true;
       closing.dispose();
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
+      if (startupTimer !== undefined) clearTimeout(startupTimer);
       options.signal?.removeEventListener('abort', onAbort);
+      launch.dispose();
       stdout = truncateBytes(stdout + decoders.stdout.end(), previewBytes);
       stderr = truncateBytes(stderr + decoders.stderr.end(), previewBytes);
       const markGap = (text: string): string => {
@@ -904,11 +937,17 @@ export function runShell(
         catch (error) { outputError = String(error); outputErrorKey = 'outputCleanup'; }
       }
       const note = (key: string, fallback: string, params?: Record<string, string | number>) => tryTranslate(options.translate, `feedback.shell_${key}`, params) ?? fallback;
+      const cleanupConfirmed = terminationRequested && closeObserved;
+      const outcomeUnknown = aborted || cleanupTimedOut || (terminationRequested && !cleanupConfirmed);
       const warning = [
         typeof extra?.warning === 'string' ? note('cleanup', extra.warning) : '',
-        timedOut ? note('timeout', 'Command timed out; termination was requested, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.') : '',
+        timedOut
+          ? cleanupConfirmed
+            ? note('timeoutCleaned', 'Command timed out and the guarded process tree was stopped with no active processes left; output is incomplete and previous changes are not undone. Do not rerun the same command unchanged; narrow the scope or increase timeoutMs before retrying.')
+            : note('timeout', 'Command timed out; termination was requested, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.')
+          : '',
         aborted ? note('aborted', 'Command aborted; results are incomplete.') : '',
-        exitCode !== 0 && exitCode !== null ? note('exit', `Command exited with code ${exitCode}; inspect stderr.`, { code: exitCode }) : '',
+        exitCode !== 0 && exitCode !== null && !timedOut && !aborted ? note('exit', `Command exited with code ${exitCode}; inspect stderr.`, { code: exitCode }) : '',
         truncated ? note('preview', 'Output is a head/tail preview; read outputFile for details.') : '',
         outputFileTruncated ? note('limit', 'Saved output reached the 16 MiB limit and is also incomplete.') : '',
         outputError ? note(outputErrorKey, `Could not save complete output: ${outputError}`, { reason: outputError }) : '',
@@ -926,12 +965,17 @@ export function runShell(
         aborted,
         durationMs: Date.now() - startedAt,
         ...(terminationRequested ? { terminationRequested } : {}),
-        ...(terminationRequested && closeObserved ? { cleanupConfirmed: true } : {}),
+        ...(cleanupConfirmed ? { cleanupConfirmed: true } : {}),
         ...(cleanupTimedOut ? { cleanupTimedOut } : {}),
-        ...(timedOut || aborted ? { outcomeUnknown: true } : {}),
+        ...(outcomeUnknown ? { outcomeUnknown: true } : {}),
         ...extra,
         ...(warning ? { warning } : {}),
       });
+    }
+
+    function settleTermination(code: number | null): void {
+      if (launch.cleanupState() === 'confirmed') finish(code, undefined, true);
+      else finish(code, { warning: cleanupWarning }, false);
     }
 
     function capture(stream: 'stdout' | 'stderr', chunk: Buffer): void {
@@ -961,11 +1005,14 @@ export function runShell(
         stderr = truncateBytes(stderr + text, previewBytes);
       }
     }
-    child.stdout.on('data', (chunk: Buffer) => capture('stdout', chunk));
-    child.stderr.on('data', (chunk: Buffer) => capture('stderr', chunk));
+    child.stdout!.on('data', (chunk: Buffer) => capture('stdout', chunk));
+    child.stderr!.on('data', (chunk: Buffer) => capture('stderr', chunk));
 
     child.on('error', (error: Error) => finish(null, { error: error.message }));
-    child.on('close', (code: number | null) => finish(code, undefined, true));
+    child.on('close', (code: number | null) => {
+      if (terminationRequested) settleTermination(code);
+      else finish(code, undefined, true);
+    });
   });
 }
 

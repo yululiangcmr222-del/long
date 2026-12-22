@@ -2,16 +2,6 @@ import type {ChatEvent,ToolCall} from './stream.ts';
 
 type Item={call:ToolCall;since?:number;result?:ChatEvent['result']};
 
-// Preserve expansion even when unrelated calls are omitted from saved history.
-export function toolFoldKeys(){
-  const counts=new Map<string,number>();
-  return (id:string)=>{
-    const occurrence=counts.get(id)??0;
-    counts.set(id,occurrence+1);
-    return `${occurrence}:${id}`;
-  };
-}
-
 // Match once in call order. A provider can reuse an ID across steps.
 export function pendingTools(previous?:Map<string,number[]>){
   const slots=new Map<string,number[]>();

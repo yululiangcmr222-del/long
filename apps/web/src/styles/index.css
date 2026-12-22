@@ -1,0 +1,12 @@
+/* Long Web — stylesheet entry.
+   Layer order: theme → base (tokens + preflight) → components → utilities.
+   Single-track: Tailwind utilities + shadcn/assistant-ui primitives, no legacy layer. */
+
+@layer theme, base, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "../shadcn.css";
+@import "./tokens.css";
+@import "./highlight.css";

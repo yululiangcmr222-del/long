@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { mentionAt, mentionText } from '../apps/web/src/shared/file-mentions.js';
+import { mentionAt, mentionText } from '../apps/web/src/mentions.ts';
 import { fileIcon } from '../apps/web/src/shared/file-icons.js';
 
 test('file mentions resolve the token at the caret and preserve directory spaces', () => {
@@ -21,8 +21,8 @@ test('file icons exist and popup does not participate in chat layout', () => {
     assert.ok(existsSync(new URL('../apps/web/dist' + fileIcon(name), import.meta.url)));
   }
   assert.ok(existsSync(new URL('../apps/web/dist' + fileIcon('src', true), import.meta.url)));
-  const css = readFileSync(new URL('../apps/web/src/shared/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.file-mentions \{ position: absolute/);
+  const composer = readFileSync(new URL('../apps/web/src/Composer.tsx', import.meta.url), 'utf8');
+  assert.match(composer, /file-mentions absolute/);
   const desktop = JSON.parse(readFileSync(new URL('../apps/desktop/package.json', import.meta.url), 'utf8'));
   assert.ok(desktop.build.extraResources[0].filter.includes('icons/**/*'));
   const portable = readFileSync(new URL('../scripts/package.py', import.meta.url), 'utf8');

@@ -74,13 +74,13 @@ app.whenReady().then(async () => {
   }
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== origin) event.preventDefault(); });
-  const selectionPath = join(app.getPath('userData'), 'v2-session.txt');
-  ipcMain.on('long:v2-selection', (event, value) => {
+  const selectionPath = join(app.getPath('userData'), 'session.txt');
+  ipcMain.on('long:selection', (event, value) => {
     let result = null;
     const frame = event.senderFrame;
     if (!frame || event.sender !== window.webContents || frame !== window.webContents.mainFrame) { event.returnValue = null; return; }
     const page = new URL(frame.url);
-    if (page.origin !== origin || !['/', '/v2/'].includes(page.pathname)) { event.returnValue = null; return; }
+    if (page.origin !== origin || !['/'].includes(page.pathname)) { event.returnValue = null; return; }
     const valid = id => typeof id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(id);
     try {
       if (value === undefined) {
@@ -108,8 +108,8 @@ app.whenReady().then(async () => {
     details.requestHeaders['X-Long-Client'] = token;
     done({ requestHeaders: details.requestHeaders });
   });
-  const directDemo = process.env.HARNESS_MODE === 'demo' && process.env.LONG_STARTUP_TRACE === '1' && process.env.LONG_DEMO_DIRECT_V2 === '1';
-  if (directDemo) await window.loadURL(origin + '/v2/');
+  const directDemo = process.env.HARNESS_MODE === 'demo' && process.env.LONG_STARTUP_TRACE === '1' && process.env.LONG_DEMO_DIRECT === '1';
+  if (directDemo) await window.loadURL(origin + '/');
   else await window.loadURL(origin);
   trace('loaded');
 }).catch(error => { if (shutdownStarted || window?.isDestroyed()) return; dialog.showErrorBox(t('desktop.startTitle'), String(error)); app.quit(); });

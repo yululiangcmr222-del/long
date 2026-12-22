@@ -1,45 +1,42 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import test from 'node:test';
+import {
+  leaveEditor,
+  navigationEntries,
+  type ModelDraft,
+} from '../apps/web/src/settings/modelDraft.ts';
 
-const source = readFileSync(new URL('../apps/web/src/shared/model-settings.js', import.meta.url), 'utf8');
-test('editing a name does not replace the navigation button being clicked', () => {
-  const start = source.indexOf("  for (const id of ['settings-provider-id'");
-  const end = source.indexOf("  $('settings-default-open').addEventListener", start);
-  const handlers: (() => void)[] = [];
-  let captured = 0;
-  runInNewContext(source.slice(start, end), {
-    $: () => ({ addEventListener: (_event: string, handler: () => void) => handlers.push(handler) }),
-    capture: () => captured++, renderDefaults() {},
-    renderNavigation: () => assert.fail('blur must not replace navigation before click'),
-  });
-  handlers.forEach((handler) => handler());
-  assert.equal(captured, 4);
+function draft(): ModelDraft {
+  return {
+    version: 2,
+    defaultModel: '',
+    providers: [
+      { id: 'alpha', name: 'Alpha', baseUrl: 'https://a.invalid', models: [{ id: 'a', name: 'A' }] },
+      { id: 'beta', name: 'Beta', baseUrl: 'https://b.invalid', models: [{ id: 'b', name: 'B' }] },
+    ],
+  };
+}
+
+test('navigation entries point at providers and models with stable keys across renames', () => {
+  const value = draft();
+  const before = navigationEntries(value);
+  assert.deepEqual(before.map((entry) => entry.title), ['Alpha', 'A', 'Beta', 'B']);
+  value.providers[0]!.name = 'Alpha 2';
+  value.providers[0]!.models[0]!.name = 'A 2';
+  const after = navigationEntries(value);
+  assert.deepEqual(after.map((entry) => entry.title), ['Alpha 2', 'A 2', 'Beta', 'B']);
+  assert.deepEqual(after.map((entry) => entry.key), before.map((entry) => entry.key));
+  assert.deepEqual(after.map((entry) => [entry.providerIndex, entry.modelIndex]), [[0, null], [0, 0], [1, null], [1, 0]]);
 });
 
-test('provider and model navigation captures edits before switching and blocks switches while saving', () => {
-  const start = source.indexOf('  function renderNavigation()');
-  const end = source.indexOf('  function render()', start);
-  const buttons: any[] = [];
-  const list = { replaceChildren() { buttons.length = 0; }, append(button: any) { buttons.push(button); } };
-  let captures = 0;
-  let renders = 0;
-  const context = {
-    draft: { providers: [{ name: 'Alpha', models: [{ name: 'A' }] }, { name: 'Beta', models: [{ name: 'B' }] }] },
-    pi: 0, mi: 0, view: 'provider', saving: false,
-    $: (id: string) => id === 'settings-provider-list' ? list : { setAttribute() {}, removeAttribute() {} },
-    document: { createElement: () => ({ setAttribute() {}, addEventListener(_name: string, handler: () => void) { this.click = handler; }, click() {} }) },
-    leaveEditor: () => captures++, render: () => renders++,
+test('selecting another entry drops an untouched placeholder model first', () => {
+  const value: ModelDraft = {
+    version: 2,
+    defaultModel: '',
+    providers: [{ id: 'p', baseUrl: 'https://x.invalid', models: [{ id: '', name: '', tokenParameter: 'max_tokens' }, { id: 'real', name: 'real' }] }],
   };
-  runInNewContext(`${source.slice(start, end)}\nrenderNavigation();`, context);
-  assert.equal(buttons.length, 4);
-  buttons[3].click();
-  assert.equal(captures, 1);
-  assert.equal(context.pi, 1);
-  assert.equal(context.view, 'model');
-  context.saving = true;
-  buttons[0].click();
-  assert.equal(context.pi, 1);
-  assert.equal(renders, 1);
+  assert.equal(leaveEditor(value, 0, 0), true);
+  assert.equal(value.providers[0]!.models.length, 1);
+  assert.equal(value.providers[0]!.models[0]!.id, 'real');
+  assert.equal(leaveEditor(value, 0, 0), false);
 });

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Long">
+  <style>
+    .long-mark-bg { fill: #111111; }
+    .long-mark-fg { stroke: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .long-mark-bg { fill: #f2f2f2; }
+      .long-mark-fg { stroke: #141414; }
+    }
+  </style>
+  <rect class="long-mark-bg" x="1" y="1" width="22" height="22" rx="6"/>
+  <path class="long-mark-fg" d="M9 7v8.2c0 1 .6 1.8 1.7 1.8H15" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

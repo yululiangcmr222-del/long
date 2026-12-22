@@ -1,9 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
-import { bindTranslatedText } from '../apps/web/src/shared/tool-locale.js';
-import { runInNewContext as evaluate } from 'node:vm';
-const runInNewContext = (code: string, context: object) => evaluate(code, { ...context, bindTranslatedText });
 import { createRunProgress, describeRunProgress, describeToolTarget, describeToolWait, updateRunProgress } from '../apps/web/src/shared/run-progress.js';
 
 test('run progress reflects received model events, not an estimated percentage', () => {
