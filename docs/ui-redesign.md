@@ -2,6 +2,8 @@
 
 > 目标：对齐 Codex / WorkBuddy 一类桌面工具的克制、舒适、稳定观感，同时保留 Long 作为"本地优先 AI 编程助手"的产品结构（工作区、技能、会话、模型设置）。
 > 原则：先定系统，再做界面；每个视觉值都能追溯到 token，每个组件只有一处定义。
+>
+> 说明：前文保留设计推演过程；当前实现范围以文末「实施现状」和代码为准。
 
 ---
 
@@ -235,7 +237,7 @@
 
 ### 4.11 会话弹层与消息组件
 
-- **上下文概览浮层**：宽 min(1080px, 100%-24px)，12px 圆角，`--surface-2` 底；四列网格（三列指标 + 一列压缩）；标题 12/500，指标值 12px 等宽；「压缩上下文」按钮 28px 描边
+- **上下文概览浮层**：默认宽 min(600px, 100%-24px)，展示当前上下文占用与最近 3 次压缩；「详细统计」展开为宽 min(1024px, 100%-24px) 的双栏详情（累计 Token、消息、会话信息与最近 10 次完整压缩记录，双栏时各栏独立滚动），「收起详情」恢复精简视图。面板按自身容器宽度在 760px 处切换双栏/单栏，单栏由面板整体滚动
 - **会话内搜索面板**：位于顶栏下方，与阅读列同宽居中（`--max-width` 加两侧内边距），高 ≤ 25vh 内部滚动；吸顶头部为 36px 搜索框（放大镜、清空按钮）、状态行与 2px 中性进度条（不用原生 accent 色）；无查询时状态行为「对话导航」并按轮次编号单行列出，当前轮浅灰底 + 500 字重，并显示 `当前 / 总数`；有查询时显示「找到 N 条结果」或空态，命中词用浅灰底（不是黄色），结果最多三行
 - **对话导航轨**：保持 assistant-ui 的原始位置——消息区最右侧的 24px 竖轨（`right-0`、`px-3 py-10`），`@container` 宽度不足 760px 时隐藏；刻度按层级区分（当前轮 20×3px `foreground/85`，屏内 12×2px `foreground/35`，屏外 8×2px `foreground/15`），只放大指针下或键盘聚焦的那一档刻度；悬停预览卡 256px、`rounded-xl` + `shadow-md`，默认在轨道左侧打开；标题与预览是去掉行内 Markdown 记号的纯文本摘要
 - **思考过程**：折叠态为 12px 次级色单行 `▸ 思考过程`；展开态左侧 2px 边线 + `--bg` 底 12px/1.7，最大高 240px
@@ -399,12 +401,12 @@ apps/web/src/
 ### 样式分层
 
 ```
-@layer theme, base, legacy, components, utilities;
+@layer theme, base, components, utilities;
 ```
 
-- `legacy`：尚未迁移的旧样式（侧栏、设置、工作区弹窗等）
-- `utilities`：Tailwind 工具类，优先级高于 legacy，迁移后的组件可直接覆盖旧规则
-- 已迁移组件对应的旧规则已删除（模型选择器、工具分组、思考过程、消息列表分页等）
+- `base`：tokens、preflight 与基础排版
+- `components` / `utilities`：shadcn/assistant-ui 原语与 Tailwind 工具类
+- 单轨：`styles/index.css` 不再包含 legacy 层，旧样式规则已移除；主题桥接见 `styles/shadcn.css`
 
 ### 聊天界面架构
 
@@ -432,18 +434,18 @@ Long API / 会话 / 快照 / 流式 / steering / 恢复
 |---|---|
 | `apps/web/src/aui/` | 适配层、运行时、线程组件、折叠状态 |
 | `apps/web/src/aui/conversationMap.ts` | 对话导航的轮次分组、摘要、脱敏与本地化模型 |
-| `apps/web/src/components/assistant-ui/` | 官方 thread / reasoning / tool-group / attachment 组件 |
-| `apps/web/src/components/assistant-ui/elements/conversation-map*.tsx` | assistant-ui 官方右侧对话导航元素 |
-| `apps/web/src/components/assistant-ui/elements/{artifact-card,code-diff,link-preview}.tsx` | assistant-ui 官方工作台元素（shadcn registry 源码） |
-| `apps/web/src/components/assistant-ui/elements/tooltip-icon-button.tsx` | assistant-ui 官方图标按钮（浮层标签 + 可访问名称） |
+| `apps/web/src/components/assistant-ui/elements/` | assistant-ui 官方元素源码：reasoning、tool-fallback、tool-group、conversation-map、artifact-card、code-diff、link-preview、tooltip-icon-button 等 |
+| `apps/web/src/components/assistant-ui/markdown-text.tsx`、`utils/` | 官方 Markdown 渲染与工具函数 |
+| `apps/web/src/components/model-selector*.tsx` | assistant-ui 官方模型选择器源码；Long 的数据适配见 `LongModelSelector.tsx` |
 | `apps/web/src/components/ui/tooltip.tsx` | shadcn Base UI 版 Tooltip 基础组件 |
 | `apps/web/src/Workbench.tsx` | 右侧工作台：产物、预览、差异、链接、宽度/开关持久化 |
 | `apps/web/src/workbenchModel.ts` | 从会话消息派生产物、结构化 diff 行与链接 |
+| `apps/web/src/Overview.tsx` | 会话概览：默认精简视图 + 可展开详细统计 |
+| `apps/web/src/SettingsDialog.tsx`、`settings/modelDraft.ts` | React 状态驱动的模型 / 技能设置弹窗 |
 | `apps/web/src/components/ui/` | shadcn 基础组件 |
-| `apps/web/src/components/LongModelSelector.tsx` | 官方模型选择器 + Long 数据源 |
-| `apps/web/src/styles/index.css` | 样式入口与分层 |
+| `apps/web/src/styles/index.css`、`tokens.css`、`shadcn.css` | 单轨 Tailwind 样式入口、设计变量与主题桥接 |
 
-### 尚未完成
+### 当前状态
 
-- 设置弹窗的模型与技能面板仍由 `shared/model-settings.js` / `shared/skill-settings.js` 通过 DOM 绑定驱动（视图结构已是 React 组件）
-- 侧栏、设置、工作区弹窗仍有旧 CSS 待迁移
+- 侧栏、阅读区、输入区、设置弹窗、工作区弹窗与工作台均使用单轨 Tailwind + shadcn/assistant-ui 组件，不再保留 legacy 样式层。
+- 模型与技能设置由 `SettingsDialog.tsx` 和 `settings/modelDraft.ts` 的 React 状态驱动，旧 DOM 绑定脚本已移除。

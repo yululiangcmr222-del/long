@@ -55,6 +55,7 @@ Replace `SESSION_ID` with the ID printed by the first command. Without `--sessio
 - **Sessions:** Switch projects or close the browser tab without cancelling a running task. Reconnect while the server is still running to see progress. Archive idle sessions to hide them without deleting their history; restore a session to continue it.
 - **Run control:** Send additional instructions during a run or request cancellation. At the web client’s step limit, Long reserves the last turn for a report without tool calls. Reaching the limit is not a claim that the task is complete.
 - **Context:** Long summarizes older messages when the model’s context budget is tight and keeps the original session history. Summarization uses the configured model and consumes tokens.
+- **Web workspace:** The top-bar context overview opens with current context usage and the latest three compactions; expand **Details** for token, message, session, and the latest ten compaction records. The file icon opens the workbench with edited artifacts, code diffs, and link previews.
 
 ## Configuration
 
