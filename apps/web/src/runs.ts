@@ -68,7 +68,8 @@ export function applyEvent(run:Run, event:ChatEvent, batch:ReturnType<typeof too
     case 'done':
       if (!run.text) run.text = event.result?.text ?? '';
       if (event.result?.error) run.error = event.result.error;
-      if (event.result?.aborted) run.notice = t('reader.cancelled');
+      // An aborted turn is already labelled at the message foot (已中止);
+      // keeping the composer notice as well would show the same state twice.
   }
 }
 

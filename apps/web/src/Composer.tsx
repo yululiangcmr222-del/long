@@ -203,7 +203,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
   return (
     <div className="reader-footer composer relative w-full flex-none bg-background px-4 pb-3 pt-1 max-[900px]:px-3">
       {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} focus={() => input.current?.focus()} />}
-      {error && <p role="alert" className="my-1 text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="mx-auto my-1 w-full max-w-[var(--max-width)] text-sm text-destructive">{error}</p>}
       {!!files.length && (
         <div className="image-previews mx-auto flex w-full max-w-[var(--max-width)] gap-3 overflow-x-auto p-2">
           {files.map((file, i) => (
@@ -223,7 +223,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
         </div>
       )}
 
-      {notice && <p className="composer-notice my-1 text-sm text-muted-foreground [overflow-wrap:anywhere]" role="alert">{notice}</p>}
+      {notice && <p className="composer-notice mx-auto my-1 w-full max-w-[var(--max-width)] text-sm text-muted-foreground [overflow-wrap:anywhere]" role="alert">{notice}</p>}
       {snapshot.blockedRun && <Recovery key={snapshot.blockedRun.runId} channel={channel} snapshot={snapshot} />}
       {!active && !snapshot.blockedRun && !!blocked && (blockedOwner && openSession ? (
         <div className="reader-recovery reader-recovery-row mx-auto mb-2 flex w-full max-w-[var(--max-width)] flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-sm">
