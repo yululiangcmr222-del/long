@@ -14,14 +14,26 @@ import test, { type TestContext } from 'node:test';
 async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, cancelStatus = 200) {
   let count = 0;
   const roots: string[] = [];
+  const sessionRoots = new Map<string, string>();
+  const sessionModels = new Map<string, string>();
   const streams = new Map<string, ServerResponse>();
+  const chatBodies: Record<string, any>[] = [];
+  const models = ['m-default', 'm-other'];
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || '{}');
     switch (req.url) {
+      case '/api/info': res.end(JSON.stringify({ model: 'm-default', models })); break;
       case '/api/workspaces': roots.push(body.path); res.end(JSON.stringify({workspace:{id:body.path}})); break;
-      case '/api/sessions': res.end(JSON.stringify({session:{id:`s${++count}`}})); break;
+      case '/api/sessions': {
+        const id = `s${++count}`;
+        sessionRoots.set(id, body.workspaceId);
+        sessionModels.set(id, 'm-default');
+        res.end(JSON.stringify({session:{id}}));
+        break;
+      }
       case '/api/chat': {
+        chatBodies.push(body);
         streams.set(body.sessionId, res);
         if (onChat) { onChat(res); break; }
         res.writeHead(200, {'content-type':'text/event-stream'});
@@ -33,13 +45,30 @@ async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, c
         assert.equal(body.runId, body.sessionId+'run');
         if (cancelStatus === 200) streams.get(body.sessionId)!.end('data: {"type":"done","result":{"aborted":true}}\n\n');
         res.writeHead(cancelStatus); res.end('{}'); break;
-      default: res.writeHead(404); res.end('{}');
+      default: {
+        if (req.method === 'GET' && req.url?.startsWith('/api/sessions/')) {
+          const id = decodeURIComponent(req.url.slice('/api/sessions/'.length));
+          const root = sessionRoots.get(id);
+          if (root === undefined) { res.writeHead(404); res.end('{}'); break; }
+          res.end(JSON.stringify({ session: { id, model: sessionModels.get(id) }, workspace: { path: root } }));
+          break;
+        }
+        if (req.method === 'PATCH' && req.url?.startsWith('/api/sessions/')) {
+          const id = decodeURIComponent(req.url.slice('/api/sessions/'.length));
+          if (!sessionRoots.has(id)) { res.writeHead(404); res.end('{}'); break; }
+          if (!models.includes(body.model)) { res.writeHead(400); res.end('{}'); break; }
+          sessionModels.set(id, body.model);
+          res.end(JSON.stringify({ session: { id, model: body.model } }));
+          break;
+        }
+        res.writeHead(404); res.end('{}');
+      }
     }
   });
   server.listen(0,'127.0.0.1'); await once(server,'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   t.after(()=>{server.closeAllConnections(); server.close();});
-  return { ...await client(t, address.port), roots, streams };
+  return { ...await client(t, address.port), roots, streams, port: address.port, sessionModels, chatBodies };
 }
 
 async function client(t: TestContext, port: number) {
@@ -48,9 +77,11 @@ async function client(t: TestContext, port: number) {
   const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value!);
   const send = (id: number | undefined, method: string, params: object) => proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
-  send(1,'initialize',{protocolVersion:1,clientCapabilities:{}}); assert.equal((await next()).result.protocolVersion,1);
+  send(1,'initialize',{protocolVersion:1,clientCapabilities:{}});
+  const initialized = await next();
+  assert.equal(initialized.result.protocolVersion,1);
   const prompt = (id:number, sessionId:string) => send(id,'session/prompt',{sessionId,prompt:[{type:'text',text:sessionId}]});
-  return { proc, next, send, prompt };
+  return { proc, next, send, prompt, capabilities: initialized.result.agentCapabilities };
 }
 
 test('invalid request IDs are rejected before creating a session', {timeout: 15000}, async t => {
@@ -64,7 +95,51 @@ test('invalid request IDs are rejected before creating a session', {timeout: 150
   }
   assert.deepEqual(roots, []);
   request('valid');
-  assert.deepEqual(await next(), {jsonrpc:'2.0',id:'valid',result:{sessionId:'s1'}});
+  assert.deepEqual(await next(), {jsonrpc:'2.0',id:'valid',result:{sessionId:'s1',models:{
+    availableModels:[{modelId:'m-default',name:'m-default'},{modelId:'m-other',name:'m-other'}], currentModelId:'m-default',
+  }}});
+});
+
+test('ACP exposes Long models and applies session/set_model through the session store', { timeout: 15000 }, async t => {
+  const {send,next,sessionModels} = await fixture(t);
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const sessionId = (await next()).result.sessionId;
+  send(3,'session/set_model',{sessionId,modelId:'m-other'});
+  assert.deepEqual(await next(), {jsonrpc:'2.0',id:3,result:{}});
+  assert.equal(sessionModels.get(sessionId),'m-other');
+  send(4,'session/set_model',{sessionId,modelId:'m-missing'});
+  assert.equal((await next()).error.code,-32602);
+});
+
+test('ACP advertises resumable sessions and reconnects an existing Long chat after process restart', { timeout: 15000 }, async t => {
+  const first = await fixture(t);
+  assert.deepEqual(first.capabilities.sessionCapabilities, { resume: {} });
+  first.send(2,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const sessionId = (await first.next()).result.sessionId;
+  first.proc.stdin.end();
+  await once(first.proc,'exit');
+
+  const second = await client(t, first.port);
+  second.send(2,'session/resume',{sessionId,cwd:resolve('.'),mcpServers:[]});
+  assert.deepEqual(await second.next(), {jsonrpc:'2.0',id:2,result:{models:{
+    availableModels:[{modelId:'m-default',name:'m-default'},{modelId:'m-other',name:'m-other'}], currentModelId:'m-default',
+  }}});
+  second.prompt(3,sessionId);
+  assert.equal((await second.next()).params.update.sessionUpdate,'agent_message_chunk');
+  first.streams.get(sessionId)!.end('data: {"type":"done","result":{}}\n\n');
+  assert.equal((await second.next()).result.stopReason,'end_turn');
+});
+
+test('ACP rejects resume for unknown sessions and a mismatched workspace', { timeout: 15000 }, async t => {
+  const {send,next,prompt} = await fixture(t);
+  send(2,'session/resume',{sessionId:'missing',cwd:resolve('.'),mcpServers:[]});
+  assert.equal((await next()).error.code,-32002);
+  send(3,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const sessionId = (await next()).result.sessionId;
+  send(4,'session/resume',{sessionId,cwd:resolve('test'),mcpServers:[]});
+  assert.equal((await next()).error.code,-32602);
+  prompt(5,sessionId);
+  assert.equal((await next()).params.update.content.text,sessionId);
 });
 
 test('ACP stdio routes simultaneous turns and cancels only the selected session', { timeout: 15000 }, async t => {
@@ -92,13 +167,19 @@ for (const [reason, expected] of [['max-steps','max_turn_requests'], ['content-f
   });
 }
 
-test('client-provided MCP servers are diagnosed without breaking session creation', {timeout: 15000}, async t => {
-  const {proc, send, next} = await fixture(t);
-  let diagnostics = ''; proc.stderr.on('data', chunk => { diagnostics += chunk; });
-  send(2,'session/new',{cwd:resolve('.'),mcpServers:[{name:'client-tool',command:'example',args:[],env:[]}]});
-  assert.ok((await next()).result.sessionId);
-  proc.stdin.end(); await once(proc,'close');
-  assert.match(diagnostics,/MCP.*not.*forwarded/i);
+test('client-provided MCP servers travel with session/new and prompt without leaking into other sessions', {timeout: 15000}, async t => {
+  const {send,next,prompt,streams,chatBodies} = await fixture(t);
+  const servers = [{name:'paseo',type:'http',url:'http://127.0.0.1:1/mcp',headers:[{name:'Authorization',value:'Bearer test'}]}];
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:servers});
+  const first = (await next()).result.sessionId;
+  send(3,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const second = (await next()).result.sessionId;
+  prompt(4,first); await next();
+  streams.get(first)!.end('data: {"type":"done","result":{}}\n\n'); assert.equal((await next()).result.stopReason,'end_turn');
+  prompt(5,second); await next();
+  streams.get(second)!.end('data: {"type":"done","result":{}}\n\n'); assert.equal((await next()).result.stopReason,'end_turn');
+  assert.deepEqual(chatBodies[0]!.mcpServers,servers);
+  assert.deepEqual(chatBodies[1]!.mcpServers,[]);
 });
 
 test('killing an ACP process cancels only its run on the shared server', {timeout: 20000}, async t => {

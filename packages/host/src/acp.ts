@@ -1,5 +1,5 @@
-import { stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
@@ -20,6 +20,69 @@ export async function runAcp() {
   let closing = false, initialized = false;
   const send = (message: object) => { if (!closing) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'); };
   const sessions = new Set<string>(), turns = new Map<string, Turn>();
+  // MCP servers belong to the ACP session that supplied them. The Long server
+  // keeps their tool connections process-local and never persists credentials.
+  const sessionMcp = new Map<string, unknown[]>();
+  const mcpServers = (value: unknown): unknown[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw rpcError(-32602, 'Expected an mcpServers array');
+    return value;
+  };
+  const modelsFor = async (selected?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/info`, { redirect: 'error' }).catch(() => {
+      throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`);
+    });
+    if (!response.ok) throw new Error(`Cannot load Long model catalog: HTTP ${response.status}`);
+    const info = await response.json() as { model?: unknown; models?: unknown };
+    const ids = Array.isArray(info.models) ? info.models.filter((value): value is string => typeof value === 'string' && value !== '') : [];
+    const currentModelId = typeof selected === 'string' && selected ? selected : typeof info.model === 'string' ? info.model : undefined;
+    if (currentModelId && !ids.includes(currentModelId)) ids.unshift(currentModelId);
+    return { availableModels: ids.map(modelId => ({ modelId, name: modelId })), ...(currentModelId ? { currentModelId } : {}) };
+  };
+  const samePath = async (left: string, right: string) => {
+    const canonical = async (value: string) => {
+      const path = await realpath(value).catch(() => resolve(value));
+      return process.platform === 'win32' ? path.toLowerCase() : path;
+    };
+    return await canonical(left) === await canonical(right);
+  };
+  const restore = async (params: Record<string, unknown>) => {
+    const sessionId = params['sessionId'], cwd = params['cwd'];
+    if (typeof sessionId !== 'string' || !sessionId) throw rpcError(-32602, 'Expected a session id');
+    if (typeof cwd !== 'string' || !isAbsolute(cwd)) throw rpcError(-32602, 'Expected an absolute workspace directory');
+    const suppliedMcp = mcpServers(params['mcpServers']);
+    const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${encodeURIComponent(sessionId)}`, { redirect: 'error' }).catch(() => {
+      throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`);
+    });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      throw rpcError(-32002, 'Unknown session');
+    }
+    if (!response.ok) throw rpcError(response.status === 400 || response.status === 422 ? -32602 : -32603, (await response.json().catch(() => ({}))).error ?? `HTTP ${response.status}`);
+    const snapshot = await response.json() as { workspace?: { path?: unknown }; session?: { model?: unknown } };
+    if (typeof snapshot.workspace?.path !== 'string' || !(await samePath(snapshot.workspace.path, cwd))) {
+      throw rpcError(-32602, 'Session workspace does not match cwd');
+    }
+    sessions.add(sessionId);
+    sessionMcp.set(sessionId, suppliedMcp);
+    return { models: await modelsFor(snapshot.session?.model) };
+  };
+  const selectModel = async (sessionId: string, modelId: unknown) => {
+    if (typeof modelId !== 'string' || !modelId.trim()) throw rpcError(-32602, 'Expected a model id');
+    const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: modelId }),
+    }).catch(() => { throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`); });
+    if (response.status === 400 || response.status === 404) {
+      await response.body?.cancel();
+      throw rpcError(-32602, 'Unknown Long model');
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw rpcError(response.status === 409 ? -32600 : -32603, response.status === 409 ? 'Session is busy' : `HTTP ${response.status}`);
+    }
+    await response.body?.cancel();
+    return {};
+  };
   const cancel = async (turn: Turn) => {
     turn.cancelled = true;
     if (turn.runId) await post('runs/cancel', { sessionId: turn.sessionId, runId: turn.runId });
@@ -27,21 +90,27 @@ export async function runAcp() {
   async function dispatch(method: string, params: Record<string, unknown>) {
     if (method === 'initialize') {
       initialized = true;
-      return { protocolVersion: 1, agentInfo: { name: 'long', version: '0.1.0' }, agentCapabilities: {}, authMethods: [] };
+      return {
+        protocolVersion: 1, agentInfo: { name: 'long', version: '0.1.0' },
+        agentCapabilities: { sessionCapabilities: { resume: {} } }, authMethods: [],
+      };
     }
     if (!initialized) throw rpcError(-32600, 'Initialize first');
     if (method === 'session/new') {
       const cwd = params['cwd'];
       if (typeof cwd !== 'string' || !isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory()) throw rpcError(-32602, 'Expected an absolute workspace directory');
-      if (Array.isArray(params['mcpServers']) && params['mcpServers'].length) console.error('Client MCP servers are not forwarded. Configure tools on the Long chat service.');
+      const suppliedMcp = mcpServers(params['mcpServers']);
       const { workspace } = await (await post('workspaces', { path: cwd })).json();
       const { session } = await (await post('sessions', { workspaceId: workspace.id, title: 'ACP' })).json();
       sessions.add(session.id);
-      return { sessionId: session.id };
+      sessionMcp.set(session.id, suppliedMcp);
+      return { sessionId: session.id, models: await modelsFor() };
     }
-    if (method !== 'session/cancel' && method !== 'session/prompt') throw rpcError(-32601, 'Unknown method');
+    if (method === 'session/resume') return await restore(params);
+    if (method !== 'session/cancel' && method !== 'session/prompt' && method !== 'session/set_model') throw rpcError(-32601, 'Unknown method');
     const sessionId = params['sessionId'];
     if (typeof sessionId !== 'string' || !sessions.has(sessionId)) throw rpcError(-32602, 'Unknown session');
+    if (method === 'session/set_model') return await selectModel(sessionId, params['modelId']);
     const active = turns.get(sessionId);
     if (method === 'session/cancel') { if (active) await cancel(active); return {}; }
     if (active) throw rpcError(-32600, 'Session is busy');
@@ -56,7 +125,7 @@ export async function runAcp() {
     turns.set(sessionId, turn);
     const update = (value: object) => send({ method: 'session/update', params: { sessionId, update: value } });
     try {
-      const { body } = await post('chat', { sessionId, cancelOnDisconnect: true, message });
+      const { body } = await post('chat', { sessionId, cancelOnDisconnect: true, message, mcpServers: sessionMcp.get(sessionId) ?? [] });
       const announced = new Set<string>();
       if (!body) throw new Error('Missing run stream');
       const lines = createInterface({ input: Readable.fromWeb(body as ReadableStream<Uint8Array>), crlfDelay: Infinity });

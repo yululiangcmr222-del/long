@@ -19,7 +19,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AgentRuntime } from '@long/agent-runtime';
 import { loadProjectInstructions } from './project-instructions.ts';
 import { loadSkills, skillTool } from './skills.ts';
-import { connectMcp } from './mcp.ts';
+import { connectMcp, connectAcpMcp } from './mcp.ts';
 import { SkillManager, searchSkills } from './skill-manager.ts';
 import { ATTACHMENT_ID, MAX_MESSAGE_ATTACHMENTS, expireAttachmentDrafts, readAttachmentText, saveUploadMetadata, sessionAttachment, type SessionAttachment } from './file-upload.ts';
 import { generateSessionTitle } from './session-title.ts';
@@ -250,6 +250,29 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const runBases=new Map<string,{stamp:string;runId:string}>();
   const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
+  // ACP-client MCP servers belong to one Long session, never to the whole server.
+  const sessionMcp = new Map<string, { signature: string; tools: ToolDefinition<any>[]; close: () => Promise<void> }>();
+  const closeSessionMcp = async (id: string) => {
+    const current = sessionMcp.get(id);
+    if (current === undefined) return;
+    sessionMcp.delete(id);
+    await current.close();
+  };
+  const ensureSessionMcp = async (id: string, raw: unknown) => {
+    const list = Array.isArray(raw) ? raw : [];
+    if (list.length === 0) { await closeSessionMcp(id); return; }
+    if (restrictedMode) throw localizedError('server.mcpConfig', { name: 'client' });
+    const signature = JSON.stringify(list);
+    if (sessionMcp.get(id)?.signature === signature) return;
+    await closeSessionMcp(id);
+    const connection = await connectAcpMcp(list);
+    sessionMcp.set(id, { signature, tools: connection.tools, close: connection.close });
+  };
+  const closeAllSessionMcp = async () => {
+    const connections = [...sessionMcp.values()];
+    sessionMcp.clear();
+    await Promise.allSettled(connections.map(connection => connection.close()));
+  };
   // Retain ownership until both execution and any side-effect review have settled.
   const runWorkspaces = new Map<string, string | undefined>();
   const runExecutionPaths = new Map<string, string | undefined>();
@@ -372,8 +395,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     return [...tools, ...(mcp?.tools ?? []), ...(skillsByWorkspace.get(workspace.id) ?? [])];
   };
 
-  const systemFor = (workspace: WorkspaceInfo): string =>
-    buildSystemPrompt({ tools: toolsFor(workspace), workspace: workspace.path, restrictedMode,
+  const systemFor = (workspace: WorkspaceInfo, tools = toolsFor(workspace)): string =>
+    buildSystemPrompt({ tools, workspace: workspace.path, restrictedMode,
       ...(options.system !== undefined ? { customPrompt: options.system } : {}) });
 
   async function projectContextFor(workspace: WorkspaceInfo): Promise<string> {
@@ -394,8 +417,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   };
   const sessionTools = (session: SessionRecord, workspace: WorkspaceInfo, hasAttachments: boolean): ToolDefinition<any>[] => {
     const tools = toolsFor(workspace);
-    if (!hasAttachments) return tools;
-    return [{
+    const clientTools = sessionMcp.get(session.id)?.tools ?? [];
+    const withExtras = (base: ToolDefinition<any>[]) => {
+      if (!clientTools.length) return base;
+      const names = new Set(base.map(tool => tool.name));
+      return [...base, ...clientTools.filter(tool => !names.has(tool.name))];
+    };
+    if (!hasAttachments) return withExtras(tools);
+    return withExtras([{
       name: 'read_attachment',
       description: 'Read a UTF-8 text attachment from this conversation by attachment ID. Continue with nextOffset (byte offset) when present. Not for workspace paths or binary files.',
       parameters: { type: 'object', properties: {
@@ -408,7 +437,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         if (!ATTACHMENT_ID.test(id) || !context.messages.some(m => m.role === 'user' && m.attachments?.some(file => file.id === id))) throw localizedError('server.attachmentMissing');
         return readAttachmentText(store.attachmentDirectory(session.id), id, Number(args.offset ?? 0), Number(args.limit ?? 8192));
       },
-    }, ...tools.filter(tool => tool.name !== 'read_attachment')];
+    }, ...tools.filter(tool => tool.name !== 'read_attachment')]);
   };
   const toolSpecs = (tools: ToolDefinition<any>[]) => tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
   const hasAttachments = (messages: readonly Message[]) => messages.some(m => m.role === 'user' && m.attachments?.length);
@@ -420,8 +449,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const selected = options.provider === undefined ? settings.resolve(session.model ?? model) : undefined;
     try {
       const context = await projectContextFor(workspace);
+      const declaredTools = sessionTools(session, workspace, hasAttachments(session.messages) || (pending !== undefined && hasAttachments([pending])));
       const { reserve, budget, keep } = contextLimits(selected?.model, selected?.model.maxOutputTokens);
-      const projected = projectContext([{ role: 'system', content: systemFor(workspace) + context },
+      const projected = projectContext([{ role: 'system', content: systemFor(workspace, declaredTools) + context },
         ...session.messages.filter(message => message.role !== 'system')], session.compaction, () => {
           if (compactionStats) compactionStats.recovered = true;
         });
@@ -484,7 +514,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       // Shell commands own their optional deadline; do not interrupt long tests with an outer watchdog.
       toolTimeoutMs: 0,
     });
-    agent.push({ role: 'system', content: systemFor(workspace) + projectContext });
+    agent.push({ role: 'system', content: systemFor(workspace, tools) + projectContext });
     if (session.messages.length > 0) agent.push(...session.messages.filter((message) => message.role !== 'system'));
 
     return agent;
@@ -530,6 +560,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       await Promise.allSettled([...requests]);
       await ready.catch(() => undefined);
       await attachmentSweep;
+      await closeAllSessionMcp();
       await mcp?.close();
       releaseDirectory();
     })().catch(error => console.error('Data directory lock release failed:', error));
@@ -538,7 +569,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (!server.listening) {
       closing = true;
       clearInterval(attachmentTimer);
-      void ready.catch(() => undefined).then(async () => { await attachmentSweep; await mcp?.close(); releaseDirectory(); }).catch(error => console.error('Data directory lock release failed:', error));
+      void ready.catch(() => undefined).then(async () => { await attachmentSweep; await closeAllSessionMcp(); await mcp?.close(); releaseDirectory(); }).catch(error => console.error('Data directory lock release failed:', error));
     }
   });
 
@@ -1083,7 +1114,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const workspace = executionWorkspace(session);
         if (!workspace || !await registry.available(workspace.id)) throw localizedError('server.missingFolder');
         const selected = options.provider === undefined ? settings.resolve(session.model ?? model) : undefined;
-        const system = systemFor(workspace) + await projectContextFor(workspace);
+        const system = systemFor(workspace, sessionTools(session, workspace, hasAttachments(session.messages))) + await projectContextFor(workspace);
         const wrapped = compactingProvider(selected ? connectionFor(selected.provider) : provider, {
           contextWindow: selected?.model.contextWindow, reserveTokens: selected?.model.reserveTokens,
           keepRecentTokens: selected?.model.keepRecentTokens, record: session.compaction,
@@ -1551,6 +1582,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const conflict = startConflict(session, key);
       if (conflict) { sendJson(response, 409, conflict); return; }
       if (body['cancelOnDisconnect'] === true && response.destroyed) return;
+      if (body['mcpServers'] !== undefined) await ensureSessionMcp(sessionId, body['mcpServers']);
       const running=startRun(session, workspace, images, key, files);
       if(stamp)runBases.set(sessionId,{stamp,runId:running.handle.runId});
       return running;
@@ -1726,6 +1758,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           await Promise.allSettled([...requests]);
           await ready.catch(() => undefined);
           await attachmentSweep;
+          await closeAllSessionMcp();
           await mcp?.close();
           await Promise.allSettled([...sessionWrites.values()]);
           server.closeAllConnections();

@@ -23,22 +23,12 @@ function expand(values: Record<string, string> = {}): Record<string, string> {
   })]));
 }
 
-/** User-controlled config only: opening a project never launches its MCP commands. */
-export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<any>[]; close(): Promise<void> }> {
-  let text: string;
-  try { text = await readFile(path, 'utf8'); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { tools: [], close: async () => {} }; throw error; }
-  if (Buffer.byteLength(text) > 1024 * 1024) throw localizedError('server.mcpSize');
-  const config = JSON.parse(text);
-  if (!config || typeof config !== 'object' || !config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)) throw localizedError('server.mcpObject');
+async function connectServers(entries: readonly (readonly [string, ServerConfig])[], expandValues = true): Promise<{ tools: ToolDefinition<any>[]; close(): Promise<void> }> {
   const clients: Client[] = [];
   const tools: ToolDefinition<any>[] = [];
   const close = async () => { await Promise.allSettled(clients.map(client => client.close())); };
   try {
-    const servers = Object.entries(config.mcpServers);
-    if (servers.length > 32) throw localizedError('server.mcpServers');
-    for (const [name, raw] of servers) {
-      const item = raw as ServerConfig;
+    for (const [name, item] of entries) {
       if (!/^[a-zA-Z0-9_-]{1,24}$/.test(name) || !item || typeof item !== 'object' || Array.isArray(item)) throw localizedError('server.mcpServer', { name });
       if (item.disabled !== undefined && typeof item.disabled !== 'boolean') throw localizedError('server.mcpDisabled', { name });
       if (item.disabled) continue;
@@ -53,12 +43,14 @@ export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<
       // Third-party messages and stderr may contain credentials; never forward them to the model.
       const diagnostic = (error: unknown) => error instanceof McpError ? `protocol code ${Number(error.code)}`
         : error instanceof Error && error.name === 'AbortError' ? 'request cancelled' : 'transport or response failure';
+      const env = expandValues ? expand(item.env) : item.env ?? {};
+      const headers = expandValues ? expand(item.headers) : item.headers ?? {};
       if (item.command) {
-        transport = new StdioClientTransport({ command: item.command, args: item.args, env: expand(item.env), stderr: 'ignore' });
+        transport = new StdioClientTransport({ command: item.command, args: item.args, env, stderr: 'ignore' });
       } else {
         const url = new URL(item.url!);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw localizedError('server.mcpUrl', { name });
-        transport = new StreamableHTTPClientTransport(url, { requestInit: { headers: expand(item.headers), redirect: 'error' } });
+        transport = new StreamableHTTPClientTransport(url, { requestInit: { headers, redirect: 'error' } });
       }
       const client = new Client({ name: 'long', version: '0.1.0' });
       clients.push(client);
@@ -123,4 +115,70 @@ export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<
     }
     return { tools, close };
   } catch (error) { await close(); throw error; }
+}
+
+/** User-controlled config only: opening a project never launches its MCP commands. */
+export async function connectMcp(path: string): Promise<{ tools: ToolDefinition<any>[]; close(): Promise<void> }> {
+  let text: string;
+  try { text = await readFile(path, 'utf8'); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { tools: [], close: async () => {} }; throw error; }
+  if (Buffer.byteLength(text) > 1024 * 1024) throw localizedError('server.mcpSize');
+  const config = JSON.parse(text);
+  if (!config || typeof config !== 'object' || !config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)) throw localizedError('server.mcpObject');
+  const entries = Object.entries(config.mcpServers) as [string, ServerConfig][];
+  if (entries.length > 32) throw localizedError('server.mcpServers');
+  return await connectServers(entries);
+}
+
+function pairMap(value: unknown, field: string, name: string): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    const map: Record<string, string> = {};
+    for (const pair of value) {
+      if (!pair || typeof pair !== 'object' || Array.isArray(pair)
+        || typeof (pair as Record<string, unknown>)['name'] !== 'string'
+        || typeof (pair as Record<string, unknown>)['value'] !== 'string') throw localizedError('server.mcpConfig', { name });
+      const key = String((pair as Record<string, unknown>)['name']);
+      if (Object.prototype.hasOwnProperty.call(map, key)) throw localizedError('server.mcpConfig', { name });
+      map[key] = String((pair as Record<string, unknown>)['value']);
+    }
+    return map;
+  }
+  if (!strings(value)) throw localizedError('server.mcpConfig', { name });
+  return value;
+}
+
+/** Connect MCP servers supplied by an ACP client for one session. Values are literal, not env templates. */
+export async function connectAcpMcp(value: unknown): Promise<{ tools: ToolDefinition<any>[]; close(): Promise<void> }> {
+  if (!Array.isArray(value) || value.length > 32) throw localizedError('server.mcpConfig', { name: 'client' });
+  const entries: [string, ServerConfig][] = [];
+  const names = new Set<string>();
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw localizedError('server.mcpConfig', { name: 'client' });
+    const entry = raw as Record<string, unknown>;
+    const name = entry['name'];
+    if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,24}$/.test(name) || names.has(name)) throw localizedError('server.mcpServer', { name });
+    names.add(name);
+    if (entry['type'] === 'sse' || (entry['type'] !== undefined && entry['type'] !== 'http' && entry['type'] !== 'stdio')) throw localizedError('server.mcpConfig', { name });
+    const hasCommand = typeof entry['command'] === 'string';
+    const hasUrl = typeof entry['url'] === 'string';
+    const validShape = entry['type'] === 'http' ? hasUrl && !hasCommand
+      : entry['type'] === 'stdio' ? hasCommand && !hasUrl
+      : hasCommand !== hasUrl;
+    if (!validShape) throw localizedError('server.mcpConfig', { name });
+    const config: ServerConfig = {};
+    if (hasCommand) {
+      config.command = entry['command'] as string;
+      if (entry['args'] !== undefined) {
+        if (!Array.isArray(entry['args']) || !entry['args'].every(arg => typeof arg === 'string')) throw localizedError('server.mcpConfig', { name });
+        config.args = entry['args'] as string[];
+      }
+      config.env = pairMap(entry['env'], 'env', name);
+    } else {
+      config.url = entry['url'] as string;
+      config.headers = pairMap(entry['headers'], 'headers', name);
+    }
+    entries.push([name, config]);
+  }
+  return await connectServers(entries, false);
 }
