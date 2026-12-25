@@ -31,6 +31,13 @@ npm run chat
 
 仅体验界面、不调用模型：启动前在 `.env` 中设置 `HARNESS_MODE=demo`。
 
+Long 对每个数据目录只运行一个常驻本地 daemon（由 `apps/server` 启动），桌面端、CLI 和 ACP 都连接它；列表、会话、工具运行和上下文都保存在这个进程中。
+
+- 桌面端或 CLI 在服务不存在时会自动启动后台 daemon；关闭桌面窗口不会停止正在运行的任务，再次打开会重新连接到同一个 daemon。
+- `npm run chat` 在前台运行 daemon，适合查看日志或用 Ctrl+C 停止；若已有 daemon，它会打印当前地址并退出。
+- `npm run daemon:stop` 请求常驻 daemon 保存并优雅退出。
+- daemon 将实际端口和每次启动的临时 token 写入 `<数据目录>/daemon.json`；数据目录默认 `~/.harness-chat`，也可用 `HARNESS_DATA_DIR` 指定。
+
 ### 终端使用
 
 ```sh

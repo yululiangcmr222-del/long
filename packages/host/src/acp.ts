@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
+import { readDaemonInfo } from './daemon.ts';
 
 interface Turn { sessionId: string; runId?: string; cancelled: boolean }
 const rpcError = (code: number, message: string) => Object.assign(new Error(message), { code });
@@ -10,8 +11,12 @@ const rpcError = (code: number, message: string) => Object.assign(new Error(mess
 export async function runAcp() {
   const port = Number(process.env['PORT'] ?? 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
+  const authHeaders = async (): Promise<Record<string, string>> => {
+    const info = await readDaemonInfo();
+    return info?.port === port ? { 'x-long-client': info.token } : {};
+  };
   const post = async (route: string, body: object) => {
-    const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`); });
+    const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', ...await authHeaders() }, body: JSON.stringify(body) }).catch(() => { throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`); });
     // A stale cancel does not decide the outcome; the original chat stream does.
     if (route === 'runs/cancel' && response.status === 409) await response.body?.cancel();
     else if (!response.ok) throw new Error((await response.json()).error ?? `HTTP ${response.status}`);
@@ -29,7 +34,7 @@ export async function runAcp() {
     return value;
   };
   const modelsFor = async (selected?: unknown) => {
-    const response = await fetch(`http://127.0.0.1:${port}/api/info`, { redirect: 'error' }).catch(() => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/info`, { redirect: 'error', headers: await authHeaders() }).catch(() => {
       throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`);
     });
     if (!response.ok) throw new Error(`Cannot load Long model catalog: HTTP ${response.status}`);
@@ -51,7 +56,7 @@ export async function runAcp() {
     if (typeof sessionId !== 'string' || !sessionId) throw rpcError(-32602, 'Expected a session id');
     if (typeof cwd !== 'string' || !isAbsolute(cwd)) throw rpcError(-32602, 'Expected an absolute workspace directory');
     const suppliedMcp = mcpServers(params['mcpServers']);
-    const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${encodeURIComponent(sessionId)}`, { redirect: 'error' }).catch(() => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${encodeURIComponent(sessionId)}`, { redirect: 'error', headers: await authHeaders() }).catch(() => {
       throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`);
     });
     if (response.status === 404) {
@@ -70,7 +75,7 @@ export async function runAcp() {
   const selectModel = async (sessionId: string, modelId: unknown) => {
     if (typeof modelId !== 'string' || !modelId.trim()) throw rpcError(-32602, 'Expected a model id');
     const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'PATCH', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: modelId }),
+      method: 'PATCH', redirect: 'error', headers: { 'content-type': 'application/json', ...await authHeaders() }, body: JSON.stringify({ model: modelId }),
     }).catch(() => { throw new Error(`Long chat service unavailable on port ${port}; start npm run chat first`); });
     if (response.status === 400 || response.status === 404) {
       await response.body?.cancel();

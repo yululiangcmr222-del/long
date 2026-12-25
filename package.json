@@ -65,6 +65,7 @@
     "precli": "npm run build:packages",
     "cli": "node apps/cli/src/cli.ts",
     "chat": "node apps/server/src/main.ts",
+    "daemon:stop": "node apps/server/src/main.ts --stop",
     "check": "npm run typecheck && npm test",
     "build:host": "npm run build --workspace @long/host",
     "build:shared": "npm run build --workspace @long/shared",

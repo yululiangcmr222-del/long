@@ -10,7 +10,7 @@ const run = async (entry, outfile, external = []) => build({
 });
 await mkdir(join(root, 'dist'), { recursive: true });
 await run('main.mjs', 'dist/main.mjs', ['electron']);
-await run('host.mjs', 'dist/host.mjs');
+await run(fileURLToPath(new URL('../server/src/main.ts', import.meta.url)), 'dist/daemon.mjs');
 await run(fileURLToPath(import.meta.resolve('@long/host/history-index-worker')), 'dist/history-index-worker.mjs');
 await copyFile(join(root, 'locale-preload.cjs'), join(root, 'dist/locale-preload.cjs'));
 await run(fileURLToPath(import.meta.resolve('@long/host')), 'dist/host-check.mjs');

@@ -6,8 +6,8 @@ This document describes current code ownership and import boundaries.
 apps/
   web/       React/Vite browser client; output in apps/web/dist during build
   cli/       terminal entrypoint and CLI presentation
-  server/    standalone HTTP service entrypoint
-  desktop/   Electron shell, separate desktop host entrypoint, packaging and platform assets
+  server/    resident local daemon entrypoint and manifest/token lifecycle
+  desktop/   Electron client shell, packaging and platform assets
 packages/
   ai/ agent-core/ agent-runtime/ coding-agent/   reusable agent primitives
   shared/    cross-platform locale, history pagination and presentation helpers
@@ -30,7 +30,9 @@ agent packages ─────────→ lower-level agent packages only
 
 Applications may consume package public exports; packages must not depend on application source. `examples/` is for demonstrations, not production modules. Shared browser-only behavior remains in `apps/web`; `@long/shared` must not depend on DOM APIs. Existing package internals are being moved without intended behavior changes; large host modules can be decomposed separately after this structural migration.
 
-The desktop Electron main process only owns the window and native lifecycle. It forks `apps/desktop/host.mjs` using Electron's Node mode; that child owns `createChatServer()`, the data-directory lock, and the token-authenticated loopback endpoint. Main and host exchange only start/ready/shutdown/error IPC messages. The renderer still uses the web UI over HTTP.
+`apps/server/src/main.ts` is the single resident Long daemon for a data directory. It owns `createChatServer()`, the data-directory lock, and the token-authenticated loopback endpoint. After binding, it atomically publishes `daemon.json` under the data directory with the actual port, PID and a per-start token. The standalone server, CLI and desktop all discover that daemon through this manifest; `ensureLocalDaemon()` starts a detached one only when no healthy instance exists. CLI and ACP clients attach with the manifest token. A browser loaded directly from the loopback origin is accepted only for same-origin, non-cross-site requests.
+
+The Electron main process is only a client window and native lifecycle owner: it ensures the daemon is running, then loads the existing web UI from its loopback origin with the manifest token. Closing the desktop window does not stop the daemon or its running tasks. `npm run chat` runs the daemon in the foreground, while a daemon auto-started by the CLI or desktop stays detached until `npm run daemon:stop` (or an explicit shutdown signal).
 
 ## Build and validation
 

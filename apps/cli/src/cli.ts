@@ -1,10 +1,11 @@
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
-import type { Server } from 'node:http';
-import { createChatServer, type ChatServerInfo } from '@long/host';
+import { ensureLocalDaemon, readDaemonInfo } from '@long/host/daemon';
+import type { ChatServerInfo } from '@long/host';
 
 import { apiError, errorMessage, resolveErrorOptions } from '@long/shared/error-locale';
 import { shellCardContent, codeCardContent } from '@long/shared/shell-card';
@@ -34,26 +35,30 @@ async function main() {
   if (values.session === '' || values.workspace === '' || (values.workspace && values.session)) throw new Error(usage);
   const port = Number(process.env['PORT'] ?? 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(t('invalidPort'));
-  const base = `http://127.0.0.1:${port}/api/`;
+  let base = `http://127.0.0.1:${port}/api/`;
+  const initial = await readDaemonInfo();
+  let token = initial?.port === port ? initial.token : undefined;
   const ui = !positionals.length && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY
     ? await import('./cli-ui.ts') : undefined;
   const output = process.stderr;
   async function request(route: string, body?: unknown, method = 'POST', signal?: AbortSignal) {
-    const response = await fetch(base + route, { signal, redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
+    const response = await fetch(base + route, { signal, redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(token ? { 'x-long-client': token } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
       method, body: JSON.stringify(body),
     }) });
     if (!response.ok) throw apiError(await response.json(), `HTTP ${response.status}`);
     return response;
   }
-  let owned: Server | undefined;
   try {
     let info: ChatServerInfo;
     try { info = await (await request('info')).json(); }
     catch (error) {
       if ((error as { cause?: NodeJS.ErrnoException }).cause?.code !== 'ECONNREFUSED') throw error;
-      const server = createChatServer();
-      await new Promise<void>((ok, fail) => server.once('error', fail).listen(port, '127.0.0.1', ok));
-      owned = server;
+      const launched = await ensureLocalDaemon({
+        entry: fileURLToPath(new URL('../../server/src/main.ts', import.meta.url)),
+        port,
+      });
+      base = `http://127.0.0.1:${launched.port}/api/`;
+      token = launched.token;
       info = await (await request('info')).json();
     }
     let sessionId: string | undefined;
@@ -207,6 +212,6 @@ async function main() {
         } catch (error) { report(error); }
     }
     ui?.outro(t('exited'), { output });
-  } finally { ui?.outro(); owned?.close(); }
+  } finally { ui?.outro(); }
 }
 main().catch(error => { report(error); process.exitCode = 1; });
