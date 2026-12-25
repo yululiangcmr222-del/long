@@ -1,5 +1,9 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+declare global {
+  interface Window { longTheme?: { get: () => ThemeMode; set: (value: ThemeMode) => ThemeMode | null } }
+}
+
 const KEY = 'long-theme';
 const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('long-theme') : null;
@@ -20,6 +24,9 @@ export function resolvedTheme(): 'light' | 'dark' {
 
 export function applyTheme() {
   document.documentElement.dataset.theme = resolvedTheme();
+  // Keep the native window frame (including the Windows title bar/border) in
+  // step with the renderer. In system mode main uses nativeTheme 'system'.
+  try { window.longTheme?.set(mode); } catch { /* The browser client has no desktop bridge. */ }
 }
 
 function notify() {
@@ -42,7 +49,14 @@ export function setThemeMode(next: ThemeMode, broadcast = true) {
 export function initTheme() {
   if (started || typeof document === 'undefined') return;
   started = true;
-  try { mode = normalize(localStorage.getItem(KEY)); } catch { mode = 'system'; }
+  let stored: string | null = null;
+  try { stored = localStorage.getItem(KEY); } catch { /* Storage may be disabled. */ }
+  let desktopMode: ThemeMode | undefined;
+  try { desktopMode = window.longTheme?.get(); } catch { /* Browser or unavailable preload. */ }
+  mode = normalize(stored ?? desktopMode ?? null);
+  if (stored === null && desktopMode) {
+    try { localStorage.setItem(KEY, mode); } catch { /* Keep the desktop preference in memory. */ }
+  }
   applyTheme();
   media?.addEventListener('change', () => {
     if (mode !== 'system') return;

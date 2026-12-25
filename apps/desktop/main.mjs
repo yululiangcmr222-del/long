@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -20,10 +20,22 @@ const t = locale.t;
 let window;
 let origin;
 let token;
+let themeMode = 'system';
+const isThemeMode = value => value === 'system' || value === 'light' || value === 'dark';
+const windowBackground = () => nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff';
+nativeTheme.on('updated', () => {
+  if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
+});
 app.on('window-all-closed', () => app.quit());
 
 app.whenReady().then(async () => {
   trace('ready');
+  const themePath = join(app.getPath('userData'), 'ui-theme.txt');
+  try {
+    const saved = readFileSync(themePath, 'utf8');
+    if (isThemeMode(saved)) themeMode = saved;
+  } catch { /* First launch: use the system theme until the renderer reports its preference. */ }
+  nativeTheme.themeSource = themeMode;
   const probe = process.env.LONG_STARTUP_TRACE === '1' && process.env.HARNESS_MODE === 'demo'
     ? setTimeout(() => trace('tick'), 100) : undefined;
   const webRoot = app.isPackaged ? join(process.resourcesPath, 'web') : resolve(fileURLToPath(new URL('../../..', import.meta.url)), 'web-dist');
@@ -40,7 +52,7 @@ app.whenReady().then(async () => {
   clearTimeout(probe);
   origin = `http://127.0.0.1:${daemon.port}`;
   token = daemon.token;
-  window = new BrowserWindow({ width: 1200, height: 800, icon: fileURLToPath(new URL('../long.ico', import.meta.url)), webPreferences: { preload: fileURLToPath(new URL('./locale-preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  window = new BrowserWindow({ width: 1200, height: 800, backgroundColor: windowBackground(), icon: fileURLToPath(new URL('../long.ico', import.meta.url)), webPreferences: { preload: fileURLToPath(new URL('./locale-preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   trace('window');
   if(process.env.LONG_STARTUP_TRACE==='1' && process.env.HARNESS_MODE==='demo'){
     for(const event of ['did-start-navigation','did-navigate','dom-ready','did-finish-load']){
@@ -78,6 +90,16 @@ app.whenReady().then(async () => {
       }
     } catch { /* Missing file or blocked persistence: keep the in-memory preference. */ }
     event.returnValue = result;
+  });
+  ipcMain.on('long:theme', (event, value) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || !event.senderFrame.url.startsWith(origin + '/')) { event.returnValue = null; return; }
+    if (value === undefined) { event.returnValue = themeMode; return; }
+    if (!isThemeMode(value)) { event.returnValue = null; return; }
+    themeMode = value;
+    nativeTheme.themeSource = value;
+    try { writeFileSync(themePath, value, 'utf8'); } catch { /* Session-only theme still works if persistence is unavailable. */ }
+    if (!window.isDestroyed()) window.setBackgroundColor(windowBackground());
+    event.returnValue = value;
   });
   window.webContents.session.webRequest.onBeforeSendHeaders((details, done) => {
     if (new URL(details.url).origin !== origin) return done({ cancel: true });

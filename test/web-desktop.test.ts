@@ -14,6 +14,12 @@ test('desktop packages the active UI and resolves development web root',async()=
   assert.match(main,/ensureLocalDaemon/);
   assert.ok(!main.includes('createChatServer'));
   assert.ok(main.includes('daemon.token'));
+  assert.match(main,/nativeTheme/);
+  assert.ok(main.includes("ipcMain.on('long:theme'"));
+  assert.ok(main.includes('backgroundColor: windowBackground()'));
+  const preload=await readFile('apps/desktop/locale-preload.cjs','utf8');
+  assert.match(preload,/longTheme/);
+  assert.match(preload,/long:theme/);
   assert.match(daemon,/createChatServer/);
   assert.ok(pkg.build.files.includes('dist/daemon.mjs'));
   assert.ok(!pkg.build.files.includes('dist/host.mjs'));
