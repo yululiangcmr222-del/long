@@ -40,7 +40,7 @@ app.whenReady().then(async () => {
   clearTimeout(probe);
   origin = `http://127.0.0.1:${daemon.port}`;
   token = daemon.token;
-  window = new BrowserWindow({ width: 1200, height: 800, webPreferences: { preload: fileURLToPath(new URL('./locale-preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  window = new BrowserWindow({ width: 1200, height: 800, icon: fileURLToPath(new URL('../long.ico', import.meta.url)), webPreferences: { preload: fileURLToPath(new URL('./locale-preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   trace('window');
   if(process.env.LONG_STARTUP_TRACE==='1' && process.env.HARNESS_MODE==='demo'){
     for(const event of ['did-start-navigation','did-navigate','dom-ready','did-finish-load']){

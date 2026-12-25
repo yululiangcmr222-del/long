@@ -14,7 +14,7 @@
     "appId": "io.longharness.desktop",
     "productName": "Long",
     "directories": { "output": "../../dist/desktop" },
-    "files": ["dist/main.mjs", "dist/daemon.mjs", "dist/history-index-worker.mjs", "dist/locale-preload.cjs", "!node_modules/**/*"],
+    "files": ["dist/main.mjs", "dist/daemon.mjs", "dist/history-index-worker.mjs", "dist/locale-preload.cjs", "long.ico", "!node_modules/**/*"],
     "extraResources": [{ "from": "../../web-dist", "to": "web", "filter": ["index.html", "assets/**/*", "long-*.svg", "icons/**/*"] }],
     "win": { "target": "nsis", "icon": "long.ico" },
     "mac": { "target": "dmg" }
