@@ -1,13 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
-import { once } from 'node:events';
+import { fork } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createChatServer } from '@long/host';
-import { withRequestLocale } from '@long/host/server-locale';
 import { createLocale } from '@long/shared/i18n';
+
 function trace(phase) {
   if (process.env.LONG_STARTUP_TRACE !== '1' || process.env.HARNESS_MODE !== 'demo') return;
   try {
@@ -21,22 +20,91 @@ const locale = createLocale({
 });
 const t = locale.t;
 let window;
-let server;
-app.on('window-all-closed', () => app.quit());
+let host;
+let origin;
+let token;
+let hostStarted = false;
 let shutdownStarted = false;
 let shutdownFinished = false;
+let shutdownError;
+app.on('window-all-closed', () => app.quit());
+
+function hostRunning() {
+  return Boolean(host) && host.pid !== undefined && host.exitCode === null && host.signalCode === null;
+}
+
+function stopHost() {
+  if (!hostRunning()) return Promise.resolve();
+  return new Promise(resolveStop => {
+    host.once('exit', () => resolveStop());
+    try { host.send({ type: 'shutdown' }); }
+    catch { host.kill(); }
+  });
+}
+
 app.on('before-quit', event => {
-  if (!server || shutdownFinished) return;
+  if (shutdownFinished || !hostRunning()) return;
   event.preventDefault();
   if (shutdownStarted) return;
   shutdownStarted = true;
   trace('shutdown');
-  void server.shutdown().catch(error => dialog.showErrorBox(t('desktop.saveTitle'), `${t('desktop.saveMessage')}\n${String(error)}`)).finally(() => {
-    shutdownFinished = true;
-    trace('stopped');
-    app.quit();
-  });
+  void stopHost().then(() => {
+    if (shutdownError) dialog.showErrorBox(t('desktop.saveTitle'), `${t('desktop.saveMessage')}\n${shutdownError.message}`);
+  }).catch(error => dialog.showErrorBox(t('desktop.saveTitle'), `${t('desktop.saveMessage')}\n${String(error)}`))
+    .finally(() => {
+      shutdownFinished = true;
+      trace('stopped');
+      app.quit();
+    });
 });
+
+function startHost(workspace, webRoot) {
+  return new Promise((resolvePort, reject) => {
+    const hostEntry = fileURLToPath(new URL('./host.mjs', import.meta.url));
+    const child = fork(hostEntry, [], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      execArgv: [],
+      windowsHide: true,
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    });
+    host = child;
+    let settled = false;
+    child.on('message', message => {
+      if (!message || typeof message !== 'object') return;
+      if (message.type === 'ready' && !settled) {
+        if (!Number.isInteger(message.port) || message.port < 1 || message.port > 65535) {
+          settled = true;
+          reject(new Error('Invalid desktop host port'));
+          return;
+        }
+        settled = true;
+        hostStarted = true;
+        resolvePort(message.port);
+      } else if (message.type === 'startup-error' && !settled) {
+        settled = true;
+        reject(new Error(String(message.message ?? 'Desktop host failed to start')));
+      } else if (message.type === 'shutdown-error') {
+        shutdownError = new Error(String(message.message ?? 'Desktop host shutdown failed'));
+      }
+    });
+    child.once('error', error => { if (!settled) { settled = true; reject(error); } });
+    child.once('exit', (code, signal) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Long desktop host exited during startup (${code ?? signal ?? 'unknown'})`));
+      }
+      if (hostStarted && !shutdownStarted && !shutdownFinished) {
+        hostStarted = false;
+        dialog.showErrorBox(t('desktop.hostTitle'), `${t('desktop.hostMessage')}\n${code ?? signal ?? 'unknown'}`);
+        shutdownFinished = true;
+        app.quit();
+      }
+    });
+    try { child.send({ type: 'start', workspace, webRoot, token, locale: locale.getLocale() }); }
+    catch (error) { settled = true; reject(error); }
+  });
+}
+
 app.whenReady().then(async () => {
   trace('ready');
   const probe = process.env.LONG_STARTUP_TRACE === '1' && process.env.HARNESS_MODE === 'demo'
@@ -45,25 +113,15 @@ app.whenReady().then(async () => {
   await mkdir(workspace, { recursive: true });
   const webRoot = app.isPackaged ? join(process.resourcesPath, 'web') : resolve(fileURLToPath(new URL('../../..', import.meta.url)), 'web-dist');
   trace('directory');
-  server = withRequestLocale(locale.getLocale(), () => createChatServer({ workspace, webRoot }));
+  token = randomUUID();
+  const start = startHost(workspace, webRoot);
   trace('created');
-  await server.ready;
+  const port = await start;
+  trace('server');
+  trace('listening');
   clearTimeout(probe);
   if (shutdownStarted) return;
-  trace('server');
-  // Only this window may use the local agent, not another browser or local website.
-  const token = randomUUID();
-  const [handle] = server.listeners('request');
-  server.removeListener('request', handle);
-  server.on('request', (req, res) => {
-    if (req.headers['x-long-client'] !== token) { res.writeHead(403).end(); return; }
-    handle.call(server, req, res);
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  trace('listening');
-  if (shutdownStarted) return;
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  origin = `http://127.0.0.1:${port}`;
   window = new BrowserWindow({ width: 1200, height: 800, webPreferences: { preload: fileURLToPath(new URL('./locale-preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   trace('window');
   if(process.env.LONG_STARTUP_TRACE==='1' && process.env.HARNESS_MODE==='demo'){
