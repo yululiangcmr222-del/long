@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -23,6 +23,18 @@ let token;
 let themeMode = 'system';
 const isThemeMode = value => value === 'system' || value === 'light' || value === 'dark';
 const windowBackground = () => nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff';
+function externalLinkTarget(raw) {
+  try {
+    const url = new URL(raw);
+    return ['http:', 'https:', 'mailto:'].includes(url.protocol) ? url.toString() : null;
+  } catch { return null; }
+}
+function openExternalLink(raw) {
+  const target = externalLinkTarget(raw);
+  if (!target) return false;
+  void shell.openExternal(target).catch(error => console.error('Failed to open external link:', error));
+  return true;
+}
 nativeTheme.on('updated', () => {
   if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
 });
@@ -60,8 +72,16 @@ app.whenReady().then(async () => {
     }
     window.once('ready-to-show',()=>trace('ready-to-show'));
   }
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== origin) event.preventDefault(); });
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalLink(url);
+    return { action: 'deny' };
+  });
+  window.webContents.on('will-navigate', (event, url) => {
+    const next = new URL(url);
+    if (next.origin === origin) return;
+    event.preventDefault();
+    openExternalLink(url);
+  });
   const selectionPath = join(app.getPath('userData'), 'session.txt');
   ipcMain.on('long:selection', (event, value) => {
     let result = null;

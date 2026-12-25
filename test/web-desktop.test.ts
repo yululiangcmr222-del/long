@@ -17,6 +17,12 @@ test('desktop packages the active UI and resolves development web root',async()=
   assert.match(main,/nativeTheme/);
   assert.ok(main.includes("ipcMain.on('long:theme'"));
   assert.ok(main.includes('backgroundColor: windowBackground()'));
+  assert.match(main,/shell\.openExternal/);
+  assert.ok(main.includes('openExternalLink(url)'));
+  assert.ok(main.includes("['http:', 'https:', 'mailto:']"));
+  const markdown=await readFile('apps/web/src/components/assistant-ui/markdown-text.tsx','utf8');
+  assert.ok(markdown.includes('target: "_blank"'));
+  assert.ok(markdown.includes('noopener noreferrer'));
   const preload=await readFile('apps/desktop/locale-preload.cjs','utf8');
   assert.match(preload,/longTheme/);
   assert.match(preload,/long:theme/);
