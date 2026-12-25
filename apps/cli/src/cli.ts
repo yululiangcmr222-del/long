@@ -35,6 +35,7 @@ async function main() {
   if (values.session === '' || values.workspace === '' || (values.workspace && values.session)) throw new Error(usage);
   const port = Number(process.env['PORT'] ?? 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(t('invalidPort'));
+  let activePort = port;
   let base = `http://127.0.0.1:${port}/api/`;
   const initial = await readDaemonInfo();
   let token = initial?.port === port ? initial.token : undefined;
@@ -42,9 +43,20 @@ async function main() {
     ? await import('./cli-ui.ts') : undefined;
   const output = process.stderr;
   async function request(route: string, body?: unknown, method = 'POST', signal?: AbortSignal) {
-    const response = await fetch(base + route, { signal, redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(token ? { 'x-long-client': token } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
+    const send = () => fetch(base + route, { signal, redirect: 'error', headers: { 'x-long-locale': cliLanguage, ...(token ? { 'x-long-client': token } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : {
       method, body: JSON.stringify(body),
     }) });
+    let response = await send();
+    if (response.status === 403) {
+      await response.body?.cancel();
+      const latest = await readDaemonInfo();
+      if (latest && (latest.token !== token || latest.port !== activePort)) {
+        token = latest.token;
+        activePort = latest.port;
+        base = `http://127.0.0.1:${activePort}/api/`;
+        response = await send();
+      }
+    }
     if (!response.ok) throw apiError(await response.json(), `HTTP ${response.status}`);
     return response;
   }
@@ -57,7 +69,8 @@ async function main() {
         entry: fileURLToPath(new URL('../../server/src/main.ts', import.meta.url)),
         port,
       });
-      base = `http://127.0.0.1:${launched.port}/api/`;
+      activePort = launched.port;
+      base = `http://127.0.0.1:${activePort}/api/`;
       token = launched.token;
       info = await (await request('info')).json();
     }
