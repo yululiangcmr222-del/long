@@ -39,7 +39,7 @@ export function outputLimit(request: ChatRequest) {
   return typeof value === 'number' && value > 0 ? value : undefined;
 }
 
-function summaryRequest(request: ChatRequest, window: number, span: readonly Message[], previous?: string, prefix = false, focus?: string, maxSummaryTokens = 8192): ChatRequest {
+function summaryRequest(request: ChatRequest, window: number, span: readonly Message[], previous?: string, prefix = false, focus?: string, maxSummaryTokens?: number): ChatRequest {
   const task = prefix ? 'Summarize only the start of the ongoing task. Preserve the original request and exact resumption point.'
     : previous ? 'Update the prior summary, correcting superseded facts and retaining unresolved work.' : 'Summarize the conversation.';
   const build = (previewWindow?: number): Message[] => [
@@ -55,7 +55,14 @@ function summaryRequest(request: ChatRequest, window: number, span: readonly Mes
     available = remaining();
   }
   if (available < Math.min(1024, window / 4)) throw localizedError('server.summaryBudget');
-  const limit = Math.floor(Math.min(outputLimit(request) ?? maxSummaryTokens, maxSummaryTokens, window / 4, available));
+  // Context capacity is not the model's output capacity. With no explicit cap,
+  // omit the output parameter and let the provider apply its default.
+  const configured = Math.min(outputLimit(request) ?? Infinity, maxSummaryTokens ?? Infinity);
+  if (!Number.isFinite(configured)) {
+    return { model: request.model, messages, disableRetries: true,
+      ...(request.extra ? { extra: { ...request.extra } } : {}) };
+  }
+  const limit = Math.floor(Math.min(configured, available));
   const key = request.extra?.['max_completion_tokens'] !== undefined ? 'max_completion_tokens' : 'max_tokens';
   return { model: request.model, messages, disableRetries: true,
     ...(request.extra ? { extra: { ...request.extra, [key]: limit } } : { maxOutputTokens: limit }) };
@@ -111,6 +118,18 @@ export async function* summarize(provider: LLMProvider, request: ChatRequest, wi
     for (const [index, original] of jobs.entries()) {
       if (focus !== undefined) yield { type: 'context-status', status: 'start', phase: prefix.length && index === jobs.length - 1 ? 'prefix' : 'history' } as const;
       let job = original;
+      let concise = false;
+      // Retry from the original source with a tighter requirement; never feed a
+      // rejected summary back in, and never append the instruction twice.
+      const shorten = () => {
+        if (concise) return false;
+        const next = { ...original, messages: original.messages.map(m => m.role === 'system'
+          ? { ...m, content: `${m.content}\nUse at most half the usual length. Omit repetition and nonessential background. Output only the summary.` } : m) };
+        if (estimateContextBudget(next.messages, []).estimatedInputTokens + (outputLimit(next) ?? 0) > window) return false;
+        job = next;
+        concise = true;
+        return true;
+      };
       for (;;) {
         signal.throwIfAborted();
         try {
@@ -120,11 +139,7 @@ export async function* summarize(provider: LLMProvider, request: ChatRequest, wi
           if (index === jobs.length - 1) {
             const problem = validate([...parts, text].join('\n\n## Ongoing task prefix\n'));
             if (problem) {
-              if (retries >= 2 || job !== original) throw problem;
-              // Regenerate from the same source, never feed a rejected summary back in.
-              job = { ...original, messages: original.messages.map(m => m.role === 'system'
-                ? { ...m, content: `${m.content}\nUse at most half the usual length. Omit repetition and nonessential background.` } : m) };
-              if (estimateContextBudget(job.messages, []).estimatedInputTokens + (outputLimit(job) ?? 0) > window) throw problem;
+              if (retries >= 2 || !shorten()) throw problem;
               yield { type: 'context-status', status: 'start', retry: ++retries, delayMs: 0 } as const;
               continue;
             }
@@ -135,6 +150,9 @@ export async function* summarize(provider: LLMProvider, request: ChatRequest, wi
           signal.throwIfAborted();
           const transient = error instanceof ProviderError && (error.retryable || [429, 500, 502, 503, 504].includes(error.status ?? 0));
           if (retries >= 2 || (!transient && !(error instanceof IncompleteSummary))) throw error;
+          // Give incomplete replies a more concise target without changing
+          // the caller's reasoning configuration or feeding back partial text.
+          if (error instanceof IncompleteSummary) shorten();
           const delayMs = (error instanceof ProviderError ? error.retryAfterMs : undefined) ?? 2000 * 2 ** retries;
           if (delayMs >= 600_000) throw error;
           yield { type: 'context-status', status: 'start', retry: ++retries, delayMs } as const;
