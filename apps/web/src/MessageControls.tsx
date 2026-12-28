@@ -1,4 +1,4 @@
-import {memo,useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {memo,useEffect,useState,useSyncExternalStore} from 'react';
 import { ProviderIcon } from './providerIcons';
 import {getLocale,onLocaleChange,t} from '@long/shared/i18n';
 import type {Snapshot} from './api';
@@ -37,21 +37,6 @@ export const FileChanges=memo(function FileChanges({tools}:{tools:Array<{call?:T
     {open&&<><ul className="my-2 list-none p-0">{Array.from(files,([path,{name,to}])=><li className="py-1 font-mono [overflow-wrap:anywhere]" key={path}>{`${t(`feedback.${name}`)}  ${path}${to!==undefined?` → ${to}`:''}`}</li>)}</ul><small className="text-xs">{t('feedback.changes')}</small></>}
   </details>;
 });
-
-// Error details start expanded so the message is visible without an extra click; users can still fold them.
-export function RunError({message}:{message:string}){
-  const ref=useRef<HTMLDetailsElement>(null);
-  const shown=useRef(message);
-  useEffect(()=>{
-    if(shown.current===message)return;
-    shown.current=message;
-    if(ref.current)ref.current.open=true;
-  },[message]);
-  return <details className="run-error mt-1 max-w-full text-[13px] text-muted-foreground [overflow-wrap:anywhere]" ref={ref} open>
-    <summary className="cursor-pointer"><strong>{t('reader.runFailed')}</strong></summary>
-    <div className="run-error-detail my-1 max-h-64 max-w-[760px] overflow-auto whitespace-pre-wrap border-l-2 border-destructive/45 bg-destructive/5 p-2 text-destructive [overflow-wrap:anywhere]" role="alert">{message}</div>
-  </details>;
-}
 
 type Stats=NonNullable<Snapshot['runs']>[number];
 const endings=new Map([['length','feedback.length'],['max-steps','feedback.steps'],['content-filter','feedback.filter'],['aborted','feedback.aborted'],['error','feedback.error']]);

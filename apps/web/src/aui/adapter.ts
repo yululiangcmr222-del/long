@@ -74,7 +74,13 @@ function toolPart(item: LongToolItem, key: string): MutableParts[number] {
 }
 
 function withMeta(message: ThreadMessageLike, meta: LongMessageMeta): ThreadMessageLike {
-  return { ...message, metadata: { ...(message.metadata ?? {}), custom: meta } } as ThreadMessageLike;
+  return {
+    ...message,
+    ...(message.role === 'assistant' && meta.error
+      ? { status: { type: 'incomplete', reason: 'error', error: meta.error } }
+      : {}),
+    metadata: { ...(message.metadata ?? {}), custom: meta },
+  } as ThreadMessageLike;
 }
 
 /** Convert one persisted history page into assistant-ui messages. */

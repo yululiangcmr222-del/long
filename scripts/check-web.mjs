@@ -65,6 +65,10 @@ try {
   await offlineInput.press('Enter');
   const runError=page.locator('.messages .run-error');
   await runError.waitFor();
+  assert.equal(await runError.getAttribute('data-slot'),'error-state');
+  assert.equal(await runError.getAttribute('role'),'alert');
+  assert.equal(await runError.locator('svg').count(),1,'official error banner includes its alert icon');
+  assert.equal(await runError.locator('summary, button').count(),0,'no disclosure or unsupported retry action');
   assert.match(await runError.textContent(),/Provider rejected this request/);
   assert.equal(await page.locator('.composer-notice').count(),0,'saved run errors must not repeat above the composer');
   await page.reload();

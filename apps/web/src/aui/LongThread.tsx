@@ -11,6 +11,7 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from '@/components/assistant-ui/elements/reasoning';
+import { MessageError } from '@/components/assistant-ui/elements/error-state';
 import { ToolFallbackArgs, ToolFallbackResult, ToolFallbackError } from '@/components/assistant-ui/elements/tool-fallback.aui';
 import {
   ArrowRightIcon,
@@ -26,7 +27,7 @@ import {
   Trash2Icon,
   WrenchIcon,
 } from 'lucide-react';
-import { AssistantHead, CopyBody, FileChanges, RunError, RunUsage } from '../MessageControls';
+import { AssistantHead, CopyBody, FileChanges, RunUsage } from '../MessageControls';
 import { Photo } from '../Media';
 import { durationLabel } from '../tool-display';
 import { t } from '@long/shared/i18n';
@@ -379,7 +380,7 @@ function LongAssistantMessage({ meta }: { meta: LongMessageMeta }) {
           {meta.feedbacks?.map((feedback, i) => <div className="steering-note border-l-2 border-border pl-3 text-sm text-muted-foreground whitespace-pre-wrap" key={i} role="status">{feedback}</div>)}
           {meta.truncated && <p className="m-0 text-sm text-muted-foreground">{t('reader.partial')}</p>}
           {!!tools.length && <FileChanges tools={tools} />}
-          {meta.error && !tools.some((item) => item.result?.isError) && <RunError message={meta.error} />}
+          {!tools.some((item) => item.result?.isError) && <MessageError />}
         </div>
         <div className="message-footer flex min-h-7 flex-wrap items-center gap-1">
           <CopyBody text={meta.content ?? ''} revealed />

@@ -65,9 +65,26 @@ test('a failed run renders an assistant message even without visible parts', () 
   assert.equal(messages.length, 2);
   assert.equal(messages[1]!.role, 'assistant');
   assert.deepEqual(messages[1]!.content, []);
+  assert.deepEqual(messages[1]!.status, { type: 'incomplete', reason: 'error', error: 'provider failed' });
   const meta = messageMeta(messages[1]!) as LongMessageMeta;
   assert.equal(meta.error, 'provider failed');
   assert.equal(meta.run?.model, 'p/m');
+});
+
+test('live and persisted failures expose the same native error status without changing error text', () => {
+  const error = 'Provider rejected this request\n第三方详情';
+  const data = snapshot(
+    [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'partial answer' }],
+    { runs: [{ messageIndex: 1, error }] },
+  );
+  const expected = { type: 'incomplete', reason: 'error', error };
+  assert.deepEqual(pageToMessages(data)[1]!.status, expected);
+  for (const running of [true, false]) {
+    const live = liveToMessages({ prompt: 'hi', text: 'partial answer', error } as never, data, { running });
+    assert.deepEqual(live[1]!.status, expected);
+  }
+  const completed = liveToMessages({ prompt: 'hi', text: 'answer' } as never, data, { running: false });
+  assert.deepEqual(completed[1]!.status, { type: 'complete', reason: 'stop' });
 });
 
 test('runs attach their usage to the answer they produced', () => {
