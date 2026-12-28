@@ -6,7 +6,7 @@ const messages = {
   serializationFailed: ['工具已执行，但无法序列化结果。不要仅因输出不可用而重复操作。', 'Tool execution completed, but its result could not be serialized. Do not repeat the operation solely because its output is unavailable.'],
   outputOmitted: ['[已省略 {{count}} 个字符]', '[truncated: {{count}} characters omitted]'],
   shellGap: ['[已省略部分输出]', '[... output omitted ...]'],
-  queuedCount: ['待处理 · {{count}}', 'Queued · {{count}}'],
+  queuedCount: ['{{count}} 条待处理', '{{count}} queued'],
   invalidTimeout: ['timeoutMs 必须是 1 到 2147483647 之间的整数。', 'timeoutMs must be an integer between 1 and 2147483647.'],
   shell_outputCleanup: ['临时输出清理失败：{{reason}}', 'Temporary output cleanup failed: {{reason}}'],
   shell_outputStalled: ['输出写入没有进展，保存的内容可能不完整。', 'Output write made no progress; saved output may be incomplete.'],

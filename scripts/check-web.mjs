@@ -327,7 +327,7 @@ try {
     return {slot:queue.getAttribute('data-slot'),width:[q.width,c.width],center:[(q.left+q.right)/2,(c.left+c.right)/2],left:q.left,right:q.right,viewport:innerWidth,scroll:[queue.clientWidth,queue.scrollWidth]};
   });
   assert.ok(queueLayout,'steering queue and composer must exist');
-  assert.equal(queueLayout.slot,'card','steering queue must use the shared Card component');
+  assert.equal(queueLayout.slot,'message-queue','steering queue must use the official assistant-ui MessageQueue element');
   assert.ok(queueLayout.width[0]<=queueLayout.width[1]+1,'steering queue must not span the full window');
   assert.ok(Math.abs(queueLayout.center[0]-queueLayout.center[1])<=1,'steering queue must align with the composer column');
   assert.ok(queueLayout.left>=0&&queueLayout.right<=queueLayout.viewport,'steering queue must stay inside the viewport');

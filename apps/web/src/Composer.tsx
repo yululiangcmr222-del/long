@@ -7,11 +7,10 @@ import { useChannel, type Channel, type DraftFile } from './runs';
 import { Photo } from './Media';
 import { useFileMentions } from './useFileMentions';
 import { fileIcon } from './shared/file-icons.js';
-import { ArrowUp, Plus, TriangleAlertIcon, Undo2 } from 'lucide-react';
+import { ArrowUp, Plus, TriangleAlertIcon } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
-import { Badge } from './components/ui/badge';
-import { Card } from './components/ui/card';
+import { MessageQueue } from './components/assistant-ui/elements/message-queue';
 import { cn } from './lib/utils';
 
 let nextDraftFile = 0;
@@ -60,60 +59,66 @@ function Recovery({ channel, snapshot }: Props) {
   );
 }
 
-function SteeringQueue({ channel, runId, sessionId, submitting, focus }: { channel: Props['channel']; runId: string; sessionId: string; submitting: boolean; focus: () => void }) {
+function SteeringQueue({ channel, runId, sessionId, submitting, activePrompt, focus }: { channel: Props['channel']; runId: string; sessionId: string; submitting: boolean; activePrompt?: string; focus: () => void }) {
   const queue = useChannel(channel, channel.steeringQueue);
   const sending = useChannel(channel, () => channel.current()?.sendingContent);
+  const livePrompt = useChannel(channel, () => channel.current()?.prompt);
+  const [withdrawing, setWithdrawing] = useState<ReadonlySet<string>>(() => new Set());
+  const [revision, refresh] = useState(0);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const visible = queue.runId === runId ? [...queue.items] : [];
   if (sending) visible.push({ content: sending });
-  const [pending, setPending] = useState(false);
-  const [revision, refresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inflight = false;
+    const isHidden = () => document.visibilityState === 'hidden';
     async function poll() {
+      if (inflight || controller.signal.aborted || isHidden()) return;
+      inflight = true;
       try {
         const version = channel.queueVersion();
-        const result = await api<{ items: typeof visible }>(`/api/runs/steering?${new URLSearchParams({ sessionId, runId })}`, { signal: controller.signal });
+        const result = await api<{ items: { id?: string; content: string }[] }>(`/api/runs/steering?${new URLSearchParams({ sessionId, runId })}`, { signal: controller.signal });
         if (!controller.signal.aborted) channel.reconcileSteering(runId, result.items, version);
-      } catch { /* A failed read never implies withdrawal. */ }
-      if (!controller.signal.aborted) timer = setTimeout(poll, 800);
+      } catch { /* A failed read never implies withdrawal. */ } finally { inflight = false; }
+      if (!controller.signal.aborted && !isHidden()) timer = setTimeout(poll, 4000);
+    }
+    function schedule() {
+      clearTimeout(timer);
+      timer = undefined;
+      if (!isHidden()) void poll();
     }
     void poll();
-    return () => { controller.abort(); clearTimeout(timer); };
+    document.addEventListener('visibilitychange', schedule);
+    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', schedule); };
   }, [sessionId, runId, submitting, revision]);
   if (!visible.length) return null;
   return (
-    <Card className="steering-queue mx-auto mb-2 w-full max-w-[var(--max-width)] gap-1.5 border-border py-2.5 shadow-none" aria-live="polite">
-      <div className="steering-heading flex items-center gap-2 px-3.5 text-xs font-medium text-muted-foreground">
-        <span className="size-1.5 rounded-full bg-primary shadow-[0_0_0_3px_var(--accent-soft)]" aria-hidden="true" />
-        {t('feedback.queuedCount', { count: visible.length })}
-      </div>
-      <div className="flex flex-col gap-0.5 px-2">
-        {visible.map((item, index) => (
-          <div className="steering-item flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-sm leading-normal" key={item.id ?? index}>
-            <Badge variant="secondary" className="steering-badge max-[480px]:hidden">{t('chat.steer')}</Badge>
-            <span className="min-w-0 flex-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{item.content}</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-withdraw
-              disabled={pending || !item.id}
-              className="h-7 flex-none gap-1 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-foreground max-[480px]:h-8"
-              onClick={async () => {
-                setPending(true);
-                if (item.id && await channel.withdraw(runId, item.id, item.content)) focus();
-                setPending(false);
-                refresh(n => n + 1);
-              }}
-            >
-              <Undo2 width={15} height={15} strokeWidth={1.8} aria-hidden="true" />
-              {t('reader.withdraw')}
-            </Button>
-          </div>
-        ))}
-      </div>
-    </Card>
+    <MessageQueue
+      className="steering-queue mx-auto mb-2 w-full max-w-[var(--max-width)]"
+      running={livePrompt || activePrompt || t('chat.running')}
+      queued={visible.map((item, index) => ({
+        id: item.id ?? `sending:${index}`,
+        text: item.content,
+        ...(!item.id && { pending: true }),
+        ...(!!item.id && withdrawing.has(item.id) && { removing: true }),
+      }))}
+      onCancel={async id => {
+        if (id.startsWith('sending:')) return;
+        const item = visible.find(entry => entry.id === id);
+        if (!item?.id || withdrawing.has(item.id)) return;
+        setWithdrawing(previous => new Set(previous).add(item.id!));
+        try {
+          if (await channel.withdraw(runId, item.id, item.content)) focus();
+        } finally {
+          if (mounted.current) {
+            setWithdrawing(previous => { const next = new Set(previous); next.delete(item.id!); return next; });
+            refresh(n => n + 1);
+          }
+        }
+      }}
+    />
   );
 }
 
@@ -202,7 +207,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
   if (snapshot.session.archivedAt) return null;
   return (
     <div className="reader-footer composer relative w-full flex-none bg-background px-4 pb-3 pt-1 max-[900px]:px-3">
-      {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} focus={() => input.current?.focus()} />}
+      {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} activePrompt={snapshot.activeRun?.preview?.input?.content} focus={() => input.current?.focus()} />}
       {error && <p role="alert" className="mx-auto my-1 w-full max-w-[var(--max-width)] text-sm text-destructive">{error}</p>}
       {!!files.length && (
         <div className="image-previews mx-auto flex w-full max-w-[var(--max-width)] gap-3 overflow-x-auto p-2">
