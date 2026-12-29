@@ -5,6 +5,9 @@ import { prepareImage } from './image-upload';
 import { capabilities } from './capabilities';
 import { useChannel, type Channel, type DraftFile } from './runs';
 import { Photo } from './Media';
+import { parseSkillCommand } from '@long/shared';
+import { useSkillPicker } from './useSkillPicker';
+import { SkillButton, SkillLabel, SkillMenu } from './SkillPicker';
 import { useFileMentions } from './useFileMentions';
 import { fileIcon } from './shared/file-icons.js';
 import { ArrowUp, Plus, TriangleAlertIcon } from 'lucide-react';
@@ -123,7 +126,13 @@ function SteeringQueue({ channel, runId, sessionId, submitting, activePrompt, fo
 }
 
 export function Composer({ channel, snapshot, latest, options, before, submitHome, openSession }: Props & { latest: () => void; options: React.ReactNode; before?: React.ReactNode; submitHome?: () => void; openSession?: (id: string) => void }) {
-  const draft = useChannel(channel, () => channel.draft);
+  const message = useChannel(channel, () => channel.draft);
+  // Keep an unfinished command editable until the separator after the name.
+  const parsed = parseSkillCommand(message);
+  const command = parsed?.task || /\s$/.test(message) ? parsed : undefined;
+  const selectedSkill = command?.name;
+  const draft = command?.task ?? message;
+  const edit = (value: string) => channel.edit(selectedSkill ? `/skill:${selectedSkill} ${value}` : value);
   const picker = useRef<HTMLInputElement>(null);
   const images = useChannel(channel, () => channel.images);
   const files = useChannel(channel, () => channel.files);
@@ -132,7 +141,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
   const input = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const workspaceId = snapshot.workspace?.id;
-  const mentions = useFileMentions({ inputRef: input, workspaceId, setValue: value => channel.edit(value) });
+  const mentions = useFileMentions({ inputRef: input, workspaceId, setValue: edit });
   useEffect(() => { if (!workspaceId || snapshot.session.archivedAt) mentions.close(); }, [workspaceId, snapshot.session.archivedAt]);
   useEffect(() => {
     const active = panel.current?.querySelector<HTMLElement>('button.active');
@@ -187,14 +196,17 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
   const stopping = stoppingLocal || pendingStop || (!busy && snapshot.activeRun?.cancelling);
   const blocked = snapshot.workspaceUnavailable || snapshot.blockedRun || snapshot.startConflict;
   const blockedOwner = snapshot.startConflict?.blockedSessionId;
+  const skillWorkspace = active || blocked || loading || compacting || snapshot.session.archivedAt ? undefined : workspaceId;
+  const skills = useSkillPicker(skillWorkspace, draft, value => channel.edit(value), input);
   const can = capabilities({
     active: !!active, runId: active?.runId, stopping: !!stopping, steering: !!steering,
     text: !!draft.trim(), images: !!files.length || !!images.length, workspace: !!workspaceId, loading, blocked: !!blocked, recovery: !!snapshot.blockedRun,
   });
+  const pickingCommand = skills.open && skills.mode === 'inline';
   function submit() {
-    if (loading || (!draft.trim() && !images.length && !files.length)) return;
+    if (pickingCommand || loading || (!draft.trim() && !images.length && !files.length)) return;
     if (images.reduce((size, image) => size + image.length, 0) > 26_000_000) { channel.finishUpload(t('reader.imageTotal')); return; }
-    if (/^\/compact(?:\s|$)/.test(draft.trim())) { void channel.compact(draft, !!submitHome || !!blocked || !!active); return; }
+    if (!selectedSkill && /^\/compact(?:\s|$)/.test(draft.trim())) { void channel.compact(draft, !!submitHome || !!blocked || !!active); return; }
     if (active) {
       if (active.runId && can.steer) void channel.steer(active.runId);
       return;
@@ -202,12 +214,12 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
     if (!can.send) return;
     if (submitHome) { submitHome(); return; }
     latest();
-    void channel.send(draft);
+    void channel.send(message);
   }
   if (snapshot.session.archivedAt) return null;
   return (
     <div className="reader-footer composer relative w-full flex-none bg-background px-4 pb-3 pt-1 max-[900px]:px-3">
-      {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} activePrompt={snapshot.activeRun?.preview?.input?.content} focus={() => input.current?.focus()} />}
+      {active?.runId && <SteeringQueue key={active.runId} channel={channel} runId={active.runId} sessionId={snapshot.session.id} submitting={!!steering} activePrompt={snapshot.activeRun?.preview?.input?.displayContent ?? snapshot.activeRun?.preview?.input?.content} focus={() => input.current?.focus()} />}
       {error && <p role="alert" className="mx-auto my-1 w-full max-w-[var(--max-width)] text-sm text-destructive">{error}</p>}
       {!!files.length && (
         <div className="image-previews mx-auto flex w-full max-w-[var(--max-width)] gap-3 overflow-x-auto p-2">
@@ -240,6 +252,8 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
         className="composer-inner relative mx-auto flex w-full max-w-[var(--max-width)] flex-col rounded-[24px] border border-border bg-background p-2.5 shadow-[0_4px_16px_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-ring"
         onSubmit={e => { e.preventDefault(); submit(); }}
       >
+        <SkillMenu picker={skills} />
+        {selectedSkill && <div className="mb-1 px-1"><SkillLabel name={selectedSkill} remove={() => { channel.edit(draft); input.current?.focus(); }} /></div>}
         <div
           className="file-mentions absolute inset-x-0 bottom-full z-[120] mb-2 max-h-[min(40dvh,320px)] overflow-auto overscroll-contain rounded-2xl border border-border bg-popover p-2 text-sm shadow-lg"
           ref={panel}
@@ -263,16 +277,17 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
         <input ref={picker} hidden type="file" multiple disabled={!can.upload} onChange={e => { void attach(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
         <textarea
           ref={input}
+          {...(skills.mode === 'inline' ? skills.controls : {})}
           className="block max-h-[20vh] min-h-14 w-full resize-none bg-transparent px-1.5 pb-1 text-base leading-relaxed outline-none placeholder:text-muted-foreground/80 max-[480px]:min-h-[32px] [field-sizing:content]"
           onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
           onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); void attach(Array.from(e.dataTransfer.files)); } }}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void attach(Array.from(e.clipboardData.files)); } }}
           aria-label={t('reader.input')} placeholder={t('chat.input')} title={t('chat.keys')} rows={2} value={draft}
-          onChange={e => { channel.edit(e.target.value); mentions.lookup(e.target.value, e.target.selectionStart); }}
+          onChange={e => { edit(e.target.value); if (!selectedSkill) skills.onChange(e.target.value); mentions.lookup(e.target.value, e.target.selectionStart); }}
           onClick={e => mentions.lookup(e.currentTarget.value, e.currentTarget.selectionStart)}
-          onBlur={() => mentions.close()}
+          onBlur={() => { mentions.close(); if (skills.mode === 'inline') skills.close(); }}
           onKeyDown={e => {
-            if (mentions.handleKeyDown(e)) return;
+            if (skills.handleKeyDown(e) || mentions.handleKeyDown(e)) return;
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229 && !e.defaultPrevented) {
               e.preventDefault(); submit();
             }
@@ -283,10 +298,11 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
             <Button type="button" variant="ghost" size="icon" className="icon-button attachment-trigger size-8 rounded-lg p-0 text-muted-foreground hover:bg-muted hover:text-foreground" title={t('reader.attachImageHint')} aria-label={t('settings.attach')} disabled={!can.upload} onClick={() => picker.current?.click()}>
               <Plus width={18} height={18} strokeWidth={1.7} aria-hidden="true" />
             </Button>
+            {skillWorkspace && <SkillButton picker={skills} selected={!!selectedSkill} />}
             {before}
             {options}
           </div>
-          <div className="send-actions flex flex-none items-center gap-2">
+          <div className="send-actions flex flex-none items-center gap-2" onPointerDown={e => { if (pickingCommand) e.preventDefault(); }}>
             {active?.runId && (
               <Button id="send" className={cn('h-8 rounded-full bg-primary px-3 text-sm text-primary-foreground hover:bg-primary/80', !can.steer && 'hidden')} title={t('chat.steerHint')} aria-label={t('chat.steerHint')} data-steer disabled={!can.steer} type="submit">{t('chat.steer')}</Button>
             )}
@@ -294,7 +310,7 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
               ? <Button id="stop" type="button" className="size-8 rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90" title={t('chat.stop')} aria-label={t('chat.stop')} onClick={() => channel.cancelCompact()}><span className="size-2.5 rounded-[2px] bg-current" aria-hidden="true" /></Button>
               : active
                 ? <Button key="stop" id="stop" type="button" className="size-8 rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90" aria-label={t(stopping ? 'reader.stopping' : 'chat.stop')} title={t('chat.stop')} disabled={!can.stop} onClick={() => active.runId && void channel.stop(active.runId)}><span className="size-2.5 rounded-[2px] bg-current" aria-hidden="true" /></Button>
-                : <Button key="send" id="send" type="submit" title={t('chat.sendHint')} className="size-8 rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" disabled={!can.send}><span className="visually-hidden">{t('reader.send')}</span><ArrowUp width={16} height={16} strokeWidth={2} aria-hidden="true" /></Button>}
+                : <Button key="send" id="send" type="submit" title={t('chat.sendHint')} className="size-8 rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" disabled={pickingCommand || !can.send}><span className="visually-hidden">{t('reader.send')}</span><ArrowUp width={16} height={16} strokeWidth={2} aria-hidden="true" /></Button>}
           </div>
         </div>
       </form>

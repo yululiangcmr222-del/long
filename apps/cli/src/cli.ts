@@ -10,6 +10,7 @@ import type { ChatServerInfo } from '@long/host';
 import { apiError, errorMessage, resolveErrorOptions } from '@long/shared/error-locale';
 import { shellCardContent, codeCardContent } from '@long/shared/shell-card';
 import { cliText as t, cliLanguage, cliTranslate } from './cli-locale.ts';
+import { isSkillCommand, promptTitleText } from '@long/shared';
 import { requestCompact } from '@long/shared/compact-request';
 import { compactionRows } from '@long/shared/session-overview';
 import { cliBanner } from './cli-banner.ts';
@@ -18,10 +19,11 @@ const menu = [
   { value: '/status', label: t('status') },
   { value: '/sessions', label: t('sessions') }, { value: '/model', label: t('model') },
   { value: '/history', label: t('history') }, { value: '/new', label: t('new') },
+  { value: '/skill', label: cliTranslate('chat.pickSkill') },
   { value: '/compact', label: cliTranslate('activity.compact') },
   { value: '/exit', label: t('exit') },
 ];
-const commands = '/help · /status · /new · /sessions · /resume ID · /model [ID] · /history · /compact [instructions] · /exit';
+const commands = '/help · /status · /new · /sessions · /resume ID · /model [ID] · /history · /skills · /skill:NAME TASK · /compact [instructions] · /exit';
 const usage = t('usage', { command: 'npm run cli -- [--workspace PATH | --session ID] ["prompt"]' });
 const safe = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
 const report = (error: unknown) => console.error(safe(errorMessage(error, cliTranslate)));
@@ -47,17 +49,19 @@ async function main() {
       method, body: JSON.stringify(body),
     }) });
     let response = await send();
-    if (response.status === 403) {
-      await response.body?.cancel();
+    // Only the daemon's empty authentication rejection warrants a retry. Never
+    // resend a denied chat request to another daemon on an application error.
+    if (response.status === 403 && !response.headers.get('content-type')?.includes('application/json')) {
       const latest = await readDaemonInfo();
       if (latest && (latest.token !== token || latest.port !== activePort)) {
+        await response.body?.cancel();
         token = latest.token;
         activePort = latest.port;
         base = `http://127.0.0.1:${activePort}/api/`;
         response = await send();
       }
     }
-    if (!response.ok) throw apiError(await response.json(), `HTTP ${response.status}`);
+    if (!response.ok) throw apiError(await response.json().catch(() => ({})), `HTTP ${response.status}`);
     return response;
   }
   try {
@@ -116,7 +120,7 @@ async function main() {
           return;
         }
         if (!sessionId) {
-          const { session } = await (await request('sessions', { workspaceId: workspace.id, title: message.slice(0, 60), model })).json();
+          const { session } = await (await request('sessions', { workspaceId: workspace.id, title: promptTitleText(message).slice(0, 60), model })).json();
           sessionId = session.id;
           if (!ui) console.error(safe(t('sessionId', { id: sessionId })));
         }
@@ -160,7 +164,26 @@ async function main() {
         if (ui) ui.log.info(t('elapsed', { seconds: ((Date.now() - started) / 1000).toFixed(1) }), { output });
       } finally { ui?.finish(); process.off('SIGINT', cancel); runId = undefined; compactController = undefined; }
     }
-    if (positionals.length) { await turn(positionals.join(' ')); return; }
+    async function skills(line: string) {
+      const result: { restrictedMode: boolean; skills: { name: string; description: string }[] } =
+        await (await request(`skills?scope=available&workspaceId=${encodeURIComponent(workspace.id)}`)).json();
+      if (!result.skills.length) { console.error(cliTranslate(result.restrictedMode ? 'server.skillRestricted' : 'chat.noSkills')); return; }
+      if (line === '/skills' || !ui) {
+        for (const item of result.skills) console.error(safe(`${item.name} — ${item.description}`));
+        return;
+      }
+      const name = await ui.select<string>({ message: cliTranslate('chat.pickSkill'), output,
+        options: result.skills.map(item => ({ value: item.name, label: item.name, hint: safe(item.description) })) });
+      if (ui.isCancel(name)) return;
+      const task = await ui.text({ message: name, placeholder: t('placeholder'), output });
+      if (!ui.isCancel(task) && task.trim()) await turn(`/skill:${name} ${task.trim()}`);
+    }
+    if (positionals.length) {
+      const line = positionals.join(' ');
+      if (line === '/skills' || line === '/skill') await skills(line);
+      else await turn(line);
+      return;
+    }
     const status = () => safe(t('summary', { path: workspace.path, model, mode: info.mode, tools: info.tools.join(', ') }));
     if (ui) { console.error(cliBanner(!process.env['NO_COLOR'] && output.hasColors())); ui.note(status(), t('workspace'), { output }); }
     else console.error(status(), '\n' + commands);
@@ -185,7 +208,8 @@ async function main() {
             line = command;
           }
           if (line === '/exit') break;
-          if (line === '/status') console.error(status());
+          if (line === '/skill' || line === '/skills') await skills(line);
+          else if (line === '/status') console.error(status());
           else if (line === '/help') console.error(commands);
           else if (line === '/new') { sessionId = undefined; model = info.model; console.error(t('newChat')); }
           else if (line === '/history') {
@@ -195,7 +219,7 @@ async function main() {
             if (rows.length) console.error(cliTranslate('overview.compactions'));
             for (const [label, value] of rows) console.error(safe(`${label} › ${value}`));
             if (!messages.length) console.error(t('empty'));
-            for (const m of messages) if (['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content) console.error(safe(`${m.role} › ${m.content}`));
+            for (const m of messages) if (['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content) console.error(safe(`${m.role} › ${m.displayContent ?? m.content}`));
           } else if (line === '/model' || line.startsWith('/model ')) {
             const { models }: { models: string[] } = await (await request('models')).json();
             let next = line.slice(6).trim();
@@ -220,7 +244,7 @@ async function main() {
               if (!ui.isCancel(selected)) await resume(selected);
             } else for (const s of sessions) console.error(safe(`${s.id}  ${s.title}`));
           } else if (line.startsWith('/resume ')) await resume(line.slice(8).trim());
-          else if (line.startsWith('/')) console.error(commands);
+          else if (line.startsWith('/') && !isSkillCommand(line)) console.error(commands);
           else if (line) await turn(line);
         } catch (error) { report(error); }
     }
