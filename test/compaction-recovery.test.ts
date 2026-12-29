@@ -30,6 +30,16 @@ test('disabled automatic compaction still allows explicit summaries with an inde
   assert.equal(provider.requests[1]?.maxOutputTokens, 512);
 });
 
+test('manual compaction still fits at the original 1024-token summary boundary', async () => {
+  const provider = new MockProvider([textTurn('summary')]);
+  const records: string[] = [];
+  await run(compactingProvider(provider, { contextWindow: 8192, manual: { instructions: '' },
+    commit: async record => { records.push(record.summary); } }), [
+    { role: 'user', content: 'a'.repeat(18516) }, { role: 'user', content: 'next' },
+  ]);
+  assert.deepEqual(records, ['summary']);
+});
+
 test('temporary budget notices never become the first kept message', async () => {
   const messages: Message[] = [
     { role: 'user', content: 'archive '.repeat(150) }, { role: 'user', content: 'keep' },

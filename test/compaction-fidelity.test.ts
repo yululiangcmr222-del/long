@@ -28,6 +28,8 @@ test('ten offline compactions reload from disk without replaying archived tasks 
     let calls = 0;
     const provider: LLMProvider = { name: 'fixture', async *stream(request) {
       calls++;
+      assert.equal(request.messages[0]!.role, 'system');
+      assert.equal(request.messages[0]!.content.includes('prior summary'), round > 1);
       const input = request.messages.at(-1)!.content;
       assert.match(input, /keep API stable/);
       assert.ok(input.includes(`raw-log-${round}:`));
