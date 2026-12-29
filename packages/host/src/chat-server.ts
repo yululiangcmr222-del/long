@@ -23,6 +23,7 @@ import { connectMcp, connectAcpMcp } from './mcp.ts';
 import { SkillManager, searchSkills } from './skill-manager.ts';
 import { ATTACHMENT_ID, MAX_MESSAGE_ATTACHMENTS, expireAttachmentDrafts, readAttachmentText, saveUploadMetadata, sessionAttachment, type SessionAttachment } from './file-upload.ts';
 import { generateSessionTitle } from './session-title.ts';
+import { startSseHeartbeat } from './sse-heartbeat.ts';
 import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, compactionOverview, contextLimits, limitTrailingTools, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
@@ -1682,6 +1683,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       'x-accel-buffering': 'no',
     });
     response.flushHeaders();
+    startSseHeartbeat(response);
     writeEvent(response, { type: 'run-start', runId: handle.runId });
     const unsubscribe = handle.subscribe((event) => {
       if (!response.writableEnded && !response.destroyed) {

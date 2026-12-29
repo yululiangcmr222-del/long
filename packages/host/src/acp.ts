@@ -151,6 +151,15 @@ export async function runAcp() {
     const turn: Turn = { sessionId, cancelled: false };
     turns.set(sessionId, turn);
     const update = (value: object) => send({ method: 'session/update', params: { sessionId, update: value } });
+    const startedAt = Date.now();
+    let lastReceivedAt = startedAt;
+    let compactionId: string | undefined;
+    let compactions = 0;
+    const finishCompaction = (status: 'completed' | 'failed') => {
+      if (!compactionId) return;
+      update({ sessionUpdate: 'tool_call_update', toolCallId: compactionId, status });
+      compactionId = undefined;
+    };
     try {
       const { body } = await post('chat', { sessionId, cancelOnDisconnect: true, message, mcpServers: sessionMcp.get(sessionId) ?? [] });
       const announced = new Set<string>();
@@ -158,10 +167,20 @@ export async function runAcp() {
       const lines = createInterface({ input: Readable.fromWeb(body as ReadableStream<Uint8Array>), crlfDelay: Infinity });
       let stopReason: string | undefined, error: string | undefined;
       for await (const line of lines) {
+        lastReceivedAt = Date.now();
         if (!line.startsWith('data: ')) continue;
         const e = JSON.parse(line.slice(6));
         switch (e.type) {
           case 'run-start': turn.runId = e.runId; if (turn.cancelled) await cancel(turn); break;
+          case 'context-status':
+            if (e.status === 'start') {
+              const existing = compactionId;
+              compactionId ??= `long-compaction:${turn.runId ?? sessionId}:${++compactions}`;
+              update({ sessionUpdate: existing ? 'tool_call_update' : 'tool_call', toolCallId: compactionId,
+                title: t(e.phase === 'prefix' ? 'activity.compactPrefix' : 'activity.compactHistory'),
+                kind: 'think', status: 'in_progress' });
+            } else if (e.status === 'complete') finishCompaction('completed');
+            break;
           case 'text-delta': update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: e.text } }); break;
           case 'tool-call':
             announced.add(e.call.id);
@@ -190,7 +209,18 @@ export async function runAcp() {
       }
       if (error || !stopReason) throw new Error(error ?? 'Run stream ended without completion');
       return { stopReason };
-    } finally { turns.delete(sessionId); }
+    } catch (error) {
+      // stderr only: preserve the bounded transport cause without leaking request bodies or headers.
+      const cause = error instanceof Error ? error.cause as { code?: unknown } | undefined : undefined;
+      if (cause && typeof cause.code === 'string') console.error('[acp] stream failure', JSON.stringify({
+        code: cause.code.slice(0, 80), sessionId: sessionId.slice(0, 100), runId: turn.runId?.slice(0, 100),
+        elapsedMs: Date.now() - startedAt, idleMs: Date.now() - lastReceivedAt, cancelled: turn.cancelled,
+      }));
+      throw error;
+    } finally {
+      finishCompaction('failed');
+      turns.delete(sessionId);
+    }
   }
   async function handle(line: string) {
     let req;

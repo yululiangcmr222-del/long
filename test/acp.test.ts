@@ -267,6 +267,60 @@ test('tool results update known calls and introduce skipped calls in their termi
   assert.equal((await next()).result.stopReason,'end_turn');
 });
 
+for (const failed of [false, true]) test(`ACP compaction progress closes on ${failed ? 'failure' : 'completion'} and ignores heartbeats`, {timeout:15000}, async t => {
+  const events = [{type:'context-status',status:'start'}, {type:'context-status',status:'start',retry:1},
+    ...(failed ? [{type:'error',detail:'summary failed'}] : [{type:'context-status',status:'complete'}]),
+    {type:'done',result:{}}];
+  const {send,next,prompt} = await fixture(t,res=>res.end(': keepalive\n\n'+events.map(e=>`data: ${JSON.stringify(e)}\n\n`).join('')));
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]}); prompt(3,(await next()).result.sessionId);
+  const start = (await next()).params.update;
+  assert.equal(start.sessionUpdate,'tool_call');
+  assert.equal(start.kind,'think');
+  assert.equal(start.title,'Summarizing history…');
+  const retry = (await next()).params.update;
+  assert.equal(retry.toolCallId,start.toolCallId);
+  assert.equal(retry.sessionUpdate,'tool_call_update');
+  const end = (await next()).params.update;
+  assert.equal(end.toolCallId,start.toolCallId);
+  assert.equal(end.status,failed ? 'failed' : 'completed');
+  const result = await next();
+  if (failed) assert.match(result.error.message,/summary failed/);
+  else assert.equal(result.result.stopReason,'end_turn');
+});
+
+test('ACP isolates concurrent compactions, cancellation and successive compaction IDs', {timeout:15000}, async t => {
+  const {send,next,prompt,streams} = await fixture(t);
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const first = (await next()).result.sessionId;
+  send(3,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const second = (await next()).result.sessionId;
+  prompt(4,first); await next();
+  prompt(5,second); await next();
+  const emit = (id: string, event: object) => streams.get(id)!.write(`data: ${JSON.stringify(event)}\n\n`);
+  emit(first,{type:'context-status',status:'start'});
+  const a = (await next()).params;
+  emit(second,{type:'context-status',status:'start'});
+  const b = (await next()).params;
+  assert.equal(a.sessionId,first); assert.equal(b.sessionId,second);
+  assert.notEqual(a.update.toolCallId,b.update.toolCallId);
+  send(undefined,'session/cancel',{sessionId:first});
+  const cancelled = (await next()).params;
+  assert.equal(cancelled.sessionId,first);
+  assert.equal(cancelled.update.toolCallId,a.update.toolCallId);
+  assert.equal(cancelled.update.status,'failed');
+  assert.equal((await next()).result.stopReason,'cancelled');
+  assert.equal(streams.get(second)!.writableEnded,false);
+  emit(second,{type:'context-status',status:'complete'});
+  assert.equal((await next()).params.update.status,'completed');
+  emit(second,{type:'context-status',status:'start'});
+  const again = (await next()).params.update;
+  assert.notEqual(again.toolCallId,b.update.toolCallId);
+  emit(second,{type:'context-status',status:'complete'});
+  assert.equal((await next()).params.update.toolCallId,again.toolCallId);
+  streams.get(second)!.end('data: {"type":"done","result":{}}\n\n');
+  assert.equal((await next()).result.stopReason,'end_turn');
+});
+
 test('late persistence error overrides done', {timeout: 15000}, async t => {
   const {send,next,prompt} = await fixture(t, res => res.end('data: {"type":"done","result":{}}\n\ndata: {"type":"error","detail":"save failed"}\n\n'));
   send(2,'session/new',{cwd:resolve('.'),mcpServers:[]}); const session = (await next()).result.sessionId;
