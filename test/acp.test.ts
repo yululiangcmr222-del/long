@@ -11,25 +11,25 @@ import { MockProvider, textTurn } from '@long/ai';
 import { createChatServer } from '../packages/host/src/chat-server.ts';
 import test, { type TestContext } from 'node:test';
 
-async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, cancelStatus = 200) {
+async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, cancelStatus = 200, model = 'm-default') {
   let count = 0;
   const roots: string[] = [];
   const sessionRoots = new Map<string, string>();
   const sessionModels = new Map<string, string>();
   const streams = new Map<string, ServerResponse>();
   const chatBodies: Record<string, any>[] = [];
-  const models = ['m-default', 'm-other'];
+  const models = model ? ['m-default', 'm-other'] : [];
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || '{}');
     switch (req.url) {
-      case '/api/info': res.end(JSON.stringify({ model: 'm-default', models })); break;
+      case '/api/info': res.end(JSON.stringify({ model, models })); break;
       case '/api/workspaces': roots.push(body.path); res.end(JSON.stringify({workspace:{id:body.path}})); break;
       case '/api/sessions': {
         const id = `s${++count}`;
         sessionRoots.set(id, body.workspaceId);
-        sessionModels.set(id, 'm-default');
-        res.end(JSON.stringify({session:{id}}));
+        sessionModels.set(id, model);
+        res.end(JSON.stringify({session:{id,model}}));
         break;
       }
       case '/api/chat': {
@@ -71,8 +71,14 @@ async function fixture(t: TestContext, onChat?: (res: ServerResponse) => void, c
   return { ...await client(t, address.port), roots, streams, port: address.port, sessionModels, chatBodies };
 }
 
+const availableModels = [{modelId:'m-default',name:'m-default'},{modelId:'m-other',name:'m-other'}];
+const modelConfigOptions = (currentValue: string) => [{
+  id: 'model', name: 'Model', category: 'model', type: 'select', currentValue,
+  options: [{value:'m-default',name:'m-default'},{value:'m-other',name:'m-other'}],
+}];
+
 async function client(t: TestContext, port: number) {
-  const proc = spawn(process.execPath,['apps/cli/src/cli.ts','acp'],{env:{...process.env,PORT:String(port)}});
+  const proc = spawn(process.execPath,['apps/cli/src/cli.ts','acp'],{env:{...process.env,PORT:String(port),LONG_LOCALE:'en'}});
   t.after(()=>{proc.kill();});
   const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value!);
@@ -95,9 +101,15 @@ test('invalid request IDs are rejected before creating a session', {timeout: 150
   }
   assert.deepEqual(roots, []);
   request('valid');
-  assert.deepEqual(await next(), {jsonrpc:'2.0',id:'valid',result:{sessionId:'s1',models:{
-    availableModels:[{modelId:'m-default',name:'m-default'},{modelId:'m-other',name:'m-other'}], currentModelId:'m-default',
-  }}});
+  assert.deepEqual(await next(), {jsonrpc:'2.0',id:'valid',result:{
+    sessionId:'s1', models:{availableModels, currentModelId:'m-default'}, configOptions:modelConfigOptions('m-default'),
+  }});
+});
+
+test('ACP does not advertise a model selector when no model is configured', { timeout: 15000 }, async t => {
+  const {send,next} = await fixture(t, undefined, 200, '');
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  assert.deepEqual((await next()).result, {sessionId:'s1',configOptions:[]});
 });
 
 test('ACP exposes Long models and applies session/set_model through the session store', { timeout: 15000 }, async t => {
@@ -111,19 +123,36 @@ test('ACP exposes Long models and applies session/set_model through the session 
   assert.equal((await next()).error.code,-32602);
 });
 
+test('ACP validates model config updates and does not change the model on failure', { timeout: 15000 }, async t => {
+  const {send,next,sessionModels} = await fixture(t);
+  send(2,'session/new',{cwd:resolve('.'),mcpServers:[]});
+  const sessionId = (await next()).result.sessionId;
+  const method = 'session/set_config_option';
+  for (const params of [{configId:'missing',value:'m-other'}, {configId:'model',value:false}, {configId:'model',value:'m-missing'}]) {
+    send(3,method,{sessionId,...params});
+    assert.equal((await next()).error.code,-32602);
+    assert.equal(sessionModels.get(sessionId),'m-default');
+  }
+  send(4,method,{sessionId,configId:'model',value:'m-other'});
+  assert.deepEqual(await next(), {jsonrpc:'2.0',id:4,result:{configOptions:modelConfigOptions('m-other')}});
+  assert.equal(sessionModels.get(sessionId),'m-other');
+});
+
 test('ACP advertises resumable sessions and reconnects an existing Long chat after process restart', { timeout: 15000 }, async t => {
   const first = await fixture(t);
   assert.deepEqual(first.capabilities.sessionCapabilities, { resume: {} });
   first.send(2,'session/new',{cwd:resolve('.'),mcpServers:[]});
   const sessionId = (await first.next()).result.sessionId;
+  first.send(3,'session/set_config_option',{sessionId,configId:'model',value:'m-other'});
+  assert.equal((await first.next()).result.configOptions[0].currentValue,'m-other');
   first.proc.stdin.end();
   await once(first.proc,'exit');
 
   const second = await client(t, first.port);
   second.send(2,'session/resume',{sessionId,cwd:resolve('.'),mcpServers:[]});
-  assert.deepEqual(await second.next(), {jsonrpc:'2.0',id:2,result:{models:{
-    availableModels:[{modelId:'m-default',name:'m-default'},{modelId:'m-other',name:'m-other'}], currentModelId:'m-default',
-  }}});
+  assert.deepEqual(await second.next(), {jsonrpc:'2.0',id:2,result:{
+    models:{availableModels, currentModelId:'m-other'}, configOptions:modelConfigOptions('m-other'),
+  }});
   second.prompt(3,sessionId);
   assert.equal((await second.next()).params.update.sessionUpdate,'agent_message_chunk');
   first.streams.get(sessionId)!.end('data: {"type":"done","result":{}}\n\n');

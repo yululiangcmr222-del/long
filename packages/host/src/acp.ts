@@ -4,11 +4,14 @@ import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
 import { readDaemonInfo } from './daemon.ts';
+import { serverText, withRequestLocale } from './server-locale.ts';
 
 interface Turn { sessionId: string; runId?: string; cancelled: boolean }
 const rpcError = (code: number, message: string) => Object.assign(new Error(message), { code });
 
 export async function runAcp() {
+  const locale = /^en(?:$|[-_.])/i.test(process.env['LONG_LOCALE'] ?? process.env['LC_ALL'] ?? process.env['LANG'] ?? '') ? 'en' : 'zh-CN';
+  const t = (key: string) => withRequestLocale(locale, () => serverText(key));
   const port = Number(process.env['PORT'] ?? 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
   const authHeaders = async (): Promise<Record<string, string>> => {
@@ -40,9 +43,18 @@ export async function runAcp() {
     if (!response.ok) throw new Error(`Cannot load Long model catalog: HTTP ${response.status}`);
     const info = await response.json() as { model?: unknown; models?: unknown };
     const ids = Array.isArray(info.models) ? info.models.filter((value): value is string => typeof value === 'string' && value !== '') : [];
-    const currentModelId = typeof selected === 'string' && selected ? selected : typeof info.model === 'string' ? info.model : undefined;
+    const currentModelId = typeof selected === 'string' && selected ? selected : typeof info.model === 'string' && info.model ? info.model : undefined;
     if (currentModelId && !ids.includes(currentModelId)) ids.unshift(currentModelId);
-    return { availableModels: ids.map(modelId => ({ modelId, name: modelId })), ...(currentModelId ? { currentModelId } : {}) };
+    return { availableModels: ids.map(modelId => ({ modelId, name: modelId })), currentModelId };
+  };
+  const modelConfigOptions = ({ availableModels, currentModelId }: Awaited<ReturnType<typeof modelsFor>>) => currentModelId ? [{
+    id: 'model', name: t('server.acpModel'), category: 'model', type: 'select', currentValue: currentModelId,
+    options: availableModels.map(({ modelId, name }) => ({ value: modelId, name })),
+  }] : [];
+  const modelSetup = async (selected?: unknown) => {
+    const models = await modelsFor(selected);
+    // Legacy ACP model state requires a currentModelId; omit it when no model is configured.
+    return { ...(models.currentModelId ? { models } : {}), configOptions: modelConfigOptions(models) };
   };
   const samePath = async (left: string, right: string) => {
     const canonical = async (value: string) => {
@@ -70,7 +82,7 @@ export async function runAcp() {
     }
     sessions.add(sessionId);
     sessionMcp.set(sessionId, suppliedMcp);
-    return { models: await modelsFor(snapshot.session?.model) };
+    return await modelSetup(snapshot.session?.model);
   };
   const selectModel = async (sessionId: string, modelId: unknown) => {
     if (typeof modelId !== 'string' || !modelId.trim()) throw rpcError(-32602, 'Expected a model id');
@@ -109,13 +121,23 @@ export async function runAcp() {
       const { session } = await (await post('sessions', { workspaceId: workspace.id, title: 'ACP' })).json();
       sessions.add(session.id);
       sessionMcp.set(session.id, suppliedMcp);
-      return { sessionId: session.id, models: await modelsFor() };
+      return { sessionId: session.id, ...await modelSetup(session.model) };
     }
     if (method === 'session/resume') return await restore(params);
-    if (method !== 'session/cancel' && method !== 'session/prompt' && method !== 'session/set_model') throw rpcError(-32601, 'Unknown method');
+    if (method !== 'session/cancel' && method !== 'session/prompt' && method !== 'session/set_model' && method !== 'session/set_config_option') throw rpcError(-32601, 'Unknown method');
     const sessionId = params['sessionId'];
     if (typeof sessionId !== 'string' || !sessions.has(sessionId)) throw rpcError(-32602, 'Unknown session');
     if (method === 'session/set_model') return await selectModel(sessionId, params['modelId']);
+    if (method === 'session/set_config_option') {
+      if (params['configId'] !== 'model') throw rpcError(-32602, t('server.acpUnknownConfig'));
+      const value = params['value'];
+      if (typeof value !== 'string' || !value.trim() || params['type'] === 'boolean') throw rpcError(-32602, t('server.acpExpectedModel'));
+      const modelId = value.trim();
+      // Fetch the catalog before writing, so a failed catalog lookup cannot report a successful write as failed.
+      const models = await modelsFor(modelId);
+      await selectModel(sessionId, modelId);
+      return { configOptions: modelConfigOptions(models) };
+    }
     const active = turns.get(sessionId);
     if (method === 'session/cancel') { if (active) await cancel(active); return {}; }
     if (active) throw rpcError(-32600, 'Session is busy');
