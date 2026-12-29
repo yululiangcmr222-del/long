@@ -503,6 +503,12 @@ describe('SessionStore', () => {
 });
 
 describe('deriveTitle', () => {
+  test('uses the visible task instead of expanded skill instructions', () => {
+    const title = (displayContent: string) => deriveTitle([{ role: 'user', content: '<skill>private</skill>', displayContent }]);
+    assert.equal(title('/skill:sample check\nlogs'), 'check logs');
+    assert.equal(title('/skill sample 查询日志'), '查询日志');
+    assert.equal(title('/skill:sample'), '/skill:sample');
+  });
   test('uses the first user message and truncates long ones', () => {
     assert.equal(deriveTitle([]), '新对话');
     assert.equal(deriveTitle([{ role: 'assistant', content: 'x', toolCalls: [] }]), '新对话');

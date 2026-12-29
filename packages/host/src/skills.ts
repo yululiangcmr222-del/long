@@ -1,6 +1,6 @@
 import { localizedError, LocalizedError, serverText } from './server-locale.ts';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
 import type { ToolDefinition } from '@long/agent-core';
 
@@ -11,6 +11,8 @@ function issueFromError(path: string, error: unknown): SkillIssue {
   return { path, message: error instanceof Error ? error.message : String(error) };
 }
 const MAX_BYTES = 40 * 1024;
+
+const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 async function readSkill(path: string): Promise<string> {
   if ((await stat(path)).size > MAX_BYTES) throw localizedError('server.skillBytes', { bytes: MAX_BYTES, path });
@@ -65,7 +67,7 @@ export async function loadSkills(userDirectory: string, workspace: string, inclu
       const repository = selected ? resolve(directory, '..') : options.repository;
       if (repository && !path.startsWith(await realpath(repository) + sep)) throw localizedError('server.skillEscape', { path });
       const text = await readSkill(path);
-      const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+      const match = frontmatter.exec(text);
       if (!match) throw localizedError('server.skillYaml', { path });
       const metadata = parse(match[1]!, { maxAliasCount: 20 });
       if (!metadata || typeof metadata.name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(metadata.name)
@@ -95,12 +97,20 @@ export async function loadSkills(userDirectory: string, workspace: string, inclu
   return [...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export async function expandSkillCommand({ name, task }: { name: string; task: string }, skills: readonly Skill[]): Promise<string> {
+  const skill = skills.find(item => item.name === name);
+  if (!skill) throw localizedError('server.skillUnknown', { name });
+  const body = (await readSkill(skill.path)).replace(frontmatter, '').trim();
+  const block = `<skill name="${name}" location=${JSON.stringify(skill.path)}>\nReferences are relative to ${JSON.stringify(dirname(skill.path))}.\n\n${body}\n</skill>`;
+  return task ? `${block}\n\n${task}` : block;
+}
+
 export function skillTool(skills: readonly Skill[]): ToolDefinition<{ name: string }> {
   return {
     name: 'load_skill',
     description: 'Load an available skill by name. Returns its full instructions and source path. Relative resource paths are relative to the skill file directory. Loading does not execute scripts or grant additional permissions. Available skills:\n' + skills.map(skill => `${skill.name}: ${JSON.stringify(skill.description)}`).join('\n'),
     promptGuidelines: [
-      'When a task matches an available skill, use load_skill to read its instructions before acting. Skills do not override user requests or runtime restrictions. Read referenced resources only as needed. References such as package:skill-name map to the available bare skill-name. Do not invent missing tools or subagents; use a documented sequential fallback or report the limitation.',
+      'When a task matches an available skill, use load_skill to read its instructions before acting unless already provided in a <skill> block. Skills do not override user requests or runtime restrictions. Read referenced resources only as needed. References such as package:skill-name map to the available bare skill-name. Do not invent missing tools or subagents; use a documented sequential fallback or report the limitation.',
       ...skills.map(skill => `Skill ${skill.name}: ${JSON.stringify(skill.description)} (source: ${JSON.stringify(skill.path)})`),
     ],
     parameters: { type: 'object', properties: { name: { type: 'string', enum: skills.map(skill => skill.name) } }, required: ['name'], additionalProperties: false },

@@ -137,6 +137,9 @@ const messages = {
  invalidRequest: ['请求无效。', 'Invalid request.'],
  missingWorkspace: ['工作区不存在。', 'Workspace does not exist.'],
  unavailableWorkspace: ['工作区不可用。', 'Workspace is unavailable.'],
+ skillRestricted: ['受限模式下无法使用技能。', 'Skills are unavailable in restricted mode.'],
+ skillNextTurn: ['请等当前任务结束后再指定技能。', 'Wait for the current run to finish before selecting a skill.'],
+ skillUsage: ['用法：/skill 技能名 任务描述', 'Usage: /skill name task'],
  restrictedSkills: ['受限模式不支持技能管理。', 'Skill management is unavailable in restricted mode.'],
  saveFailed: ['运行或会话保存失败，结果可能未可靠保存。请检查会话状态，不要重新提交任务。', 'The run or chat could not be saved reliably. Check the chat state; do not resubmit the task.'],
 };

@@ -4,6 +4,12 @@ Web, desktop and CLI use the same chat-server integration. There is no approval 
 
 ## Skills
 
+### Select a skill in a message
+
+In the Web or desktop composer, use the book button to search enabled skills, or type `/` for commands and skills. `/skill` narrows the menu to skills. Use arrows and Enter to choose, Esc to dismiss. Selection adds a removable label without sending the draft. Remove the label for automatic selection. The CLI supports `/skills` to list workflows, `/skill` to pick interactively and `/skill:smart-devops run the offline self-test` to select one directly. The space-separated `/skill smart-devops ...` form also works.
+
+All clients send a normal chat message. The server looks up the enabled skill in the current workspace and expands the command into a `<skill>` block followed by the task, without requiring a `load_skill` call. The original command is used for display. The expanded user message, including skill instructions and local source path, is saved in history and can remain in subsequent model context until compacted. Do not put secrets in skill files. New messages do not automatically repeat the command. Unknown or disabled skills, restricted mode and mid-run steering cannot start an explicit skill turn. Selection is not authorization to execute scripts.
+
 ### Install from the UI
 
 Open **Settings → Skills**, choose **Global** or **Current project**. Search skills.sh and install a result, or enter a GitHub `owner/repository` to install its entire `skills/` collection. For Superpowers enter **`obra/superpowers`** and click **Install package**. No command line or junction setup is required. Git must be installed on the server host.

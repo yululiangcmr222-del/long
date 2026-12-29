@@ -11,6 +11,8 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from '@/components/assistant-ui/elements/reasoning';
+import { parseSkillCommand } from '@long/shared';
+import { SkillLabel } from '../SkillPicker';
 import { MessageError } from '@/components/assistant-ui/elements/error-state';
 import { ToolFallbackArgs, ToolFallbackResult, ToolFallbackError } from '@/components/assistant-ui/elements/tool-fallback.aui';
 import {
@@ -344,11 +346,13 @@ function LongAssistantParts({ meta }: { meta: LongMessageMeta }) {
 }
 
 function LongUserMessage({ meta }: { meta: LongMessageMeta }) {
+  const command = parseSkillCommand(meta.content ?? '');
   return (
     <MessagePrimitive.Root asChild>
       <article data-index={meta.index} data-page={meta.page} data-live-user={meta.live || undefined} className="msg user group mx-auto flex w-full max-w-[var(--max-width)] flex-col items-end gap-1 py-3">
         <div className="bubble max-w-[min(80%,620px)] whitespace-pre-wrap break-words rounded-3xl border border-border bg-muted px-5 py-2.5 text-base leading-relaxed text-foreground">
-          {meta.content}
+          {command && <div><SkillLabel name={command.name} /></div>}
+          {command?.task ?? meta.content}
           {meta.attachmentNames?.map((name, i) => <div key={`file-${i}`}>{name}</div>)}
           {meta.imageSlots?.map((slot) => (
             <Photo
