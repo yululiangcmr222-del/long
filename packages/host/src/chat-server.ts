@@ -24,6 +24,7 @@ import { connectMcp, connectAcpMcp } from './mcp.ts';
 import { SkillManager, searchSkills } from './skill-manager.ts';
 import { ATTACHMENT_ID, MAX_MESSAGE_ATTACHMENTS, expireAttachmentDrafts, readAttachmentText, saveUploadMetadata, sessionAttachment, type SessionAttachment } from './file-upload.ts';
 import { generateSessionTitle } from './session-title.ts';
+import { startSseHeartbeat } from './sse-heartbeat.ts';
 import { estimateContextBudget } from './context-budget.ts';
 import { compactingProvider, compactionOverview, contextLimits, limitTrailingTools, projectContext } from './context-compaction.ts';
 import { ModelSettingsStore, modelKey, modelExtra } from './model-settings.ts';
@@ -420,8 +421,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   };
   const sessionTools = (session: SessionRecord, workspace: WorkspaceInfo, hasAttachments: boolean, context: ProjectContext): ToolDefinition<any>[] => {
     const tools = toolsFor(workspace);
-    const clientTools = sessionMcp.get(session.id)?.tools ?? [];
     if (context.skills.length) tools.push(skillTool(context.skills));
+    const clientTools = sessionMcp.get(session.id)?.tools ?? [];
     const withExtras = (base: ToolDefinition<any>[]) => {
       if (!clientTools.length) return base;
       const names = new Set(base.map(tool => tool.name));
@@ -607,11 +608,11 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         const project = available || url.searchParams.get('scope') === 'project';
         if (project && !workspace) { sendError(response, 400, localizedError('server.chooseProject')); return; }
         if (project && !await registry.available(workspace!.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
-        const root = project ? join(workspace!.path, '.long', 'skills') : process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills');
         if (available) {
           const skills = restrictedMode ? [] : await availableSkills(workspace!);
           sendJson(response, 200, { restrictedMode, skills: skills.map(({ name, description }) => ({ name, description })) }); return;
         }
+        const root = project ? join(workspace!.path, '.long', 'skills') : process.env['HARNESS_SKILLS_DIR'] ?? join(homedir(), '.long', 'skills');
         if (request.method === 'GET') {
           if (url.searchParams.has('name')) { sendJson(response, 200, await skillManager.content(root, url.searchParams.get('name')!)); return; }
           sendJson(response, 200, { ...await skillManager.list(root), token: settingsToken, restrictedMode }); return;
@@ -1070,8 +1071,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const runId = typeof body?.['runId'] === 'string' ? body['runId'] : '';
       const content = typeof body?.['content'] === 'string' ? body['content'].trim() : '';
       if (!content || content.length > 8000) { sendError(response, 400, localizedError('server.steeringLength')); return; }
-      const instructionId=randomUUID();
       if (isSkillCommand(content)) { sendError(response, 400, localizedError('server.skillNextTurn')); return; }
+      const instructionId=randomUUID();
       if (!activeSessions.steer(id, runId, content,instructionId)) {
         sendError(response, 409, localizedError('server.steeringBusy')); return;
       }
@@ -1706,6 +1707,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       'x-accel-buffering': 'no',
     });
     response.flushHeaders();
+    startSseHeartbeat(response);
     writeEvent(response, { type: 'run-start', runId: handle.runId });
     const unsubscribe = handle.subscribe((event) => {
       if (!response.writableEnded && !response.destroyed) {
