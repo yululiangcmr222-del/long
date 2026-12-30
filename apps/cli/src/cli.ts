@@ -88,6 +88,7 @@ async function main() {
       sessionId = id;
       model = snapshot.session.model ?? info.model;
       console.error(safe(`${t('workspacePath', { path: workspace.path })}\n${t('sessionId', { id })}`));
+      if (typeof snapshot.recoveryWarning === 'string') console.error(safe(snapshot.recoveryWarning));
       const last = snapshot.messages.findLast((m: { role: string }) => m.role === 'assistant' && 'content' in m);
       if (!positionals.length && typeof last?.content === 'string') console.error(safe(t('lastReply', { text: last.content.slice(-500) })));
     }
@@ -114,8 +115,12 @@ async function main() {
           if (!sessionId) throw new Error(cliTranslate('activity.compactUnavailable'));
           compactController = new AbortController();
           console.error(cliTranslate('activity.compacting'));
+          const controller = compactController;
           const result = await requestCompact(`${base}sessions/${encodeURIComponent(sessionId)}/compact`,
-            message.trim().slice(8).trim(), compactController.signal, (progress:string)=>console.error(safe(progress)), cliLanguage, cliTranslate);
+            message.trim().slice(8).trim(), controller.signal, (progress:string)=>console.error(safe(progress)), cliLanguage, cliTranslate).catch(error => {
+            if (!controller.signal.aborted) throw error;
+          });
+          if (!result || controller.signal.aborted) return;
           console.error(safe(cliTranslate('activity.compactResult', { before: result.tokensBefore, after: result.tokensAfter, seconds: (result.durationMs / 1000).toFixed(1) })));
           return;
         }
@@ -124,7 +129,7 @@ async function main() {
           sessionId = session.id;
           if (!ui) console.error(safe(t('sessionId', { id: sessionId })));
         }
-        if (interrupted) throw new Error(t('cancelled'));
+        if (interrupted) return;
         if (ui) ui.log.step(t('working'), { output });
         const response = await request('chat', { sessionId, message });
         if (!response.body) throw new Error(t('missingStream'));
@@ -143,6 +148,7 @@ async function main() {
           }
           if (e.type === 'tool-result') {
             const result = e.result;
+            if (interrupted && !result.isError) continue;
             const failure = result.failure;
             let content = result.displayContent ?? result.content;
             if (failure) content = failure.key ? cliTranslate(failure.key, resolveErrorOptions(failure.options, cliTranslate)) : failure.reason;
@@ -156,7 +162,8 @@ async function main() {
           if (e.type === 'error') report(e.detailKey ? cliTranslate(e.detailKey, resolveErrorOptions(e.detailOptions, cliTranslate)) : e.detail);
           if (e.type === 'done') {
             done = true;
-            if (e.result.error || e.result.aborted) throw apiError(e.result, t('runCancelled'));
+            if (e.result.error) throw apiError(e.result, t('runCancelled'));
+            if (e.result.aborted) return;
           }
         }
         if (!done) throw new Error(t('incomplete'));

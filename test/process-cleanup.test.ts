@@ -75,7 +75,7 @@ fs.writeFileSync('pid', String(child.pid)); child.unref(); process.stdout.write(
   });
 }
 
-test('cancelled shell with orphaned pipes persists uncertainty and blocks a new run', { timeout: 20000 }, async () => {
+test('cancelled shell with orphaned pipes saves partial results without blocking a new run', { timeout: 20000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'long-cancel-pipes-'));
   const runtime = new AgentRuntime(join(directory, 'journal'));
   let saved = false;
@@ -118,13 +118,12 @@ fs.writeFileSync('pid', String(child.pid)); child.unref(); console.log('partial-
     assert.equal(runtime.cancel('pipes', handle.runId), true);
     const result = await handle.completion;
     assert.equal(saved, true);
-    assert.equal(result.finishReason, 'error');
-    assert.equal(runtime.has('pipes'), false);
-    assert.equal(runtime.getBlocked('pipes')?.reason, 'outcome-unknown');
-    assert.throws(() => runtime.start({ sessionId: 'pipes', agent: makeAgent(), input: 'retry', persist: async () => {} }), /blocked/);
+    assert.equal(result.finishReason, 'aborted');
+    const tool = result.messages.find(message => message.role === 'tool');
+    assert.match(tool?.modelContent ?? '', process.platform === 'win32' ? /cleanupConfirmed=true/ : /outcome is unknown/);
+    assert.equal(runtime.startConflictCode('pipes'), null);
     const restarted = new AgentRuntime(join(directory, 'journal'));
-    assert.equal(restarted.getBlocked('pipes')?.reason, 'outcome-unknown');
-    assert.throws(() => restarted.start({ sessionId: 'pipes', agent: makeAgent(), input: 'retry', persist: async () => {} }), /blocked/);
+    assert.equal(restarted.startConflictCode('pipes'), null);
   } finally {
     const pid = await readFile(join(directory, 'pid'), 'utf8').catch(() => '');
     if (pid) killProcessTree(Number(pid));
@@ -169,6 +168,6 @@ test('cancellation settles an uncooperative tool even with runtime timeout disab
   assert.equal(agent.outcomeUnknown, true);
   assert.equal(writes, 0);
   assert.ok(result.messages.some(m => m.role === 'tool' && m.content.includes('did not settle')));
-  assert.match(String(result.error), /工具「stubborn」超时或中断/);
-  await assert.rejects(agent.runToCompletion('retry'), /outcome is unknown/);
+  assert.equal(result.finishReason, 'aborted');
+  assert.equal(result.error, undefined);
 });

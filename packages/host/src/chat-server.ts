@@ -142,7 +142,7 @@ export function resolveToolSelection(
 }
 
 const RUNTIME_CONFLICT_KEYS = {
-  closing: 'server.runtimeClosing', retrying: 'server.runtimeRetrying', running: 'server.runtimeRunning', blocked: 'server.runtimeBlocked', capacity: 'server.runtimeCapacity',
+  closing: 'server.runtimeClosing', retrying: 'server.runtimeRetrying', running: 'server.runtimeRunning', blocked: 'server.runtimeBlocked',
 } as const;
 
 /** Split `HARNESS_WORKSPACES`; semicolons work on every platform. */
@@ -237,7 +237,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const manualCompactionPaths = new Map<string, string | undefined>();
   const releaseDirectory = lockDataDirectory(dataDir);
   let activeSessions: AgentRuntime;
-  try { activeSessions = new AgentRuntime(join(dataDir, 'runtime-safety')); }
+  try { activeSessions = new AgentRuntime(join(dataDir, 'runtime-safety'), validateRecovery); }
   catch (error) { releaseDirectory(); throw error; }
   const generatedTitles = new Map<string, string>();
   const sessionWrites = new Map<string, Promise<unknown>>();
@@ -253,22 +253,27 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const liveViews = new Map<string, { baseCount: number; startedAt: number; input: Message; events: Record<string, unknown>[]; bytes: number; truncated: boolean }>();
   let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
   // ACP-client MCP servers belong to one Long session, never to the whole server.
-  const sessionMcp = new Map<string, { signature: string; tools: ToolDefinition<any>[]; close: () => Promise<void> }>();
+  type SessionMcp = { signature: string; owner?: AbortSignal; inUse: Set<Promise<unknown>> } & Awaited<ReturnType<typeof connectAcpMcp>>;
+  const sessionMcp = new Map<string, SessionMcp>();
+  const acpLeases = new Map<string, AbortSignal>();
   const closeSessionMcp = async (id: string) => {
     const current = sessionMcp.get(id);
     if (current === undefined) return;
     sessionMcp.delete(id);
+    await Promise.allSettled([...current.inUse]);
     await current.close();
   };
-  const ensureSessionMcp = async (id: string, raw: unknown) => {
+  const mcpShutdown = new AbortController();
+  const chatAdmissions = new Map<string, { sessionId: string; controller: AbortController; runId?: string }>();
+  const prepareSessionMcp = async (id: string, raw: unknown, signal: AbortSignal, owner?: AbortSignal): Promise<SessionMcp | null | undefined> => {
+    signal.throwIfAborted();
     const list = Array.isArray(raw) ? raw : [];
-    if (list.length === 0) { await closeSessionMcp(id); return; }
+    if (list.length === 0) return null;
     if (restrictedMode) throw localizedError('server.mcpConfig', { name: 'client' });
     const signature = JSON.stringify(list);
-    if (sessionMcp.get(id)?.signature === signature) return;
-    await closeSessionMcp(id);
-    const connection = await connectAcpMcp(list);
-    sessionMcp.set(id, { signature, tools: connection.tools, close: connection.close });
+    const current = sessionMcp.get(id);
+    if (current?.owner === owner && current?.signature === signature && current.isConnected()) return;
+    return { signature, owner, inUse: new Set(), ...await connectAcpMcp(list, signal) };
   };
   const closeAllSessionMcp = async () => {
     const connections = [...sessionMcp.values()];
@@ -284,7 +289,10 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     return process.platform==='win32'?path.toLowerCase():path;
   }
   async function readRecovery(id: string, runId: string): Promise<SessionRecord> {
-    const saved = JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8'));
+    return validateRecovery(JSON.parse(await readFile(join(dataDir, 'runtime-safety', `${id}.snapshot`), 'utf8')), id, runId);
+  }
+  function validateRecovery(value: unknown, id: string, runId: string): SessionRecord {
+    const saved = value as { runId?: string; session?: SessionRecord } | null;
     const session = saved?.session;
     if (saved?.runId !== runId || session?.id !== id || !Array.isArray(session.messages) || typeof session.workspaceId !== 'string' || !session.workspaceId) throw localizedError('server.snapshot');
     if (session.cwd !== undefined && (typeof session.cwd !== 'string' || !isAbsolute(session.cwd))) throw localizedError('server.snapshotCwd');
@@ -309,11 +317,14 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       for (const id of activeSessions.blockedSessionIds) {
         const main = await store.get(id).catch(() => undefined);
         const preview = await readRecovery(id, activeSessions.getBlocked(id)!.runId).catch(() => undefined);
-        if (!main && preview) recoveryPreviews.set(id, preview);
+        if (!preview || (main && (main.workspaceId !== preview.workspaceId || main.cwd !== preview.cwd))) {
+          activeSessions.markRecoveryUnavailable(id);
+          continue;
+        }
+        if (!main) recoveryPreviews.set(id, preview);
         const session = main ?? preview;
-        const conflictingSnapshot = main && preview && (main.workspaceId !== preview.workspaceId || main.cwd !== preview.cwd);
-        runWorkspaces.set(id, session?.workspaceId);
-        runExecutionPaths.set(id, session && !conflictingSnapshot ? await executionKey(session) : undefined);
+        runWorkspaces.set(id, session.workspaceId);
+        runExecutionPaths.set(id, await executionKey(session));
       }
     })(),
     settings.load(),
@@ -334,7 +345,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   function executionWorkspace(session: SessionRecord): WorkspaceInfo | undefined {
     return registry.execution(session.workspaceId, session.cwd);
   }
-  function startConflict(session: SessionRecord, key: string | undefined) {
+  function startConflict(session: SessionRecord) {
     if (removingTree) return {...errorPayload(localizedError('server.removing')),temporary:true};
     if (manualCompactions.has(session.id)) return {...errorPayload(localizedError('server.running')),temporary:true};
     if (session.archivedAt) return errorPayload(localizedError('server.archived'));
@@ -344,15 +355,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (code) {
       const blockedRun = activeSessions.getBlocked(session.id);
       const payload = errorPayload(localizedError(blockedRun ? 'server.blocked' : RUNTIME_CONFLICT_KEYS[code]));
-      return blockedRun ? { ...payload, blockedRun } : { ...payload, temporary:code!=='blocked' };
+      return blockedRun ? { ...payload, blockedRun, recoveryPending: code === 'retrying' || undefined } : { ...payload, temporary:code!=='blocked' };
     }
     if (!isKnownModel(session.model ?? model)) return errorPayload(localizedError(models.length ? 'server.removedModel' : 'server.noModel'));
-    for (const [id, owner] of runWorkspaces) {
-      const other=runExecutionPaths.get(id);
-      if (other !== undefined && key !== undefined && other !== key) continue;
-      const blocked = activeSessions.getBlocked(id);
-      if (blocked && (owner === undefined || other === undefined || blocked.needsEffectReview !== false)) return { ...errorPayload(localizedError('server.blockedOwner', { id })), blockedSessionId: id };
-    }
     return null;
   }
   const info: ChatServerInfo = {
@@ -431,6 +436,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     if (!hasAttachments) return withExtras(tools);
     return withExtras([{
       name: 'read_attachment',
+      readOnly: true,
       description: 'Read a UTF-8 text attachment from this conversation by attachment ID. Continue with nextOffset (byte offset) when present. Not for workspace paths or binary files.',
       parameters: { type: 'object', properties: {
         id: { type: 'string', minLength: 64, maxLength: 64 },
@@ -559,6 +565,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   }));
   server.once('close', () => {
     closing = true;
+    mcpShutdown.abort();
     clearInterval(attachmentTimer);
     void (async () => {
       await activeSessions.shutdown().catch(() => undefined);
@@ -583,7 +590,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const path = url.pathname;
     await ready;
 
-    if (request.method === 'POST' && (path === '/api/uploads' || path.startsWith('/api/runs/steer') || path.endsWith('/generate-title') || path.endsWith('/compact'))) {
+    if (request.method === 'POST' && (path === '/api/acp/mcp-lease' || path === '/api/uploads' || path.startsWith('/api/runs/steer') || path.endsWith('/generate-title') || path.endsWith('/compact'))) {
       const origin = request.headers.origin;
       if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json' ||
           (origin !== undefined && origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
@@ -996,7 +1003,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
     }
 
-    if (['/api/runs/acknowledge', '/api/runs/retry-save'].includes(path) && request.method === 'POST') {
+    if (path === '/api/runs/retry-save' && request.method === 'POST') {
       const host = request.headers.host ?? '';
       const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
       const origin = request.headers.origin;
@@ -1009,8 +1016,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       const body = await readJsonBody(request);
       const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
       const runId = typeof body?.['runId'] === 'string' ? body['runId'] : '';
-      const accepted = body?.['confirmed'] === true && (path === '/api/runs/retry-save'
-        ? await activeSessions.retrySave(id, runId, async () => {
+      const accepted = await activeSessions.retrySave(id, runId, async () => {
           await withSessionWrite(id, async () => {
             const snapshot = await readRecovery(id, runId);
             const main = await store.get(id).catch(() => undefined);
@@ -1021,10 +1027,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
             runWorkspaces.set(id, snapshot.workspaceId);
             runExecutionPaths.set(id,await executionKey(snapshot));
           });
-        }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }))
-        : activeSessions.acknowledgeUnknown(id, runId));
+        }, () => rm(join(dataDir, 'runtime-safety', `${id}.snapshot`), { force: true }));
       if (!accepted) {
-        sendError(response, 409, localizedError('server.confirmEffects'));
+        sendError(response, 409, localizedError('server.retrySaveUnavailable'));
         return;
       }
       recoveryPreviews.delete(id);
@@ -1045,8 +1050,16 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       }
       const body = await readJsonBody(request);
       const id = typeof body?.['sessionId'] === 'string' ? body['sessionId'] : '';
+      const pending = typeof body?.['admissionId'] === 'string' ? chatAdmissions.get(body['admissionId']) : undefined;
+      if (body?.['runId'] === undefined && pending && pending.sessionId === id && !pending.runId) {
+        pending.controller.abort();
+        sendJson(response, 202, { cancelling: true });
+        return;
+      }
       const run = activeSessions.get(id);
-      if (!run || body?.['runId'] !== run.runId) {
+      const requestedRunId = body?.['runId'];
+      const runId = requestedRunId === undefined && pending?.sessionId === id ? pending?.runId : requestedRunId;
+      if (!run || runId !== run.runId) {
         sendError(response, 409, localizedError('server.runChanged'));
         return;
       }
@@ -1114,7 +1127,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           const current = await store.get(id);
           if (!current) { sendError(response, 404, localizedError('server.sessionNotFound')); return; }
           const key = await executionKey(current);
-          const conflict = startConflict(current, key);
+          const conflict = startConflict(current);
           if (conflict) { sendJson(response, 409, conflict); return; }
           if (closing || response.destroyed) throw localizedError('server.closing');
           manualCompactions.set(id, controller);
@@ -1250,7 +1263,6 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         return;
       }
       if (request.method === 'GET') {
-        const key=await executionKey(record);
         const execution = executionWorkspace(record);
         const workspaceUnavailable = !execution || !await registry.available(execution.id);
         // A completed run can replace the file while a base page is being read.
@@ -1268,8 +1280,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           messages: active ? record.messages.slice(0, liveViews.get(id)?.baseCount) : record.messages,
           runs: record.runs ?? [],
           blockedRun: activeSessions.getBlocked(id) ?? null,
+          ...(activeSessions.hasLostSave(id) && { recoveryWarning: serverText('server.recoveryUnavailable') }),
           recoveryPending: activeSessions.startConflictCode(id)==='retrying' || undefined,
-          startConflict: startConflict(record, key),
+          startConflict: startConflict(record),
           activeRun: active ? { runId: active.runId, cancelling: active.cancelling, preview: liveViews.get(id) } : null,
         };
         const reusable = paged && !active && !recoveryPreviews.has(id);
@@ -1487,10 +1500,36 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
           if (activeSessions.getBlocked(id)) { sendError(response, 409, localizedError('server.blocked')); return; }
           await store.delete(id);
           generatedTitles.delete(id);
+          await closeSessionMcp(id);
           sendJson(response, 200, { ok: true });
         });
         return;
       }
+    }
+
+    if (path === '/api/acp/mcp-lease' && request.method === 'POST') {
+      if (response.destroyed) return;
+      if (mcpShutdown.signal.aborted) { sendError(response, 503, localizedError('server.closing')); return; }
+      const id = randomUUID();
+      const owner = new AbortController();
+      acpLeases.set(id, owner.signal);
+      const end = () => response.end();
+      mcpShutdown.signal.addEventListener('abort', end, { once: true });
+      response.setHeader('x-long-acp-mcp-lease', id);
+      openChatStream(response);
+      await new Promise<void>(resolve => response.once('close', resolve));
+      mcpShutdown.signal.removeEventListener('abort', end);
+      acpLeases.delete(id);
+      owner.abort();
+      const released: Promise<void>[] = [];
+      for (const [sessionId, connection] of sessionMcp) {
+        if (connection.owner !== owner.signal) continue;
+        sessionMcp.delete(sessionId);
+        // A different chat can already hold these tools. Let it finish before closing its transport.
+        released.push(Promise.allSettled([...connection.inUse]).then(() => connection.close()));
+      }
+      await Promise.allSettled(released);
+      return;
     }
 
     if (path === '/api/chat' && request.method === 'POST') {
@@ -1522,6 +1561,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     }
 
     const sessionId = typeof body['sessionId'] === 'string' ? body['sessionId'] : '';
+    const leaseId = body['mcpLease'];
+    const owner = typeof leaseId === 'string' ? acpLeases.get(leaseId) : undefined;
+    if (leaseId !== undefined && !owner) { sendError(response, 409, localizedError('server.acpMcpLeaseClosed')); return; }
     const displayContent = typeof body['message'] === 'string' ? body['message'].trim() : '';
     const attachments = body['attachments'] ?? [];
     if (!Array.isArray(attachments) || attachments.some(id => typeof id !== 'string' || !ATTACHMENT_ID.test(id))) {
@@ -1557,7 +1599,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       sendError(response, 404, localizedError('server.sessionNotFound'));
       return;
     }
-    const conflict = startConflict(initial, await executionKey(initial));
+    const conflict = startConflict(initial);
     if (conflict) { sendJson(response, 409, conflict); return; }
     const workspace = executionWorkspace(initial);
     if (workspace === undefined) {
@@ -1583,32 +1625,107 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
       sendError(response, 422, localizedError('server.projectLoad'));
       return;
     }
+    const admissionId = body['cancelBeforeRun'] === true && body['cancelOnDisconnect'] === true ? randomUUID() : undefined;
+    const pending = admissionId ? { sessionId, controller: new AbortController(), runId: undefined as string | undefined } : undefined;
+    // Send a daemon-owned cancellation target before MCP setup, even if run-start is not yet available.
+    if (admissionId && pending) {
+      if (response.destroyed) return;
+      chatAdmissions.set(admissionId, pending);
+      response.once('close', () => chatAdmissions.delete(admissionId));
+      openChatStream(response);
+      writeEvent(response, { type: 'run-pending', admissionId });
+    }
+    const reject = (status: number, payload: Record<string, unknown>) => {
+      if (response.destroyed) return;
+      if (!pending) sendJson(response, status, payload);
+      else {
+        writeEvent(response, { type: 'run-rejected', status, payload });
+        response.end();
+      }
+    };
+    const stopBeforeRun = () => {
+      if (body['cancelOnDisconnect'] === true && response.destroyed) return true;
+      if (owner?.aborted) { reject(409, errorPayload(localizedError('server.acpMcpLeaseClosed'))); return true; }
+      if (!pending?.controller.signal.aborted) return false;
+      writeEvent(response, { type: 'done', result: { aborted: true } });
+      response.end();
+      return true;
+    };
     // Start under the same lock as archive, so neither can overwrite the other's state.
     const admission = await withSessionWrite(sessionId, async () => {
+      if (stopBeforeRun()) return;
       const {record:session,stamp} = await store.admission(sessionId);
-      if (!session) {
-        sendError(response, 404, localizedError('server.sessionNotFound')); return;
-      }
+      if (stopBeforeRun()) return;
+      if (!session) { reject(404, errorPayload(localizedError('server.sessionNotFound'))); return; }
       const execution = executionWorkspace(session);
-      if (!execution || execution.path !== workspace.path || !await registry.available(execution.id)) { sendError(response,409,localizedError('server.missingFolder')); return; }
+      const available = execution?.path === workspace.path && await registry.available(execution.id);
+      if (stopBeforeRun()) return;
+      if (!available) { reject(409, errorPayload(localizedError('server.missingFolder'))); return; }
       const files: SessionAttachment[] = [];
       const directory = store.attachmentDirectory(sessionId);
       if (attachments.length && canExpireAttachments(sessionId)) await expireAttachmentDrafts(directory, attachmentIds(session.messages));
       for (const id of new Set(attachments as string[])) {
         const file = await sessionAttachment(directory, id);
-        if (!file) { sendError(response, 400, localizedError('server.attachmentMissing')); return; }
+        if (stopBeforeRun()) return;
+        if (!file) { reject(400, errorPayload(localizedError('server.attachmentMissing'))); return; }
         files.push({ id: file.id, name: file.name, size: file.size });
       }
       const key = await executionKey(session);
-      // No await between the shared-location check and startRun claiming it.
-      const conflict = startConflict(session, key);
-      if (conflict) { sendJson(response, 409, conflict); return; }
-      if (body['cancelOnDisconnect'] === true && response.destroyed) return;
-      if (body['mcpServers'] !== undefined) await ensureSessionMcp(sessionId, body['mcpServers']);
-      const running=startRun(session, workspace, images, key, files);
+      if (stopBeforeRun()) return;
+      const conflict = startConflict(session);
+      if (conflict) { reject(409, conflict); return; }
+      let prepared: SessionMcp | null | undefined;
+      try {
+      if (body['mcpServers'] !== undefined) {
+        const disconnected = body['cancelOnDisconnect'] === true ? new AbortController() : undefined;
+        const onClose = () => disconnected?.abort();
+        if (disconnected) response.once('close', onClose);
+        try {
+          const signals = [mcpShutdown.signal];
+          if (disconnected) signals.push(disconnected.signal);
+          if (pending) signals.push(pending.controller.signal);
+          if (owner) signals.push(owner);
+          prepared = await prepareSessionMcp(sessionId, body['mcpServers'], AbortSignal.any(signals), owner);
+        } catch (error) {
+          if (stopBeforeRun()) return;
+          if (!mcpShutdown.signal.aborted) throw error;
+          reject(503, errorPayload(localizedError('server.closing'))); return;
+        } finally { response.off('close', onClose); }
+        // Workspace and settings changes use different locks and may finish during MCP setup.
+        if (stopBeforeRun()) return;
+        const execution = executionWorkspace(session);
+        const available = execution?.path === workspace.path && await registry.available(execution.id);
+        if (stopBeforeRun()) return;
+        if (!available) { reject(409, errorPayload(localizedError('server.missingFolder'))); return; }
+        const conflict = startConflict(session);
+        if (conflict) { reject(409, conflict); return; }
+      }
+      if (stopBeforeRun()) return;
+      if (mcpShutdown.signal.aborted) { reject(503, errorPayload(localizedError('server.closing'))); return; }
+      const previous = sessionMcp.get(sessionId);
+      if (prepared === null) await closeSessionMcp(sessionId);
+      else if (prepared) sessionMcp.set(sessionId, prepared);
+      let running;
+      try { running = startRun(session, workspace, images, key, files); }
+      catch (error) {
+        if (previous) sessionMcp.set(sessionId, previous);
+        else sessionMcp.delete(sessionId);
+        throw error;
+      }
+      const connection = sessionMcp.get(sessionId);
+      if (connection) {
+        connection.inUse.add(running.handle.completion);
+        void running.handle.completion
+          .finally(() => connection.inUse.delete(running.handle.completion))
+          .catch(() => undefined);
+      }
+      if (previous && previous !== connection) void Promise.allSettled([...previous.inUse]).then(() => previous.close());
+      prepared = undefined;
+      if (pending) pending.runId = running.handle.runId;
       if(stamp)runBases.set(sessionId,{stamp,runId:running.handle.runId});
       return running;
-    });
+      } finally { await prepared?.close(); }
+    }).catch(error => { if (!stopBeforeRun()) reject(500, errorPayload(error)); });
     if (!admission) return;
     const { handle, stopPreview, unsubscribe } = admission;
     const onClose = () => {
@@ -1622,7 +1739,8 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     } catch {
       console.error('[chat] Run execution or persistence failed.');
       if (!response.writableEnded && !response.destroyed) {
-        writeEvent(response, { type: 'error', detail: serverText('server.saveFailed'), detailKey: 'server.saveFailed', detailOptions: {} });
+        const detailKey = activeSessions.getBlocked(sessionId) ? 'server.saveFailed' : 'server.runInterrupted';
+        writeEvent(response, { type: 'error', detail: serverText(detailKey), detailKey, detailOptions: {} });
       }
     } finally {
       stopPreview();
@@ -1644,8 +1762,9 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
     const startedAt = Date.now();
     const baseCount = session.messages.length;
     let snapshotPrepared = false;
+    const interruption = activeSessions.interruptionContext(sessionId);
     const handle = activeSessions.start({
-      sessionId, agent, input,
+      sessionId, agent, input: interruption ? [{ role: 'user', internal: true, content: interruption }, input] : input,
       persist: async (result) => {
         const messages = historyMessages(result?.messages ?? agent.history);
         if (!snapshotPrepared) {
@@ -1700,14 +1819,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
         last['text'] = String(last['text']) + String(item['text']);
       } else preview.events.push(item);
     });
-    response.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-store',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    response.flushHeaders();
-    startSseHeartbeat(response);
+    if (!response.headersSent) openChatStream(response);
     writeEvent(response, { type: 'run-start', runId: handle.runId });
     const unsubscribe = handle.subscribe((event) => {
       if (!response.writableEnded && !response.destroyed) {
@@ -1774,6 +1886,7 @@ export function createChatServer(options: ChatServerOptions = {}): Server & { re
   const managed = Object.assign(server, { ready, shutdown(): Promise<void> {
     if (!stopping) {
       closing = true;
+      mcpShutdown.abort();
       clearInterval(attachmentTimer);
       for (const controller of manualCompactions.values()) controller.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1952,6 +2065,17 @@ function runErrorPayload(error: unknown) {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function openChatStream(response: ServerResponse): void {
+  response.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+  });
+  response.flushHeaders();
+  startSseHeartbeat(response);
 }
 
 function writeEvent(response: ServerResponse, event: Record<string, unknown>): void {

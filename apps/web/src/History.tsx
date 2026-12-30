@@ -142,7 +142,7 @@ function Search({snapshot,jump,scroller,pages,close}:{close:()=>void;snapshot:Sn
   </div>;
 }
 
-export function History({snapshot,channel,change,info,openSession}: {snapshot:Snapshot;channel:Channel;info?:Info;openSession:(id:string)=>void;change:(id:string,patch:(Partial<Session>&{archived?:boolean})|null)=>void}) {
+export function History({snapshot,channel,change,info}: {snapshot:Snapshot;channel:Channel;info?:Info;change:(id:string,patch:(Partial<Session>&{archived?:boolean})|null)=>void}) {
   const [overview,setOverview]=useState(false);
   const budget=useBudget(snapshot,overview,info);
   const [search,setSearch] = useState(false);
@@ -387,7 +387,7 @@ export function History({snapshot,channel,change,info,openSession}: {snapshot:Sn
     </div>
     {(newer||paused) && <div className="jump-wrap relative z-[2] flex flex-none justify-center px-4 pb-2"><button id="jump-bottom" className="absolute bottom-3 inline-flex h-8 items-center rounded-full border border-border bg-background px-3 text-xs font-medium shadow-md hover:bg-accent" onClick={latest}>{t('reader.latest')}</button></div>}
     {session.archivedAt && <button className="mx-4 mb-2 inline-flex h-8 items-center self-center rounded-full border border-border px-3 text-sm hover:bg-accent disabled:opacity-50" data-reader-archive disabled={!!activeRun||busy} onClick={()=>change(session.id,{archived:false})}>{t('settings.resumeChat')}</button>}
-    <Composer channel={channel} snapshot={snapshot} latest={latest} openSession={openSession} options={<LongModelSelector
+    <Composer channel={channel} snapshot={snapshot} latest={latest} options={<LongModelSelector
       info={info}
       model={session.model}
       thinking={session.thinking}

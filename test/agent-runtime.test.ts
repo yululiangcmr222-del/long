@@ -45,36 +45,30 @@ test('failed persistence rejects completion, suppresses done and releases lock',
   await assert.rejects(handle.completion, /disk failure/);
   assert.equal(done, false);
   assert.equal(runtime.size, 0);
-  assert.deepEqual(runtime.getBlocked('s'), { runId: handle.runId, reason: 'save-failed', needsEffectReview: false, recoveryAction: 'retry-save' });
-  assert.equal(runtime.acknowledgeUnknown('s', handle.runId), false);
+  assert.deepEqual(runtime.getBlocked('s'), { runId: handle.runId, reason: 'save-failed', recoveryAction: 'retry-save' });
   assert.throws(() => runtime.start({ sessionId: 's', agent: agent(), input: 'retry', persist: async () => {} }), /blocked/);
 });
 
-test('timeout blocks continuation even with a freshly constructed Agent', async () => {
+test('timeout waits for tool cleanup and continues without replay or a session block', async () => {
   const runtime = new AgentRuntime();
-  let release!: () => void;
-  let sideEffect = false;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  const slow = defineTool({ name: 'slow', description: 'ignores abort', parameters: { type: 'object' }, async execute() { await pending; sideEffect = true; return 'late'; } });
-  const worker = new Agent({ model: 'mock', toolTimeoutMs: 10, tools: [slow], provider: new MockProvider([toolCallTurn([{ id: 'a', name: 'slow', arguments: {} }])]) });
-  const handle = runtime.start({ sessionId: 's', agent: worker, input: 'go', persist: async () => {} });
-  try {
-    assert.equal((await handle.completion).finishReason, 'error');
-    assert.equal(runtime.getBlocked('s')?.reason, 'outcome-unknown');
-    assert.throws(() => runtime.start({ sessionId: 's', agent: agent(), input: 'retry', persist: async () => {} }), /blocked/);
-  } finally { release(); }
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(sideEffect, true, 'timeout did not stop the actual side effect');
-  assert.equal(runtime.getBlocked('s')?.reason, 'outcome-unknown');
-  assert.equal(runtime.getBlocked('s')?.recoveryAction, 'acknowledge');
-  assert.equal(runtime.acknowledgeUnknown('s', 'stale'), false);
-  assert.equal(runtime.acknowledgeUnknown('other', handle.runId), false);
-  assert.equal(runtime.acknowledgeUnknown('s', handle.runId), true);
-  assert.equal(runtime.acknowledgeUnknown('s', handle.runId), false);
-  assert.equal((await runtime.start({ sessionId: 's', agent: agent(), input: 'continue', persist: async () => {} }).completion).text, 'answer');
+  let calls = 0;
+  let cleaned = false;
+  const slow = defineTool({ name: 'slow', description: '', parameters: { type: 'object' },
+    execute: (_, { signal }) => new Promise(resolve => {
+      calls++;
+      signal?.addEventListener('abort', () => setImmediate(() => { cleaned = true; resolve('cleanup completed'); }), { once: true });
+    }),
+  });
+  const worker = new Agent({ model: 'mock', toolTimeoutMs: 10, tools: [slow], provider: new MockProvider([toolCallTurn([{ name: 'slow' }]), textTurn('continued')]) });
+  const result = await runtime.start({ sessionId: 's', agent: worker, input: 'go', persist: async () => { assert.equal(cleaned, true); } }).completion;
+  const tool = result.messages.find(message => message.role === 'tool');
+  assert.match(tool?.modelContent ?? '', /exceeded.*deadline[\s\S]*cleanup completed/);
+  assert.equal(result.text, 'continued');
+  assert.equal(calls, 1);
+  assert.equal(runtime.startConflictCode('s'), null);
 });
 
-test('an interrupted generator stays blocked after persistence and save retry', async () => {
+test('an interrupted generator leaves context but no block after persistence', async () => {
   for (const failSave of [false, true]) {
     const runtime = new AgentRuntime();
     const worker = agent();
@@ -85,13 +79,12 @@ test('an interrupted generator stays blocked after persistence and save retry', 
     } });
     await assert.rejects(handle.completion, failSave ? /disk failure/ : /interrupted execution/);
     if (failSave) {
-      assert.equal(runtime.getBlocked('s')?.needsEffectReview, true);
+      assert.equal(runtime.getBlocked('s')?.reason, 'save-failed');
       fail = false;
       assert.equal(await runtime.retrySave('s', handle.runId), true);
     }
-    assert.equal(runtime.getBlocked('s')?.reason, 'outcome-unknown');
-    assert.throws(() => runtime.start({ sessionId: 's', agent: agent(), input: 'again', persist: async () => {} }), /blocked/);
-    assert.equal(runtime.acknowledgeUnknown('s', handle.runId), true);
+    assert.equal(runtime.startConflictCode('s'), null);
+    assert.match(runtime.interruptionContext('s')!, /interrupted/);
   }
 });
 

@@ -82,21 +82,18 @@ function windowsPowerShell(): string | undefined {
 }
 
 /**
- * Start a bash command. With `guard` on Windows, a Job Object owns bash and
+ * Start a bash command. On Windows, a Job Object owns bash and
  * every descendant; a gated stdin keeps bash from forking before the job is
  * assigned. The Job confirms cleanup through the per-command marker file and
  * is released without KILL_ON_JOB_CLOSE when a command finishes normally, so
  * background work started by successful commands can outlive the shell.
- *
- * Guarded Windows commands pay for one PowerShell start-up. Callers can skip
- * the guard when no timeout deadline exists and keep the pre-existing path.
  */
 export function launchShellCommand(
   bash: string,
   command: string,
-  options: { cwd: string; confirmationFile: string; guard: boolean },
+  options: { cwd: string; confirmationFile: string },
 ): ShellLaunch {
-  if (process.platform === 'win32' && options.guard) {
+  if (process.platform === 'win32') {
     const powershell = windowsPowerShell();
     if (powershell !== undefined) {
       let child: ChildProcess | undefined;
@@ -138,7 +135,11 @@ export function launchShellCommand(
         readyPoll = setInterval(() => {
           if (readySettled) return;
           try {
-            if (existsSync(readyFile)) { settleReady(true); return; }
+            if (existsSync(readyFile)) {
+              if (!requested) child.stdin?.write('go\n');
+              settleReady(!requested);
+              return;
+            }
           } catch { /* The helper writes the marker after this directory exists. */ }
           if (child?.exitCode !== null) settleReady(false);
         }, 10);
@@ -154,7 +155,7 @@ export function launchShellCommand(
           },
           cleanupState() {
             try {
-              return readFileSync(options.confirmationFile, 'utf8').includes('confirmed') ? 'confirmed' : 'unconfirmed';
+              return readFileSync(options.confirmationFile, 'utf8').trim() === 'confirmed' ? 'confirmed' : 'unconfirmed';
             } catch { return 'unconfirmed'; }
           },
           dispose() { settleReady(false); },

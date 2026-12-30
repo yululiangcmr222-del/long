@@ -536,6 +536,18 @@ describe('OpenAICompatibleProvider: failures', () => {
     );
   });
 
+  test('an upstream fetch timeout permits one model retry without reporting user cancellation', async () => {
+    let requests = 0;
+    const client = new OpenAICompatibleProvider({ baseUrl: 'http://127.0.0.1/v1', apiKey: 'k', maxRetries: 0,
+      fetch: async () => { requests++; throw new DOMException('upstream deadline', 'TimeoutError'); },
+    });
+    const result = await new Agent({ provider: client, model: 'mock' }).runToCompletion('go', { signal: new AbortController().signal });
+    assert.equal(requests, 2);
+    assert.equal(result.aborted, false);
+    assert.equal(result.finishReason, 'error');
+    assert.match(String(result.error), /upstream deadline/);
+  });
+
   test('retries network failures then gives up', async () => {
     const client = new OpenAICompatibleProvider({
       baseUrl: 'http://127.0.0.1:1/v1',

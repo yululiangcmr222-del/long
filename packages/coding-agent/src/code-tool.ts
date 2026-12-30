@@ -140,6 +140,7 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
     let terminationRequested = false;
     let cleanupTimedOut = false;
     const closing = watchProcessClose(child, () => {
+      requestTermination();
       cleanupTimedOut = true;
       finish(child.exitCode, {
         ok: false, errorKey: 'feedback.codeCleanup',
@@ -163,7 +164,7 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
       requestTermination();
     }, options.timeoutMs);
 
-    function finish(exitCode: number | null, extra?: Partial<CodeRunResult>, closeObserved = false): void {
+    function finish(exitCode: number | null, extra?: Partial<CodeRunResult>): void {
       if (settled) return;
       settled = true;
       closing.dispose();
@@ -182,7 +183,6 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
         aborted,
         durationMs: Date.now() - startedAt,
         ...(terminationRequested ? { terminationRequested } : {}),
-        ...(terminationRequested && closeObserved ? { cleanupConfirmed: true } : {}),
         ...(cleanupTimedOut ? { cleanupTimedOut } : {}),
         ...((timedOut || aborted || cleanupTimedOut) ? { outcomeUnknown: true } : {}),
         ...extra,
@@ -196,7 +196,7 @@ export function runCode(code: string, options: CodeRunOptions): Promise<CodeRunR
       if (stderr.length < maxOutput) stderr += chunk.toString('utf8');
     });
     child.on('error', (error: Error) => finish(null, { error: { name: 'SpawnError', message: error.message } }));
-    child.on('close', (code: number | null) => finish(code, undefined, true));
+    child.on('close', (code: number | null) => finish(code));
 
     child.stdin.on('error', () => {
       // EPIPE when the child died early; the close handler reports the real state.

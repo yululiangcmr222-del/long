@@ -26,7 +26,7 @@ test('runtime admission exposes semantic conflict codes alongside existing text'
   await handle.completion.catch(() => undefined);
 
   const blockedRuntime = new AgentRuntime();
-  const blocked = blockedRuntime.start({ sessionId: 'session', agent: emptyAgent, input: {} as never, persist: async () => {} });
+  const blocked = blockedRuntime.start({ sessionId: 'session', agent: emptyAgent, input: {} as never, persist: async () => { throw new Error('disk failure'); } });
   await blocked.completion.catch(() => undefined);
   assert.equal(blockedRuntime.startConflictCode('session'), 'blocked');
   assert.equal(blockedRuntime.startConflict('session'), 'Session is blocked by an unresolved previous run.');

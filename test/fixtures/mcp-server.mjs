@@ -8,6 +8,7 @@ server.setRequestHandler(ListToolsRequestSchema, async request => process.argv.i
   ? { tools: [{ name: 'fail', inputSchema: { type: 'object' } }, { name: 'wait', inputSchema: { type: 'object' } }] }
   : { tools: [{ name: 'echo', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }], nextCursor: 'next' });
 server.setRequestHandler(CallToolRequestSchema, async request => {
+  if (request.params.arguments?.text === 'pid') return { content: [{ type: 'text', text: String(process.pid) }] };
   if (request.params.arguments?.text === 'environment') return { content: [{ type: 'text', text: `${process.env.LONG_FIXTURE_ALLOWED}:${process.env.LONG_FIXTURE_PRIVATE !== undefined}` }] };
   if (request.params.arguments?.text === 'crash') { console.error('token=' + process.env.LONG_MCP_TEST_SECRET + ' customer-private-record-92837'); process.exit(1); }
   if (request.params.arguments?.text === 'invalid') throw new McpError(ErrorCode.InvalidParams, 'fixture invalid parameters');

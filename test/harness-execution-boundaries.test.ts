@@ -8,20 +8,57 @@ import { MockProvider, textTurn, toolCallTurn } from '@long/ai';
 import { createAtomicTools } from '@long/coding-agent';
 
 for (const parallelToolCalls of [false, 'read-only'] as const) {
-  test(`tool-reported uncertainty blocks later writes (${parallelToolCalls})`, async () => {
+  test(`tool-reported uncertainty skips pending writes and returns to the model (${parallelToolCalls})`, async () => {
     let writes = 0;
+    let reads = 0;
     const tools = [
       defineTool({ name: 'command', description: '', parameters: { type: 'object' }, execute: () => ({ timedOut: true }), outcomeUnknown: () => true }),
       defineTool({ name: 'write', description: '', parameters: { type: 'object' }, execute() { writes++; return 'saved'; } }),
+      defineTool({ name: 'verify', readOnly: true, description: '', parameters: { type: 'object' }, execute() { reads++; return 'checked'; } }),
+      defineTool({ name: 'read', description: '', parameters: { type: 'object' }, execute() { writes++; return 'not actually read-only'; } }),
     ];
-    const agent = new Agent({ provider: new MockProvider([toolCallTurn([{ name: 'command' }, { name: 'write' }])]), model: 'mock', tools, parallelToolCalls });
+    const provider = new MockProvider([
+      toolCallTurn([{ name: 'command' }, { name: 'write' }]),
+      toolCallTurn([{ name: 'write' }, { name: 'read' }, { name: 'verify' }]),
+      textTurn('status unknown'),
+      toolCallTurn([{ name: 'write' }]), textTurn('new turn'),
+    ]);
+    const agent = new Agent({ provider, model: 'mock', tools, parallelToolCalls });
     const result = await agent.runToCompletion('go');
     assert.equal(writes, 0);
     assert.equal(agent.outcomeUnknown, true);
-    assert.equal(result.finishReason, 'error');
-    assert.equal(agent.history.filter(message => message.role === 'tool').length, 2);
+    assert.equal(result.text, 'status unknown');
+    assert.equal(provider.callCount, 3);
+    assert.equal(reads, 1);
+    const results = agent.history.filter(message => message.role === 'tool');
+    assert.equal(results.length, 5);
+    assert.match(results[2]!.content, /Only read-only checks/);
+    assert.equal((await agent.runToCompletion('new turn')).text, 'new turn');
+    assert.equal(writes, 0);
+    assert.equal(agent.outcomeUnknown, true);
   });
 }
+
+test('cancellation after tool start preserves an unknown outcome across agent runs', async () => {
+  const controller = new AbortController();
+  let writes = 0;
+  const provider = new MockProvider([
+    toolCallTurn([{ name: 'write' }]),
+    toolCallTurn([{ name: 'write' }]),
+    textTurn('done'),
+  ]);
+  const agent = new Agent({ provider, model: 'mock', tools: [defineTool({ name: 'write', description: '', parameters: { type: 'object' },
+    execute: async () => { await new Promise(resolve => setTimeout(resolve, 10)); writes++; return 'written'; } })] });
+  const first = agent.runToCompletion('first', { signal: controller.signal });
+  setTimeout(() => controller.abort(), 1);
+  const result = await first;
+  assert.equal(result.finishReason, 'aborted');
+  assert.equal(agent.outcomeUnknown, true);
+  const tool = result.messages.find(message => message.role === 'tool');
+  assert.equal(tool?.role === 'tool' && tool.outcomeUnknown, true);
+  await agent.runToCompletion('again');
+  assert.equal(writes, 1);
+});
 
 test('shell cleanup uncertainty and run_js interruption propagate to the agent', () => {
   const tools = createAtomicTools({ workspace: process.cwd(), only: ['bash', 'run_js'] });

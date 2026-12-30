@@ -71,7 +71,7 @@ test('initialization failure is handled without a request and releases ownership
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('hard kill after a real tool write leaves a reviewable run without replay', { timeout: 30000 }, async () => {
+test('hard kill after a real tool write informs the next run without replay or blocking siblings', { timeout: 30000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-kill-'));
   await mkdir(join(dir, 'workspace'));
   const child = fork(new URL('./fixtures/interrupted-chat.mjs', import.meta.url), [dir], { env: { ...process.env, HARNESS_TOOLS: 'write', HARNESS_WORKSPACES: '', HARNESS_WORKSPACE: join(dir, 'workspace') } });
@@ -94,23 +94,21 @@ test('hard kill after a real tool write leaves a reviewable run without replay',
     child.kill('SIGKILL'); await exited;
     assert.throws(() => lockDataDirectory(dir), /独占/);
     await rm(join(dir, 'server.lock')); // Test owns the directory and observed its only writer exit.
-    const server = createChatServer({ dataDir: dir, mode: 'demo' });
+    const server = createChatServer({ dataDir: dir, mode: 'demo', model: 'mock' });
     try {
       await server.ready;
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
       const restarted = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       const { blockedRun } = await (await fetch(restarted + '/api/sessions/' + session.id)).json();
-      assert.equal(blockedRun.reason, 'outcome-unknown');
-      assert.deepEqual(blockedRun.toolHint, { phase: 'returned', step: 1, batch: 'write (effects.txt)' });
-      assert.equal((await post(restarted + '/api/chat', { sessionId: session.id, message: 'again' })).status, 409);
+      assert.equal(blockedRun, null);
       const { session: sibling } = await (await post(restarted + '/api/sessions', { workspaceId: workspaces[0].id })).json();
-      const refused = await post(restarted + '/api/chat', { sessionId: sibling.id, message: 'hello' });
-      assert.equal(refused.status, 409);
-      assert.equal((await refused.json()).blockedSessionId, session.id);
-      assert.equal((await post(restarted + '/api/runs/acknowledge', { sessionId: session.id, runId: blockedRun.runId, confirmed: true })).status, 200);
-      const allowed = await post(restarted + '/api/chat', { sessionId: sibling.id, message: 'hello' });
-      assert.equal(allowed.status, 200);
-      await allowed.text();
+      for (const id of [sibling.id, session.id]) {
+        const allowed = await post(restarted + '/api/chat', { sessionId: id, message: 'hello' });
+        assert.equal(allowed.status, 200);
+        await allowed.text();
+      }
+      const resumed = await new SessionStore(dir).get(session.id);
+      assert.ok(resumed?.messages.some(message => message.role === 'user' && message.internal && /returned.*write/.test(message.content)));
       assert.equal(await readFile(join(workspaces[0].path, 'effects.txt'), 'utf8'), 'once\n');
     } finally { await server.shutdown(); }
   } finally { child.kill('SIGKILL'); await exited; await rm(dir, { recursive: true, force: true }); }
@@ -137,11 +135,13 @@ for (const fault of ['owner', 'message', 'compaction']) test(`recovery rejects c
     assert.ok(!retry.ok);
     assert.deepEqual(await readFile(main), before);
     assert.equal(await readFile(file, 'utf8'), snapshot);
-    assert.equal((await (await fetch(`${base}/sessions/${session.id}`)).json()).blockedRun.reason, 'save-failed');
+    const detail = await (await fetch(`${base}/sessions/${session.id}`)).json();
+    assert.equal(detail.blockedRun, null);
+    assert.ok(detail.recoveryWarning);
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('restart restores a matching snapshot before allowing acknowledgement', async () => {
+test('restart restores a matching snapshot with no acknowledgement step', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-crash-'));
   const store = new SessionStore(dir);
   const session = await store.create('workspace');
@@ -168,9 +168,8 @@ test('restart restores a matching snapshot before allowing acknowledgement', asy
     assert.equal((await fetch(base + '/' + healthy.id)).status, 200);
     assert.equal((await (await fetch(base + '/' + session.id)).json()).blockedRun.reason, 'save-failed');
     assert.equal(await readFile(main, 'utf8'), '{');
-    assert.equal((await post('acknowledge')).status, 409);
     assert.equal((await post('retry-save')).status, 200);
-    assert.equal((await post('acknowledge')).status, 200);
+    assert.equal((await (await fetch(base + '/' + session.id)).json()).blockedRun, null);
     const restored = (await new SessionStore(dir).get(session.id))!;
     assert.deepEqual(restored.messages,session.messages);
     assert.match(projectContext(restored.messages,restored.compaction)[0]!.content,/first/);
@@ -215,7 +214,7 @@ test('recovery detail distinguishes a pending save from a required manual action
   } finally {release();await server.shutdown();await rm(dir,{recursive:true,force:true});}
 });
 
-for (const repair of [false, true]) test(repair ? 'repaired snapshot narrows hold to its workspace' : 'snapshot-only pending session prevents workspace removal', async () => {
+test('snapshot-only pending session prevents workspace removal', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-owner-'));
   const registry = new WorkspaceRegistry(dir);
   const a = await registry.add(await mkdtemp(join(dir, 'a-')));
@@ -234,28 +233,66 @@ for (const repair of [false, true]) test(repair ? 'repaired snapshot narrows hol
   await writeFile(join(journal, session.id + '.json'), JSON.stringify({ sessionId: session.id, runId, reason: 'save-failed' }));
   const snapshot = join(journal, session.id + '.snapshot');
   const valid = JSON.stringify({ session, runId });
-  await writeFile(snapshot, repair ? '{' : valid);
+  await writeFile(snapshot, valid);
   const server = createChatServer({ dataDir: dir, workspace: a.path, mode: 'demo' });
   try {
     await server.ready;
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
     const post = (path: string, data: object) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-    if (!repair) {
-      assert.equal((await fetch(base + '/workspaces/' + a.id, { method: 'DELETE' })).status, 409);
-      const {PathWorkspaceRegistry}=await import('../packages/host/src/path-workspace-registry.ts');
-      const reopened = new PathWorkspaceRegistry(dir); await reopened.load([]);
-      assert.ok(reopened.get(a.id));
-      return;
-    }
+    assert.equal((await fetch(base + '/workspaces/' + a.id, { method: 'DELETE' })).status, 409);
     const chat = (sessionId: string) => post('/chat', { sessionId, message: 'hello' });
-    assert.equal((await chat(other.id)).status, 409);
-    await writeFile(snapshot, valid);
-    assert.equal((await post('/runs/retry-save', { sessionId: session.id, runId, confirmed: true })).status, 200);
-    assert.equal((await chat(sibling.id)).status, 409);
-    const allowed = await chat(other.id);
-    assert.equal(allowed.status, 200); await allowed.text();
+    const otherResponse = await chat(other.id);
+    assert.equal(otherResponse.status, 200); await otherResponse.text();
+    assert.equal((await post('/runs/retry-save', { sessionId: session.id, runId })).status, 200);
+    const siblingResponse = await chat(sibling.id);
+    assert.equal(siblingResponse.status, 200); await siblingResponse.text();
   } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
+});
+
+for (const snapshot of [undefined, '{', JSON.stringify({ runId: 'lost', session: { id: 'wrong' } })]) test(`unusable snapshot (${snapshot ?? 'missing'}) does not block the session after restart`, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'long-lost-save-'));
+  const workspace = await mkdtemp(join(dir, 'workspace-'));
+  const registry = new WorkspaceRegistry(dir);
+  const { id: workspaceId } = await registry.add(workspace);
+  const store = new SessionStore(dir);
+  const session = await store.create(workspaceId);
+  const journal = join(dir, 'runtime-safety');
+  await mkdir(journal);
+  await writeFile(join(journal, `${session.id}.json`), JSON.stringify({ sessionId: session.id, runId: 'lost', reason: 'save-failed', toolHint: { phase: 'requested', step: 1, batch: 'write (a.txt)' } }));
+  if (snapshot !== undefined) await writeFile(join(journal, `${session.id}.snapshot`), snapshot);
+  const server = createChatServer({ dataDir: dir, workspace, mode: 'demo', model: 'mock' });
+  try {
+    await server.ready;
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+    const detail = async () => (await fetch(`${base}/sessions/${session.id}`)).json();
+    const before = await detail();
+    assert.equal(before.blockedRun, null);
+    assert.ok(before.recoveryWarning);
+    const post = (path: string, body: object) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await post('/runs/retry-save', { sessionId: session.id, runId: 'lost' })).status, 409);
+    const chat = await post('/chat', { sessionId: session.id, message: 'next' });
+    assert.equal(chat.status, 200);
+    await chat.text();
+    assert.ok((await store.get(session.id))?.messages.some(message => message.role === 'user' && message.internal && /write \(a\.txt\)/.test(message.content)));
+    assert.equal((await detail()).recoveryWarning, undefined);
+  } finally { await server.shutdown(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('interruption survives recovered save and the next run checkpoint until history commits', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'long-pending-hint-'));
+  try {
+    await writeFile(join(dir, 's.json'), JSON.stringify({ sessionId: 's', runId: 'old', reason: 'running', toolHint: { phase: 'returned', step: 1, batch: 'write (a.txt)' } }));
+    await writeFile(join(dir, 's.snapshot'), JSON.stringify({ runId: 'old', session: {} }));
+    assert.equal(await new AgentRuntime(dir).retrySave('s', 'old', async () => {}), true);
+    const owner = new AgentRuntime(dir);
+    assert.match(owner.interruptionContext('s')!, /write \(a\.txt\)/);
+    const handle = owner.start({ sessionId: 's', agent: agent(), input: 'next', persist: async () => {} });
+    assert.match(new AgentRuntime(dir).interruptionContext('s')!, /write \(a\.txt\)/);
+    await handle.completion;
+    assert.equal(new AgentRuntime(dir).interruptionContext('s'), undefined);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('stale snapshot cannot be restored for a different interrupted run', async () => {
@@ -264,7 +301,8 @@ test('stale snapshot cannot be restored for a different interrupted run', async 
     await writeFile(join(dir, 'session-one.json'), JSON.stringify({ sessionId: 'session-one', runId: 'current', reason: 'running' }));
     await writeFile(join(dir, 'session-one.snapshot'), JSON.stringify({ runId: 'older', session: {} }));
     const runtime = new AgentRuntime(dir);
-    assert.equal(runtime.getBlocked('session-one')?.reason, 'outcome-unknown');
+    assert.equal(runtime.getBlocked('session-one'), undefined);
+    assert.match(runtime.interruptionContext('session-one')!, /interrupted/);
     assert.equal(await runtime.retrySave('session-one', 'current', async () => assert.fail('must not restore an old run')), false);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -290,7 +328,9 @@ test('failed save persists protection; retry never reruns the agent', async () =
     const instance = agent();
     const handle = runtime.start({ sessionId: 'session-one', agent: instance, input: 'go', persist: async () => { if (++saves === 1) throw new Error('disk failure'); } });
     await assert.rejects(handle.completion, /disk failure/);
-    assert.equal(new AgentRuntime(dir).getBlocked('session-one')?.reason, 'save-failed');
+    const restarted = new AgentRuntime(dir);
+    assert.equal(restarted.getBlocked('session-one'), undefined);
+    assert.equal(restarted.hasLostSave('session-one'), true);
     const count = instance.history.length;
     assert.equal(await runtime.retrySave('session-one', handle.runId), true);
     assert.equal(instance.history.length, count);
@@ -299,28 +339,31 @@ test('failed save persists protection; retry never reruns the agent', async () =
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('unfinished run survives restart and requires matching acknowledgement', async () => {
+test('legacy uncertain runs survive restart as context, not a block', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-recovery-'));
   try {
-    await writeFile(join(dir, 'session-one.json'), JSON.stringify({ sessionId: 'session-one', runId: 'run-one', reason: 'running' }));
-    const runtime = new AgentRuntime(dir);
-    assert.equal(runtime.getBlocked('session-one')?.reason, 'outcome-unknown');
-    assert.equal(runtime.acknowledgeUnknown('session-one', 'wrong'), false);
-    assert.equal(runtime.acknowledgeUnknown('session-one', 'run-one'), true);
-    assert.equal(new AgentRuntime(dir).getBlocked('session-one'), undefined);
+    for (const reason of ['running', 'outcome-unknown']) {
+      await writeFile(join(dir, 'session-one.json'), JSON.stringify({ sessionId: 'session-one', runId: 'run-one', reason }));
+      const runtime = new AgentRuntime(dir);
+      assert.equal(runtime.startConflictCode('session-one'), null);
+      assert.match(runtime.interruptionContext('session-one')!, /interrupted/);
+      await runtime.start({ sessionId: 'session-one', agent: agent(), input: 'next', persist: async () => {} }).completion;
+      assert.equal(new AgentRuntime(dir).interruptionContext('session-one'), undefined);
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('restart recovery saves only and retains human-review protection', async () => {
+test('restart recovery saves only and removes the persistence block', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'long-recovery-'));
   try {
     await writeFile(join(dir, 'session-one.json'), JSON.stringify({ sessionId: 'session-one', runId: 'run-one', reason: 'save-failed' }));
+    await writeFile(join(dir, 'session-one.snapshot'), JSON.stringify({ runId: 'run-one', session: {} }));
     const runtime = new AgentRuntime(dir);
     let saved = 0;
     assert.equal(await runtime.retrySave('session-one', 'wrong', async () => { saved++; }), false);
     assert.equal(await runtime.retrySave('session-one', 'run-one', async () => { saved++; }), true);
     assert.equal(saved, 1);
-    assert.equal(new AgentRuntime(dir).getBlocked('session-one')?.reason, 'outcome-unknown');
+    assert.equal(new AgentRuntime(dir).getBlocked('session-one'), undefined);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -407,10 +450,11 @@ test('recovery cleanup keeps the session locked until it settles', async () => {
       }, cleanup: () => gate });
       await assert.rejects(handle.completion);
       fail = false;
+      if (restarted) await writeFile(join(dir, 'session-one.snapshot'), JSON.stringify({ runId: handle.runId, session: {} }));
       const owner = restarted ? new AgentRuntime(dir) : runtime;
       const saving = owner.retrySave('session-one', handle.runId, async () => {}, () => gate);
       await new Promise(resolve => setImmediate(resolve));
-      assert.equal(owner.acknowledgeUnknown('session-one', handle.runId), false);
+      assert.equal(await owner.retrySave('session-one', handle.runId), false);
       assert.throws(() => owner.start({ sessionId: 'session-one', agent: agent(), input: 'again', persist: async () => {} }), /recovery/);
       release();
       assert.equal(await saving, true);
@@ -428,11 +472,16 @@ test('failed safety commit retains recovery material until retry succeeds', asyn
     let saves = 0;
     let cleaned = false;
     const handle = runtime.start({ sessionId: 'session-one', agent: agent(), input: 'go', persist: async () => {
-      if (++saves === 1) await rm(target);
+      if (++saves === 1) {
+        await writeFile(join(dir, 'session-one.snapshot'), JSON.stringify({ runId: handle.runId, session: {} }));
+        await rm(target);
+        await mkdir(target);
+      }
     }, cleanup: async () => { cleaned = true; } });
     await assert.rejects(handle.completion);
     assert.equal(cleaned, false);
-    assert.equal(new AgentRuntime(dir).getBlocked('session-one')?.reason, 'save-failed');
+    assert.equal(runtime.getBlocked('session-one')?.reason, 'save-failed');
+    await rm(target, { recursive: true });
     assert.equal(await runtime.retrySave('session-one', handle.runId), true);
     assert.equal(cleaned, true);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -445,6 +494,7 @@ test('blocked sessions reject patch and delete; shutdown releases directory owne
   const { mkdir } = await import('node:fs/promises');
   await mkdir(join(dir, 'runtime-safety'));
   await writeFile(join(dir, 'runtime-safety', `${session.id}.json`), JSON.stringify({ sessionId: session.id, runId: 'run-one', reason: 'save-failed' }));
+  await writeFile(join(dir, 'runtime-safety', `${session.id}.snapshot`), JSON.stringify({ session, runId: 'run-one' }));
   const server = createChatServer({ dataDir: dir, mode: 'demo' });
   try {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

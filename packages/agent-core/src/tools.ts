@@ -32,6 +32,8 @@ export interface ToolDefinition<A extends JsonObject = JsonObject> {
   renderForModel?(value: unknown, maxChars: number): string;
   /** True when execution ended without proof that side effects stopped. */
   outcomeUnknown?(value: unknown): boolean;
+  /** Host-owned declaration: safe to execute while verifying an unknown outcome. */
+  readOnly?: boolean;
   /**
    * True when a returned value represents a failed execution.
    *
@@ -291,6 +293,11 @@ export class ToolRegistry {
     const failure = (content: string, key: string, options: Record<string, unknown> = {}): ToolResult => finish(tryTranslate(context.translate, key, options) ?? content, true);
     if (context.signal?.aborted) return failure('Not executed: the run was aborted.', 'feedback.notExecuted');
 
+    // JSON parser errors can contain HTTP credentials, even without an argument preview.
+    if (call.name === 'http_request' && (call.argumentDiagnostic?.errorKey === 'feedback.argumentJson' ||
+        (!call.argumentDiagnostic && call.argumentError !== undefined))) {
+      return failure('The http_request arguments are not valid JSON. The request was not sent.', 'feedback.httpInvalidJson');
+    }
     if (call.argumentDiagnostic) return failure(call.argumentError ?? '', call.argumentDiagnostic.errorKey, call.argumentDiagnostic.errorOptions);
     const tool = this.tools.get(call.name);
     if (tool === undefined) {
@@ -305,6 +312,10 @@ export class ToolRegistry {
 
     const issues = validateToolArguments(tool.parameters, call.arguments);
     if (issues.length > 0) {
+      // Schema issue paths can contain request-supplied keys, including header names.
+      if (call.name === 'http_request') {
+        return failure('The http_request arguments do not match the tool schema. The request was not sent.', 'feedback.httpInvalidArguments');
+      }
       return failure(`Invalid arguments for tool "${call.name}": ${formatIssues(issues)}.`, 'feedback.invalidArguments', { tool: call.name, issues: issues.slice(0, 20).map(issue => (issue.errorKey && tryTranslate(context.translate, issue.errorKey, issue.errorOptions)) || `${issue.path} ${issue.message}`).join('; ') + (issues.length > 20 ? '; …' : '') });
     }
 

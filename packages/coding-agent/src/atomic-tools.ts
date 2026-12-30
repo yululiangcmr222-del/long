@@ -127,6 +127,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
   const tools: ToolDefinition<any>[] = [
     defineTool({
       name: 'list',
+      readOnly: true,
       description:
         'List a directory. Returns name, type (dir/file/other), size and modification time, directories first.',
       parameters: {
@@ -168,6 +169,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'read',
+      readOnly: true,
       promptGuidelines: ['用 read 检查文件，按需用 offset/limit 分页；读取足以理解行为的上下文，规则密集或互相引用的文件必要时完整读取。避免无目的重复读取，不得遗漏相关规则。'],
       renderForModel: (value, maxChars) => {
         const { path, offset, lines, totalLines, content } = value as {
@@ -366,6 +368,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'stat',
+      readOnly: true,
       description: 'Return type, size and modification time for a path, or exists=false when it is missing.',
       parameters: {
         type: 'object',
@@ -439,6 +442,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
 
     defineTool({
       name: 'search',
+      readOnly: true,
       description:
         'Search file contents by regular expression. Skips node_modules/.git/dist and binary files; returns file, line and matching text.',
       parameters: {
@@ -505,6 +509,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
     tools.push(
       defineTool({
         name: 'http_request',
+        outcomeUnknown: value => (value as { outcomeUnknown?: boolean }).outcomeUnknown === true,
         description:
           'Send an HTTP(S) request and return status, headers and raw body text (default 16 KiB). Check truncated before drawing conclusions. For HTML pages, prefer bash to extract relevant text before returning it; do not return entire HTML documents. Increase maxBytes only when raw content is needed.',
         parameters: {
@@ -539,26 +544,38 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
             ? AbortSignal.any([context.signal, AbortSignal.timeout(timeoutMs)])
             : AbortSignal.timeout(timeoutMs);
 
-          const headers: Record<string, string> = {};
-          for (const [key, value] of Object.entries(args.headers ?? {})) {
-            if (typeof value === 'string') headers[key] = value;
+          const headers = new Headers();
+          try {
+            for (const [key, value] of Object.entries(args.headers ?? {})) {
+              if (typeof value === 'string') headers.append(key, value);
+            }
+          } catch {
+            throw new ToolInputError('Invalid HTTP request headers.', 'feedback.invalidHttpHeaders');
           }
 
-          const response = await fetch(url, {
-            method,
-            headers,
-            ...(method === 'GET' || method === 'HEAD' || args.body === undefined ? {} : { body: args.body }),
-            signal,
-            redirect: 'follow',
-          });
-
-          const { text, truncated } = await readCapped(response, Math.min(args.maxBytes ?? 16 * 1024, maxResponseBytes));
+          const readOnly = method === 'GET' || method === 'HEAD';
+          signal.throwIfAborted();
+          let response: Response | undefined;
+          let body: Awaited<ReturnType<typeof readCapped>>;
+          try {
+            response = await fetch(url, {
+              method, headers, signal, redirect: 'follow',
+              ...(!readOnly && args.body !== undefined ? { body: args.body } : {}),
+            });
+            body = await readCapped(response, Math.min(args.maxBytes ?? 16 * 1024, maxResponseBytes));
+          } catch (error) {
+            // Fetch cannot tell us whether a failed request reached or changed the server.
+            if (readOnly) throw error;
+            return { outcomeUnknown: true, ...(response && { status: response.status }), error: error instanceof Error ? error.message : String(error) };
+          }
+          const { text, truncated } = body;
           const responseHeaders: Record<string, string> = {};
           response.headers.forEach((value, key) => {
             responseHeaders[key] = value;
           });
           return {
-            url: response.url,
+            // The final URL can carry request credentials in its query string.
+            url: response.url.replace(/[?#].*$/u, ''),
             status: response.status,
             statusText: response.statusText,
             headers: responseHeaders,
@@ -578,7 +595,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
         outcomeUnknown: (value) => (value as ShellResult).outcomeUnknown === true,
         isError: (value) => {
           const result = value as ShellResult;
-          return result.timedOut === true || result.aborted === true || result.cleanupTimedOut === true || result.outcomeUnknown === true;
+          return result.timedOut === true || result.cleanupTimedOut === true || result.outcomeUnknown === true;
         },
         renderForModel: (value) => {
           const result = value as ShellResult;
@@ -588,6 +605,7 @@ export function createAtomicTools(options: AtomicToolOptions = {}): ToolDefiniti
             result.aborted ? 'aborted=true' : '',
             result.cleanupConfirmed ? 'cleanupConfirmed=true' : '',
             result.outcomeUnknown ? 'outcomeUnknown=true' : '',
+            result.cleanupConfirmed ? 'Previous writes and remote effects are not rolled back or verified. Check state before retrying.' : '',
             result.stdoutTruncated ? 'stdoutTruncated=true' : '',
             result.stderrTruncated ? 'stderrTruncated=true' : '',
             result.outputFileTruncated ? 'outputFileTruncated=true' : '',
@@ -785,10 +803,13 @@ function parseHttpUrl(input: string): string {
   try {
     parsed = new URL(input);
   } catch {
-    throw new ToolInputError(`URL 无效：${input}`, 'feedback.invalidUrl', { url: input });
+    throw new ToolInputError('HTTP URL 无效。', 'feedback.invalidUrl');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new ToolInputError(`只支持 http/https，收到 ${parsed.protocol}`, 'feedback.invalidProtocol', { protocol: parsed.protocol });
+    throw new ToolInputError('只支持 http/https URL。', 'feedback.invalidProtocol');
+  }
+  if (parsed.username || parsed.password) {
+    throw new ToolInputError('HTTP URLs must not contain credentials.', 'feedback.httpUrlCredentials');
   }
   return parsed.toString();
 }
@@ -852,9 +873,6 @@ export function runShell(
     const launch = launchShellCommand(bash, command, {
       cwd: options.cwd,
       confirmationFile,
-      // Guarded Windows commands pay for a PowerShell start-up; keep the
-      // pre-existing path when no tool-level timeout can be hit.
-      guard: options.timeoutMs !== undefined,
     });
     const child = launch.child;
 
@@ -873,10 +891,9 @@ export function runShell(
     let deadlineStarted = false;
     const cleanupWarning = 'Process cleanup could not be confirmed; output is incomplete and background work may remain. Inspect processes and side effects before continuing.';
     const closing = watchProcessClose(child, () => {
+      requestTermination();
       cleanupTimedOut = true;
-      finish(child.exitCode, {
-        warning: cleanupWarning,
-      });
+      finish(child.exitCode, { warning: cleanupWarning });
     });
     const requestTermination = () => {
       if (terminationRequested) return;
@@ -889,18 +906,12 @@ export function runShell(
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
 
-    // Starting the guard can take a PowerShell/Add-Type startup. Keep a
-    // separate last-resort startup bound, but do not charge that overhead to
-    // the command deadline: the user's timeout starts when the helper admits
-    // bash through its stdin gate.
-    if (options.timeoutMs !== undefined) {
-      startupTimer = setTimeout(() => {
-        if (settled || deadlineStarted) return;
-        deadlineStarted = true;
-        timedOut = true;
-        requestTermination();
-      }, Math.max(30_000, options.timeoutMs));
-    }
+    // Bound guard startup independently of the command deadline, even for untimed commands.
+    if (!terminationRequested) startupTimer = setTimeout(() => {
+      if (settled || deadlineStarted) return;
+      timedOut = true;
+      requestTermination();
+    }, 30_000);
     void launch.ready.then((started) => { if (started) startDeadline(); });
 
     function startDeadline(): void {
@@ -938,7 +949,7 @@ export function runShell(
       }
       const note = (key: string, fallback: string, params?: Record<string, string | number>) => tryTranslate(options.translate, `feedback.shell_${key}`, params) ?? fallback;
       const cleanupConfirmed = terminationRequested && closeObserved;
-      const outcomeUnknown = aborted || cleanupTimedOut || (terminationRequested && !cleanupConfirmed);
+      const outcomeUnknown = cleanupTimedOut || (terminationRequested && !cleanupConfirmed);
       const warning = [
         typeof extra?.warning === 'string' ? note('cleanup', extra.warning) : '',
         timedOut
@@ -946,7 +957,6 @@ export function runShell(
             ? note('timeoutCleaned', 'Command timed out and the guarded process tree was stopped with no active processes left; output is incomplete and previous changes are not undone. Do not rerun the same command unchanged; narrow the scope or increase timeoutMs before retrying.')
             : note('timeout', 'Command timed out; termination was requested, but detached or remote work may remain and prior side effects are not undone. Inspect output and external operations before retrying.')
           : '',
-        aborted ? note('aborted', 'Command aborted; results are incomplete.') : '',
         exitCode !== 0 && exitCode !== null && !timedOut && !aborted ? note('exit', `Command exited with code ${exitCode}; inspect stderr.`, { code: exitCode }) : '',
         truncated ? note('preview', 'Output is a head/tail preview; read outputFile for details.') : '',
         outputFileTruncated ? note('limit', 'Saved output reached the 16 MiB limit and is also incomplete.') : '',

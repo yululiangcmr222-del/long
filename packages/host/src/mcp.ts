@@ -23,12 +23,30 @@ function expand(values: Record<string, string> = {}): Record<string, string> {
   })]));
 }
 
-async function connectServers(entries: readonly (readonly [string, ServerConfig])[], expandValues = true): Promise<{ tools: ToolDefinition<any>[]; close(): Promise<void> }> {
-  const clients: Client[] = [];
+// The SDK request signal does not cover transport startup or the initialized notification.
+async function duringMcpSetup<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  let onAbort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try { return await Promise.race([work, cancelled]); }
+  finally { signal.removeEventListener('abort', onAbort); }
+}
+
+async function connectServers(entries: readonly (readonly [string, ServerConfig])[], expandValues = true, signal?: AbortSignal) {
+  const disconnects: (() => Promise<void>)[] = [];
   const tools: ToolDefinition<any>[] = [];
-  const close = async () => { await Promise.allSettled(clients.map(client => client.close())); };
+  let connected = true;
+  const close = async () => {
+    connected = false;
+    await Promise.allSettled(disconnects.map(disconnect => disconnect()));
+  };
   try {
     for (const [name, item] of entries) {
+      signal?.throwIfAborted();
       if (!/^[a-zA-Z0-9_-]{1,24}$/.test(name) || !item || typeof item !== 'object' || Array.isArray(item)) throw localizedError('server.mcpServer', { name });
       if (item.disabled !== undefined && typeof item.disabled !== 'boolean') throw localizedError('server.mcpDisabled', { name });
       if (item.disabled) continue;
@@ -53,25 +71,25 @@ async function connectServers(entries: readonly (readonly [string, ServerConfig]
         transport = new StreamableHTTPClientTransport(url, { requestInit: { headers, redirect: 'error' } });
       }
       const client = new Client({ name: 'long', version: '0.1.0' });
-      clients.push(client);
       let unavailable = false;
       let disconnecting: Promise<void> | undefined;
       const disconnect = () => {
+        connected = false;
         unavailable = true;
         return disconnecting ??= client.close();
       };
-      client.onclose = () => { unavailable = true; };
+      disconnects.push(disconnect);
+      client.onclose = () => { connected = false; unavailable = true; };
       let initializationTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await Promise.race([
+        await duringMcpSetup(Promise.race([
           client.connect(transport, { timeout }),
           new Promise<never>((_, reject) => {
             initializationTimer = setTimeout(() => reject(new McpError(ErrorCode.RequestTimeout, 'Initialization deadline exceeded')), timeout);
           }),
-        ]);
+        ]), signal);
       } catch (error) {
-        // Closing the transport aborts HTTP requests, including the initialized notification.
-        await client.close();
+        signal?.throwIfAborted();
         throw localizedError('server.mcpInit', { name, error: diagnostic(error) });
       } finally { clearTimeout(initializationTimer); }
       const discoveryDeadline = Date.now() + timeout;
@@ -79,10 +97,15 @@ async function connectServers(entries: readonly (readonly [string, ServerConfig]
       let cursor: string | undefined;
       const cursors = new Set<string>();
       do {
+        signal?.throwIfAborted();
         if (++pages > 64 || Date.now() >= discoveryDeadline) throw localizedError('server.mcpDiscoveryLimit', { name });
         let page;
-        try { page = await client.listTools(cursor ? { cursor } : {}, { timeout: Math.max(1, discoveryDeadline - Date.now()) }); }
-        catch (error) { throw localizedError('server.mcpDiscovery', { name, error: diagnostic(error) }); }
+        try {
+          page = await duringMcpSetup(client.listTools(cursor ? { cursor } : {}, { timeout: Math.max(1, discoveryDeadline - Date.now()) }), signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw localizedError('server.mcpDiscovery', { name, error: diagnostic(error) });
+        }
         for (const tool of page.tools) {
           const exposedName = `mcp_${name}_${tool.name}`;
           if (!/^[a-zA-Z0-9_-]{1,64}$/.test(exposedName) || tools.some(existing => existing.name === exposedName)) throw localizedError('server.mcpTool', { name: exposedName });
@@ -113,7 +136,8 @@ async function connectServers(entries: readonly (readonly [string, ServerConfig]
         if (cursor) cursors.add(cursor);
       } while (cursor);
     }
-    return { tools, close };
+    signal?.throwIfAborted();
+    return { tools, close, isConnected: () => connected };
   } catch (error) { await close(); throw error; }
 }
 
@@ -149,7 +173,7 @@ function pairMap(value: unknown, field: string, name: string): Record<string, st
 }
 
 /** Connect MCP servers supplied by an ACP client for one session. Values are literal, not env templates. */
-export async function connectAcpMcp(value: unknown): Promise<{ tools: ToolDefinition<any>[]; close(): Promise<void> }> {
+export async function connectAcpMcp(value: unknown, signal?: AbortSignal) {
   if (!Array.isArray(value) || value.length > 32) throw localizedError('server.mcpConfig', { name: 'client' });
   const entries: [string, ServerConfig][] = [];
   const names = new Set<string>();
@@ -180,5 +204,5 @@ export async function connectAcpMcp(value: unknown): Promise<{ tools: ToolDefini
     }
     entries.push([name, config]);
   }
-  return await connectServers(entries, false);
+  return await connectServers(entries, false, signal);
 }

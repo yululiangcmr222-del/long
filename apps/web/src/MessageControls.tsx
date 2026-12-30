@@ -39,7 +39,7 @@ export const FileChanges=memo(function FileChanges({tools}:{tools:Array<{call?:T
 });
 
 type Stats=NonNullable<Snapshot['runs']>[number];
-const endings=new Map([['length','feedback.length'],['max-steps','feedback.steps'],['content-filter','feedback.filter'],['aborted','feedback.aborted'],['error','feedback.error']]);
+const endings=new Map([['length','feedback.length'],['max-steps','feedback.steps'],['content-filter','feedback.filter'],['error','feedback.error']]);
 let compactFormat:Intl.NumberFormat|undefined;
 let compactLocale:string|undefined;
 export function RunUsage({run}:{run:Stats}){

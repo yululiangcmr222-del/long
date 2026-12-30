@@ -147,6 +147,27 @@ async function api(baseUrl: string, method: string, path: string, body?: unknown
   });
 }
 
+test('chat keeps partial model text in history and records the run as failed', async () => {
+  const app = await startServer();
+  try {
+    app.provider.stream = async function* () {
+      yield { type: 'text-delta', text: 'partial evidence' };
+      throw new Error('upstream stream lost');
+    };
+    const { workspaces } = await (await api(app.baseUrl, 'GET', '/api/workspaces')).json();
+    const { session } = await (await api(app.baseUrl, 'POST', '/api/sessions', { workspaceId: workspaces[0].id })).json();
+    const response = await api(app.baseUrl, 'POST', '/api/chat', { sessionId: session.id, message: 'go' });
+    assert.equal(response.status, 200);
+    const stream = await response.text();
+    assert.match(stream, /partial evidence/);
+    assert.match(stream, /upstream stream lost/);
+    const detail = await (await api(app.baseUrl, 'GET', `/api/sessions/${session.id}`)).json();
+    assert.deepEqual(detail.messages.findLast((message: { role: string }) => message.role === 'assistant'), { role: 'assistant', content: 'partial evidence', toolCalls: [] });
+    assert.equal(detail.runs.at(-1).finishReason, 'error');
+    assert.equal(detail.runs.at(-1).aborted, undefined);
+  } finally { await app.close(); }
+});
+
 test('streamed manual compaction handles legacy messages, retries, recovery and terminal errors', async () => {
   const {requestCompact} = await import('@long/shared/compact-request');
   const {SessionStore} = await import('../packages/host/src/chat-store.ts');
@@ -792,7 +813,7 @@ describe('chat server: run limits', () => {
     assert.match(css, /:focus-visible\s*\{ outline: 2px solid var\(--ring\)/);
   });
 
-  test('acknowledgement rejects cross-site, non-JSON, unconfirmed and stale requests', async () => {
+  test('save retry rejects cross-site, non-JSON and stale requests; acknowledgement is gone', async () => {
     const server = await startServer();
     try {
       const rejectedHeaders: Record<string, string>[] = [
@@ -800,15 +821,13 @@ describe('chat server: run limits', () => {
         { 'content-type': 'text/plain' },
       ];
       for (const headers of rejectedHeaders) {
-        const response = await fetch(`${server.baseUrl}/api/runs/acknowledge`, {
-          method: 'POST', headers, body: JSON.stringify({ sessionId: 's', runId: 'stale', confirmed: true }),
+        const response = await fetch(`${server.baseUrl}/api/runs/retry-save`, {
+          method: 'POST', headers, body: JSON.stringify({ sessionId: 's', runId: 'stale' }),
         });
         assert.equal(response.status, 403);
       }
-      for (const confirmed of [false, true]) {
-        const response = await api(server.baseUrl, 'POST', '/api/runs/acknowledge', { sessionId: 's', runId: 'stale', confirmed });
-        assert.equal(response.status, 409);
-      }
+      assert.equal((await api(server.baseUrl, 'POST', '/api/runs/retry-save', { sessionId: 's', runId: 'stale' })).status, 409);
+      assert.equal((await api(server.baseUrl, 'POST', '/api/runs/acknowledge', { sessionId: 's', runId: 'stale' })).status, 405);
     } finally { await server.close(); }
   });
   test('new mutation endpoints reject cross-origin requests and stale steering', async () => {

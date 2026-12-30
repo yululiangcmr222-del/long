@@ -1,6 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readEvents } from '../apps/web/src/stream.ts';
+import { channelFor } from '../apps/web/src/runs.ts';
+
+test('cancelling manual compaction clears progress and preserves the draft', async t => {
+  t.mock.method(globalThis, 'fetch', (_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const signal = init.signal!;
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  const animationFrame = Object.getOwnPropertyDescriptor(globalThis, 'cancelAnimationFrame');
+  Object.defineProperty(globalThis, 'cancelAnimationFrame', { value: () => {}, configurable: true });
+  try {
+    const channel = channelFor('cancel-compaction');
+    channel.edit('/compact keep this');
+    const pending = channel.compact(channel.draft);
+    assert.ok(channel.notice());
+    channel.cancelCompact();
+    await pending;
+    assert.equal(channel.notice(), '');
+    assert.equal(channel.busy(), false);
+    assert.equal(channel.draft, '/compact keep this');
+  } finally {
+    if (animationFrame) Object.defineProperty(globalThis, 'cancelAnimationFrame', animationFrame);
+    else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
+  }
+});
 
 test('malformed SSE cancels the unfinished transport',async()=>{
   let cancelled=false;

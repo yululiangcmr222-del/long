@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AbortedError, ProviderError, isAbortError } from '../errors.ts';
+import { AbortedError, ProviderError } from '../errors.ts';
 import type { ChatRequest, LLMProvider, ProviderEvent } from '../provider.ts';
 import { parseJsonChunk, readSSE } from '../transport/sse.ts';
 import type { FinishReason, JsonObject, Message, Usage } from '../types.ts';
@@ -141,7 +141,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         }
       }
     } catch (error) {
-      if (isAbortError(error) || request.signal?.aborted) throw new AbortedError();
+      if (request.signal?.aborted) throw new AbortedError();
       if (error instanceof ProviderError) throw error;
       throw new ProviderError(`Failed to read the provider stream: ${error instanceof Error ? error.message : String(error)}`, {
         cause: error,
@@ -201,7 +201,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
           ...(signal ? { signal } : {}),
         });
       } catch (error) {
-        if (isAbortError(error) || signal?.aborted) throw new AbortedError();
+        if (signal?.aborted) throw new AbortedError();
         if (attempt >= maxRetries) {
           throw new ProviderError(
             `Request to ${url} failed: ${error instanceof Error ? error.message : String(error)}`,

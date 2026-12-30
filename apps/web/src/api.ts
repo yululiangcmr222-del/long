@@ -31,10 +31,11 @@ export interface Snapshot {
   page: number;
   pages: number;
   offset: number;
-  startConflict?: {error?:string;temporary?:boolean;blockedSessionId?:string} | null;
+  startConflict?: {error?:string;temporary?:boolean} | null;
   activeRun?: { runId: string; cancelling?:boolean; preview?:{input:HistoryMessage; events:ChatEvent[]; truncated:boolean} } | null;
   recoveryPending?:boolean;
-  blockedRun?: {reason:string;runId:string;recoveryAction?:string|null;toolHint?:string|{phase:string;step:number;batch:number}} | null;
+  recoveryWarning?:string;
+  blockedRun?: {reason:string;runId:string;recoveryAction?:string|null;toolHint?:string|{phase:string;step:number;batch:string}} | null;
   workspaceUnavailable?: boolean;
 }
 

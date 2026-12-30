@@ -1,5 +1,5 @@
 import { tryTranslate } from './translation.ts';
-import { HarnessError, errorMessage, isAbortError } from '@long/ai';
+import { HarnessError, ProviderError, errorMessage, isAbortError } from '@long/ai';
 import type { LLMProvider } from '@long/ai';
 import type { ToolDefinition, ToolResult } from './tools.ts';
 import { ToolRegistry, isToolRegistry } from './tools.ts';
@@ -198,7 +198,6 @@ export class Agent {
     options: RunOptions = {},
   ): AsyncGenerator<AgentEvent, void, void> {
     if (this.running) throw new HarnessError('Agent is already running.');
-    if (this.unsafeOutcome) throw new HarnessError('Previous tool outcome is unknown; automatic continuation is blocked.');
     this.running = true;
     this.acceptingSteering = true;
     const start = this.conversation.length;
@@ -214,7 +213,7 @@ export class Agent {
         } else if (message.role === 'tool') pending.delete(message.toolCallId);
       }
       for (const result of this.skipToolCalls([...pending.values()], 'Run ended before a tool result was committed; execution outcome is unknown.')) {
-        this.conversation.push(toolMessage(result));
+        this.conversation.push(toolMessage({ ...result, outcomeUnknown: true }));
       }
       this.acceptingSteering = false;
       for (const {content,id} of this.steering.splice(0)) this.conversation.push({ role: 'user', content, ...(id && {steering:{id,applied:false}}) });
@@ -240,6 +239,7 @@ export class Agent {
     let finishReason: FinishReason = 'stop';
     let aborted = false;
     let error: unknown;
+    let recoveredProviderFailure = false;
 
     while (steps < this.maxSteps) {
       if (signal?.aborted) {
@@ -272,6 +272,7 @@ export class Agent {
         : signal;
       const assembler = new TurnAssembler();
       let turnError: unknown;
+      let streamFailed = false;
       try {
         for await (const event of this.provider.stream({
           model: this.model,
@@ -290,26 +291,38 @@ export class Agent {
           else if (event.type === 'reasoning-delta') yield { type: 'reasoning-delta', step, text: event.text };
         }
       } catch (caught) {
-        turnError = caught;
-      }
-
-      if (turnError !== undefined) {
-        if (summarizing && !signal?.aborted) {
-          finishReason = 'error';
-          error = new RunDiagnostic(`阶段总结失败：${errorMessage(turnError)}`, 'feedback.summaryFailed', { reason: errorMessage(turnError) });
-          yield { type: 'error', step, error };
-        } else if (isAbortError(turnError) || signal?.aborted) {
-          aborted = true;
-          finishReason = 'aborted';
-        } else {
-          finishReason = 'error';
-          error = turnError;
-          yield { type: 'error', step, error: turnError };
-        }
-        break;
+        streamFailed = true;
+        turnError = caught ?? new HarnessError('The provider stream failed.');
       }
 
       const turn = assembler.finish();
+      if (streamFailed) {
+        const committedTools = this.conversation.at(-1)?.role === 'tool';
+        const retryable = isAbortError(turnError) || (turnError instanceof ProviderError && turnError.retryable);
+        // Retry only the model request, and never splice a partial reply into a fresh one.
+        if (!signal?.aborted && !summarizing && !recoveredProviderFailure && step < this.maxSteps && !turn.text && (committedTools || retryable)) {
+          recoveredProviderFailure = true;
+          if (committedTools) this.conversation.push({ role: 'user', internal: true,
+            content: 'The last model response failed before it could complete. Continue from the committed tool results; do not replay completed calls.' });
+          continue;
+        }
+        aborted = signal?.aborted === true;
+        finishReason = aborted ? 'aborted' : 'error';
+        if (turn.text) {
+          const message: AssistantMessage = { role: 'assistant', content: turn.text, toolCalls: [] };
+          this.conversation.push(message);
+          lastText = turn.text;
+          if (turn.usage) totalUsage = addUsage(totalUsage, turn.usage);
+          yield { type: 'step-finish', step, message, usage: turn.usage ?? emptyUsage(), finishReason };
+        }
+        if (!aborted) {
+          error = summarizing
+            ? new RunDiagnostic(`阶段总结失败：${errorMessage(turnError)}`, 'feedback.summaryFailed', { reason: errorMessage(turnError) })
+            : turnError;
+          yield { type: 'error', step, error };
+        }
+        break;
+      }
       if (turn.usage !== undefined) totalUsage = addUsage(totalUsage, turn.usage);
 
       const message: AssistantMessage = {
@@ -396,15 +409,6 @@ export class Agent {
         yield { type: 'tool-result', step, result };
       }
 
-      if (this.unsafeOutcome) {
-        finishReason = 'error';
-        const uncertain = results.find((result) => result.outcomeUnknown);
-        const detail = uncertain ? `工具「${uncertain.call.name}」超时或中断` : '工具超时或中断';
-        error = new RunDiagnostic(`${detail}，请核查后继续。`, uncertain ? 'feedback.toolInterrupted' : 'feedback.unknownToolInterrupted', uncertain ? { tool: uncertain.call.name } : {});
-        yield { type: 'error', step, error };
-        yield stepFinish('error');
-        break;
-      }
       if (signal?.aborted) {
         aborted = true;
         finishReason = 'aborted';
@@ -459,7 +463,18 @@ export class Agent {
     history: readonly Message[],
     signal: AbortSignal | undefined,
   ): Promise<ToolResult[]> {
-    const executeOne = (call: ToolCall): Promise<ToolResult> => this.executeOneTool(call, history, signal);
+    const verifyOnly = this.unsafeOutcome;
+    const readOnly = new Set(['read', 'list', 'stat', 'search']);
+    let uncertain = false;
+    const executeOne = async (call: ToolCall): Promise<ToolResult> => {
+      if (verifyOnly && this.registry.get(call.name)?.readOnly !== true) return this.skipToolCalls([call],
+        tryTranslate(this.translate, 'feedback.verifyBeforeRetry') ?? 'Not executed: an earlier operation has an unknown outcome. Only read-only checks are allowed for the rest of this run.')[0]!;
+      if (uncertain) return this.skipToolCalls([call], 'Not executed: an earlier call in this batch has an unknown outcome.')[0]!;
+      const result = await this.executeOneTool(call, history, signal);
+      uncertain ||= result.outcomeUnknown === true;
+      this.unsafeOutcome ||= uncertain;
+      return result;
+    };
 
     if (!this.parallelToolCalls) {
       const results: ToolResult[] = [];
@@ -467,7 +482,6 @@ export class Agent {
       return results;
     }
     if (this.parallelToolCalls === 'read-only') {
-      const readOnly = new Set(['read', 'list', 'stat', 'search']);
       const results: ToolResult[] = [];
       let pending: ToolCall[] = [];
       const flush = async () => {
@@ -493,48 +507,38 @@ export class Agent {
   /**
    * Execute one tool call with a hard timeout.
    *
-   * The timeout both aborts the context signal (so a cooperative tool stops
-   * early) and wins the race, so a tool that ignores its signal still cannot
-   * hang the run.
+   * Signal the tool first, then give it a bounded window to report cleanup.
    */
   private async executeOneTool(
     call: ToolCall,
     history: readonly Message[],
     signal: AbortSignal | undefined,
   ): Promise<ToolResult> {
-    if (this.unsafeOutcome) {
-      return { call, content: 'Not executed: a previous tool outcome is unknown.', isError: true, durationMs: 0 };
-    }
     const startedAt = Date.now();
     const controller = new AbortController();
-    let cancelTimer: NodeJS.Timeout | undefined;
-    let resolveCancellation!: (result: ToolResult) => void;
-    const cancellation = new Promise<ToolResult>(resolve => { resolveCancellation = resolve; });
-    const forwardAbort = () => {
-      controller.abort(signal?.reason);
-      // Allow process tools to finish their 5s cleanup before abandoning an uncooperative tool.
-      cancelTimer ??= setTimeout(() => {
-        this.unsafeOutcome = true;
-        resolveCancellation({ call, content: tryTranslate(this.translate, 'feedback.toolCancelDetail', { tool: call.name, milliseconds: 10000 }) ?? `Tool "${call.name}" did not settle within 10000ms of cancellation. Execution outcome is unknown; side effects may still be running.`,
-          diagnostic: { kind: 'cancelTimeout', milliseconds: 10000 }, isError: true, outcomeUnknown: true, durationMs: Date.now() - startedAt });
-      }, 10000);
-    };
-    if (signal !== undefined) {
-      if (signal.aborted) forwardAbort();
-      else signal.addEventListener('abort', forwardAbort, { once: true });
-    }
-
     const timeoutMs = this.toolTimeoutMs;
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<ToolResult>((resolve) => {
-      if (timeoutMs <= 0) return;
-      timer = setTimeout(() => {
-        this.unsafeOutcome = true;
-        const message = `Tool "${call.name}" timed out after ${timeoutMs}ms. Execution outcome is unknown; side effects may still be running.`;
-        controller.abort(new Error(message));
-        resolve({ call, content: tryTranslate(this.translate, 'feedback.toolTimeoutDetail', { tool: call.name, milliseconds: timeoutMs }) ?? message, diagnostic: { kind: 'timeout', milliseconds: timeoutMs }, isError: true, outcomeUnknown: true, durationMs: timeoutMs });
-      }, timeoutMs);
-    });
+    const cleanupMs = 5500; // Process tools bound their cleanup to 5s.
+    let cleanupTimer: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    let cancelled = false;
+    let resolveUnsettled!: (result: ToolResult) => void;
+    const unsettled = new Promise<ToolResult>(resolve => { resolveUnsettled = resolve; });
+    const stop = (timeout: boolean) => {
+      if (controller.signal.aborted) return;
+      timedOut = timeout;
+      cancelled = !timeout;
+      controller.abort(timeout ? new Error(`Tool timed out after ${timeoutMs}ms.`) : signal?.reason);
+      cleanupTimer = setTimeout(() => {
+        const milliseconds = timeout ? timeoutMs : cleanupMs;
+        const content = tryTranslate(this.translate, timeout ? 'feedback.toolTimeoutDetail' : 'feedback.toolCancelDetail', { tool: call.name, milliseconds })
+          ?? `Tool "${call.name}" ${timeout ? `timed out after ${timeoutMs}ms` : 'was cancelled'} and did not settle; cleanup and outcome could not be confirmed.`;
+        resolveUnsettled({ call, content, diagnostic: { kind: timeout ? 'timeout' : 'cancelTimeout', milliseconds }, isError: true, outcomeUnknown: true, durationMs: Date.now() - startedAt });
+      }, cleanupMs);
+    };
+    const forwardAbort = () => stop(false);
+    if (signal?.aborted) return this.skipToolCalls([call], tryTranslate(this.translate, 'feedback.notExecuted') ?? 'Not executed: the run was aborted.')[0]!;
+    signal?.addEventListener('abort', forwardAbort, { once: true });
+    const timer = timeoutMs > 0 ? setTimeout(() => stop(true), timeoutMs) : undefined;
 
     try {
       const execution = this.registry
@@ -547,12 +551,22 @@ export class Agent {
           isError: true,
           durationMs: 0,
         }));
-      const result = await Promise.race([execution, cancellation, timeout]);
-      if (result.outcomeUnknown) this.unsafeOutcome = true;
+      const result = await Promise.race([execution, unsettled]);
+      if (cancelled) {
+        result.diagnostic ??= { kind: 'cancelled-after-start', milliseconds: Date.now() - startedAt };
+        result.isError = true;
+        result.outcomeUnknown = true;
+        result.modelContent = `The tool returned after cancellation was requested; its external effects are uncertain.\n${result.modelContent ?? result.content}`;
+      } else if (timedOut && !result.diagnostic) {
+        result.diagnostic = { kind: 'timeout', milliseconds: timeoutMs };
+        result.isError = true;
+        const detail = `The tool exceeded its ${timeoutMs}ms deadline; the following result was received after requesting cleanup.`;
+        result.modelContent = `${detail}\n${result.modelContent ?? result.content}`;
+      }
       return result;
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      clearTimeout(cancelTimer);
+      clearTimeout(timer);
+      clearTimeout(cleanupTimer);
       signal?.removeEventListener('abort', forwardAbort);
     }
   }
@@ -569,7 +583,8 @@ function toolMessage(result: ToolResult): Message {
     ...(result.outputPreview && { outputPreview: result.outputPreview }),
     ...(result.failure && { failure: result.failure }),
     ...(result.diagnostic && { diagnostic: result.diagnostic }),
-    ...(result.modelContent !== undefined ? { modelContent: result.modelContent } : {}),
+    ...(result.outcomeUnknown ? { outcomeUnknown: true, modelContent: `Execution outcome is unknown. Do not repeat the operation blindly; use a read-only status check where available before deciding what to do next.\n${result.modelContent ?? result.content}` }
+      : result.modelContent !== undefined ? { modelContent: result.modelContent } : {}),
     isError: result.isError,
   };
 }

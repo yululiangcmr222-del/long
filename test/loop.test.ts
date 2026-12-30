@@ -321,8 +321,7 @@ describe('Agent: tool calling', () => {
   });
 
   test('times out a tool, even one that ignores its signal', async () => {
-    // The timeout aborts the context signal *and* wins the race, so a tool that
-    // never settles cannot hang the run.
+    // A tool that ignores cancellation cannot hold the loop indefinitely.
     const stubborn = defineTool({
       name: 'slow',
       description: 'never settles',
@@ -332,7 +331,8 @@ describe('Agent: tool calling', () => {
 
     const provider = new MockProvider([
       toolCallTurn([{ id: 'call_slow', name: 'slow', arguments: {} }]),
-      textTurn('gave up'),
+      textTurn('reported uncertainty'),
+      textTurn('next request'),
     ]);
     const agent = new Agent({ provider, model: 'mock-1', tools: [stubborn], toolTimeoutMs: 20, translate() { throw Error('translator failed'); } });
     const result = await agent.runToCompletion('go');
@@ -340,14 +340,11 @@ describe('Agent: tool calling', () => {
     assert.equal(toolMessage.isError, true);
     assert.match(toolMessage.content, /timed out after 20ms/);
     assert.deepEqual(toolMessage.diagnostic, { kind: 'timeout', milliseconds: 20 });
-    assert.match(String(result.error), /工具「slow」超时或中断/);
-    assert.equal((result.error as { localeKey?: string }).localeKey, 'feedback.toolInterrupted');
-    assert.deepEqual((result.error as { localeOptions?: unknown }).localeOptions, { tool: 'slow' });
-    assert.match(String(result.error), /请核查后继续/);
-    assert.equal(result.finishReason, 'error');
-    assert.equal(provider.callCount, 1);
+    assert.match(toolMessage.modelContent ?? '', /read-only status check/);
+    assert.equal(result.finishReason, 'stop');
+    assert.equal(provider.callCount, 2);
     assert.equal(agent.outcomeUnknown, true);
-    await assert.rejects(agent.runToCompletion('retry'), /outcome is unknown/);
+    assert.equal((await agent.runToCompletion('next')).text, 'next request');
   });
 
   test('passes compact tool view alongside structured history to the provider', async () => {
@@ -542,7 +539,7 @@ describe('Agent: failures and cancellation', () => {
     assert.deepEqual(roles(result.messages), ['user', 'assistant']);
   });
 
-  test('treats an AbortError thrown by the provider as cancellation', async () => {
+  test('reports a provider AbortError when the caller did not cancel', async () => {
     const provider = new MockProvider([
       () => {
         const error = new Error('The operation was aborted.');
@@ -550,10 +547,36 @@ describe('Agent: failures and cancellation', () => {
         throw error;
       },
     ]);
-    const agent = new Agent({ provider, model: 'mock-1' });
-    const result = await agent.runToCompletion('hi');
-    assert.equal(result.aborted, true);
-    assert.equal(result.finishReason, 'aborted');
+    const agent = new Agent({ provider, model: 'mock-1', maxSteps: 1 });
+    const result = await agent.runToCompletion('hi', { signal: new AbortController().signal });
+    assert.equal(result.aborted, false);
+    assert.equal(result.finishReason, 'error');
+    assert.match(String(result.error), /operation was aborted/);
+  });
+
+  test('retains streamed text on failure without committing tool calls', async () => {
+    const provider: LLMProvider = { name: 'failing', async *stream() {
+      yield { type: 'text-delta', text: 'partial evidence' };
+      for (const event of toolCallTurn([{ name: 'action' }])) if (event.type === 'tool-call-delta') yield event;
+      throw new Error('stream lost');
+    } };
+    let calls = 0;
+    const action = defineTool({ name: 'action', description: '', parameters: { type: 'object' }, execute: () => ++calls });
+    const result = await new Agent({ provider, model: 'mock', tools: [action] }).runToCompletion('go');
+    assert.equal(result.finishReason, 'error');
+    assert.equal(result.text, 'partial evidence');
+    assert.deepEqual(result.messages.at(-1), { role: 'assistant', content: 'partial evidence', toolCalls: [] });
+    assert.equal(calls, 0);
+  });
+
+  test('continues after a model timeout without replaying the previous tool', async () => {
+    let calls = 0;
+    const action = defineTool({ name: 'action', description: '', parameters: { type: 'object' }, execute: () => ++calls });
+    const provider = new MockProvider([toolCallTurn([{ name: 'action' }]), () => { throw new DOMException('idle deadline', 'TimeoutError'); }, textTurn('continued')]);
+    const result = await new Agent({ provider, model: 'mock', tools: [action] }).runToCompletion('go');
+    assert.equal(result.text, 'continued');
+    assert.equal(calls, 1);
+    assert.ok(result.messages.some(message => message.role === 'user' && message.internal && /do not replay/.test(message.content)));
   });
 
   test('answers pending tool calls when cancellation lands before execution', async () => {

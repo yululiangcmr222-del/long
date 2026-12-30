@@ -135,7 +135,7 @@ describe('run_js', () => {
     assert.equal(payload.timedOut, true);
     assert.equal(payload.ok, false);
     assert.equal(payload.terminationRequested, true);
-    assert.equal(payload.cleanupConfirmed, true);
+    assert.equal(payload.cleanupConfirmed, undefined);
     assert.equal(payload.cleanupTimedOut, undefined);
     assert.equal(payload.outcomeUnknown, true);
     assert.equal(result.outcomeUnknown, true);
@@ -149,7 +149,7 @@ describe('run_js', () => {
     }), { ...context, translate: key => key === 'feedback.codeOutputOmitted' ? '输出已省略' : key });
     const payload = JSON.parse(result.content);
     assert.equal(payload.timedOut, true);
-    assert.equal(payload.cleanupConfirmed, true);
+    assert.equal(payload.cleanupConfirmed, undefined);
     assert.equal(payload.outcomeUnknown, true);
     assert.equal(result.isError, true);
     assert.equal(payload.result, null);

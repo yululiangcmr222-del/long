@@ -13,13 +13,18 @@ function readToolHint(value: unknown): ToolHint | undefined {
   return undefined;
 }
 
+function mergeToolHints(previous: ToolHint | undefined, current: ToolHint | undefined): ToolHint | undefined {
+  if (!previous || typeof previous === 'string') return current ?? previous;
+  if (!current || typeof current === 'string') return previous;
+  if (previous.phase === current.phase && previous.batch === current.batch) return current;
+  return { ...current, batch: `${current.batch.slice(0, 450)}; earlier (${previous.phase}): ${previous.batch.slice(0, 400)}` };
+}
+
 interface BlockedRun {
   runId: string;
-  reason: 'save-failed' | 'outcome-unknown';
+  reason: 'save-failed';
   /** Last tool batch observed, not proof of external effects. Never includes command text or output. */
   toolHint?: ToolHint;
-  /** False only when execution settled and just persistence failed. */
-  needsEffectReview?: boolean;
 }
 
 export interface ActiveRun {
@@ -47,6 +52,26 @@ export interface StartRunOptions {
 export class AgentRuntime {
   private readonly runs = new Map<string, { runId: string; controller: AbortController; agent: Agent; accepting: boolean }>();
   private readonly blocked = new Map<string, BlockedRun>();
+  private readonly interrupted = new Map<string, ToolHint | undefined>();
+  private readonly lostSaves = new Set<string>();
+
+  hasLostSave(sessionId: string): boolean { return this.lostSaves.has(sessionId); }
+
+  /** A persisted snapshot cannot be applied to this session. Keep the diagnostic, not the block. */
+  markRecoveryUnavailable(sessionId: string): void {
+    const state = this.blocked.get(sessionId);
+    if (!state || this.failedSaves.has(sessionId)) return;
+    this.interrupted.set(sessionId, this.interrupted.get(sessionId) ?? state.toolHint);
+    this.lostSaves.add(sessionId);
+    this.blocked.delete(sessionId);
+  }
+
+  interruptionContext(sessionId: string): string | undefined {
+    if (!this.interrupted.has(sessionId)) return;
+    const hint = this.interrupted.get(sessionId);
+    return 'The previous run was interrupted without a complete result. Do not repeat its operations blindly; use a read-only status check where available.' +
+      (hint && typeof hint !== 'string' ? ` Last recorded tool batch (${hint.phase}): ${hint.batch}.` : '');
+  }
 
   private readonly failedSaves = new Map<string, () => Promise<void>>();
   private readonly saveRetries = new Set<Promise<void>>();
@@ -59,16 +84,9 @@ export class AgentRuntime {
     if (blocked?.runId !== runId || blocked.recoveryAction !== 'retry-save') return false;
     const retry = this.failedSaves.get(sessionId) ?? (recover ? async () => {
       await recover();
-      const previous = this.blocked.get(sessionId)!;
-      if (previous.needsEffectReview === false) {
-        this.clearRecord(sessionId);
-        this.blocked.delete(sessionId);
-        await cleanup?.().catch(() => undefined);
-        return;
-      }
-      const state = { ...previous, reason: 'outcome-unknown' as const };
-      this.record(sessionId, runId, state.reason, state.toolHint);
-      this.blocked.set(sessionId, state);
+      if (this.interrupted.has(sessionId)) this.record(sessionId, runId, 'interrupted', this.interrupted.get(sessionId));
+      else this.clearRecord(sessionId);
+      this.blocked.delete(sessionId);
       await cleanup?.().catch(() => undefined);
     } : undefined);
     if (!retry) return false;
@@ -84,7 +102,7 @@ export class AgentRuntime {
 
   private readonly journalDirectory?: string;
 
-  constructor(journalDirectory?: string) {
+  constructor(journalDirectory?: string, validateSnapshot?: (snapshot: unknown, sessionId: string, runId: string) => unknown) {
     this.journalDirectory = journalDirectory;
     if (!journalDirectory) return;
     mkdirSync(journalDirectory, { recursive: true });
@@ -93,31 +111,41 @@ export class AgentRuntime {
       const record = JSON.parse(readFileSync(join(journalDirectory, file), 'utf8'));
       if (!record || typeof record.sessionId !== 'string' || !/^[a-zA-Z0-9-]+$/.test(record.sessionId) || file !== `${record.sessionId}.json` || typeof record.runId !== 'string') throw new Error('Invalid runtime safety record. Manual recovery required.');
       let hasSnapshot = false;
-      if (record.reason === 'running') {
+      const needsSnapshot = record.reason === 'running' || record.reason === 'save-failed';
+      if (needsSnapshot) {
         try {
           const snapshot = JSON.parse(readFileSync(join(journalDirectory, `${record.sessionId}.snapshot`), 'utf8'));
-          hasSnapshot = snapshot?.runId === record.runId;
-        } catch (error) {
-          // An unreadable snapshot requires repair, not acknowledgement or a host-wide startup failure.
-          hasSnapshot = (error as NodeJS.ErrnoException).code !== 'ENOENT';
-        }
+          hasSnapshot = snapshot?.runId === record.runId && !!snapshot.session;
+          if (hasSnapshot) validateSnapshot?.(snapshot, record.sessionId, record.runId);
+        } catch { hasSnapshot = false; }
       }
       const toolHint = readToolHint(record.toolHint);
-      this.blocked.set(record.sessionId, { runId: record.runId, ...(record.reason === 'save-failed' && record.needsEffectReview === false ? { needsEffectReview: false } : {}), ...(toolHint && { toolHint }), reason: record.reason === 'save-failed' || hasSnapshot ? 'save-failed' : 'outcome-unknown' });
+      if ((!hasSnapshot && needsSnapshot) || record.lostSave === true) this.lostSaves.add(record.sessionId);
+      if (hasSnapshot) {
+        this.blocked.set(record.sessionId, { runId: record.runId, ...(toolHint && { toolHint }), reason: 'save-failed' });
+      }
+      if (!hasSnapshot || record.reason !== 'save-failed' || record.interrupted === true || record.needsEffectReview === true || record.previous) {
+        this.interrupted.set(record.sessionId, mergeToolHints(readToolHint(record.previous?.hint), toolHint));
+      }
     }
   }
 
-  private record(sessionId: string, runId: string, reason: string, toolHint?: ToolHint, needsEffectReview?: boolean): void {
+  private record(sessionId: string, runId: string, reason: string, toolHint?: ToolHint, interrupted?: boolean): void {
     if (!this.journalDirectory) return;
     if (!/^[a-zA-Z0-9-]+$/.test(sessionId)) throw new Error('Invalid session id.');
     const target = join(this.journalDirectory, `${sessionId}.json`);
     const temporary = `${target}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ sessionId, runId, reason, toolHint, needsEffectReview }), { mode: 0o600 });
+    // A new checkpoint must not consume an older interruption before history commits.
+    const previous = reason !== 'interrupted' && this.interrupted.has(sessionId) ? { hint: this.interrupted.get(sessionId) } : undefined;
+    const lostSave = this.hasLostSave(sessionId) || undefined;
+    writeFileSync(temporary, JSON.stringify({ sessionId, runId, reason, toolHint, interrupted, previous, lostSave }), { mode: 0o600 });
     renameSync(temporary, target);
   }
 
   private clearRecord(sessionId: string): void {
-    if (this.journalDirectory) unlinkSync(join(this.journalDirectory, `${sessionId}.json`));
+    if (!this.journalDirectory) return;
+    try { unlinkSync(join(this.journalDirectory, `${sessionId}.json`)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
 
   /** Stop admission, request cancellation, and wait for persistence barriers. */
@@ -131,19 +159,10 @@ export class AgentRuntime {
 
   get blockedSessionIds(): string[] { return [...this.blocked.keys()]; }
 
-  /** Safety latch; unresolved records are never silently evicted. */
-  getBlocked(sessionId: string): (BlockedRun & { recoveryAction: 'retry-save' | 'acknowledge' | null }) | undefined {
+  getBlocked(sessionId: string): (BlockedRun & { recoveryAction: 'retry-save' | null }) | undefined {
     const state = this.blocked.get(sessionId);
     return state && { ...state, recoveryAction: this.closing || this.retryingSessions.has(sessionId) || this.runs.has(sessionId)
-      ? null : state.reason === 'save-failed' ? 'retry-save' : 'acknowledge' };
-  }
-
-  /** Explicit human acknowledgement, not proof that external effects stopped. */
-  acknowledgeUnknown(sessionId: string, runId: string): boolean {
-    const blocked = this.getBlocked(sessionId);
-    if (blocked?.runId !== runId || blocked.recoveryAction !== 'acknowledge') return false;
-    this.clearRecord(sessionId);
-    return this.blocked.delete(sessionId);
+      ? null : 'retry-save' };
   }
 
   get size(): number { return this.runs.size; }
@@ -176,12 +195,11 @@ export class AgentRuntime {
   }
 
   /** Semantic admission result; callers localize by code instead of matching rendered text. */
-  startConflictCode(sessionId: string): 'closing' | 'retrying' | 'running' | 'blocked' | 'capacity' | null {
+  startConflictCode(sessionId: string): 'closing' | 'retrying' | 'running' | 'blocked' | null {
     if (this.closing) return 'closing';
     if (this.retryingSessions.has(sessionId)) return 'retrying';
     if (this.runs.has(sessionId)) return 'running';
     if (this.blocked.has(sessionId)) return 'blocked';
-    if (this.blocked.size >= 1000) return 'capacity';
     return null;
   }
 
@@ -191,7 +209,6 @@ export class AgentRuntime {
     if (code === 'retrying') return 'Session persistence recovery is still running.';
     if (code === 'running') return 'Session is already running.';
     if (code === 'blocked') return 'Session is blocked by an unresolved previous run.';
-    if (code === 'capacity') return 'Runtime safety record capacity reached.';
     return null;
   }
 
@@ -246,27 +263,25 @@ export class AgentRuntime {
           }
         } finally {
           this.runs.get(options.sessionId)!.accepting = false;
-          const needsEffectReview = options.agent.outcomeUnknown || !result;
-          if (needsEffectReview) this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown', ...(toolHint && { toolHint }) });
-          try {
+          const save = async () => {
             await options.persist(result);
-            if (needsEffectReview) this.record(options.sessionId, runId, 'outcome-unknown', toolHint);
-            else this.clearRecord(options.sessionId);
+            if (result) {
+              this.clearRecord(options.sessionId);
+              this.interrupted.delete(options.sessionId);
+              this.lostSaves.delete(options.sessionId);
+            } else {
+              const pending = mergeToolHints(this.interrupted.get(options.sessionId), toolHint);
+              this.record(options.sessionId, runId, 'interrupted', pending);
+              this.interrupted.set(options.sessionId, pending);
+            }
+            this.blocked.delete(options.sessionId);
             await options.cleanup?.().catch(() => undefined);
-          } catch (error) {
-            this.blocked.set(options.sessionId, { runId, reason: 'save-failed', needsEffectReview, ...(toolHint && { toolHint }) });
-            this.failedSaves.set(options.sessionId, async () => {
-              await options.persist(result);
-              if (needsEffectReview) {
-                this.record(options.sessionId, runId, 'outcome-unknown', toolHint);
-                this.blocked.set(options.sessionId, { runId, reason: 'outcome-unknown', ...(toolHint && { toolHint }) });
-              } else {
-                this.clearRecord(options.sessionId);
-                this.blocked.delete(options.sessionId);
-              }
-              await options.cleanup?.().catch(() => undefined);
-            });
-            try { this.record(options.sessionId, runId, 'save-failed', toolHint, needsEffectReview); } catch { /* Keep the pre-execution record if storage is unavailable. */ }
+          };
+          try { await save(); }
+          catch (error) {
+            this.blocked.set(options.sessionId, { runId, reason: 'save-failed', ...(toolHint && { toolHint }) });
+            this.failedSaves.set(options.sessionId, save);
+            try { this.record(options.sessionId, runId, 'save-failed', toolHint, !result); } catch { /* Keep the pre-execution record if storage is unavailable. */ }
             throw error;
           }
         }

@@ -178,23 +178,24 @@ function createChannel(id:string) {
       notice=t('activity.compacting');publish();notifySession(id);
       try {
         const result=await requestCompact(`/api/sessions/${encodeURIComponent(id)}/compact`,command?.trim().slice(8).trim(),
-          controller.signal,(progress:string)=>{notice=progress;publish();});
+          controller.signal,(progress:string)=>{if(!controller.signal.aborted){notice=progress;publish();}});
+        controller.signal.throwIfAborted();
         if(command===this.draft)this.consume(submitted);
         notice=t('activity.compactResult',{before:result.tokensBefore,after:result.tokensAfter,seconds:(result.durationMs/1000).toFixed(1)});
-      }catch(e){notice=controller.signal.aborted?t('reader.cancelled'):(e as Error).message;}
+      }catch(e){notice=controller.signal.aborted?'':(e as Error).message;}
       finally{compacting=undefined;this.refresh();runChanged(id);}
     },
     notice:()=>notice,
     revision:()=>revision,
     refresh() { revision++; publish(); },
     recovery:()=>recovery,
-    async recover(runId:string,action:'retry-save'|'acknowledge'){
+    async recover(runId:string){
       if(this.busy() || recovery?.pending)return;
       recovery={runId,pending:true};
       publish();
       notifySession(id);
       try {
-        await mutate(`/api/runs/${action}`,'POST',{sessionId:id,runId,confirmed:true});
+        await mutate('/api/runs/retry-save','POST',{sessionId:id,runId});
         recovery=undefined;
       } catch(e){
         recovery={runId,pending:false,error:(e as Error).message};

@@ -33,24 +33,17 @@ function useRead<T>(load: (signal: AbortSignal) => Promise<T>) {
   return { value, status, request, reload:useCallback(()=>setAttempt(n=>n+1),[]) };
 }
 
-function Detail({id,change,info,openSession}:{id:string;change:Change;info?:Info;openSession:(id:string)=>void}) {
+function Detail({id,change,info}:{id:string;change:Change;info?:Info}) {
   const channel = channelFor(id);
   const revision = useChannel(channel,channel.revision);
   const load = useMemo(() => (signal:AbortSignal) => loadSession(id, signal), [id,revision]);
   const {value,status,request} = useRead<Snapshot>(load);
-  const owner=value?.startConflict?.blockedSessionId;
-  useEffect(()=>{
-    if(!owner)return;
-    return onSessionUpdate(changed=>{
-      if(changed===owner && !channel.busy())channel.refresh();
-    });
-  },[channel,owner]);
   useEffect(() => {
     if (!value || channel.busy() || status) return;
     if(!value.activeRun){
       // Revalidate on missed broadcasts too. Never POST or clear a block locally.
-      if(!value.startConflict?.temporary && !value.recoveryPending && !owner)return;
-      const wake=setTimeout(()=>{if(!channel.busy())channel.refresh();},owner?15000:2500);
+      if(!value.startConflict?.temporary && !value.recoveryPending)return;
+      const wake=setTimeout(()=>{if(!channel.busy())channel.refresh();},2500);
       return ()=>clearTimeout(wake);
     }
     let disposed=false;
@@ -67,13 +60,13 @@ function Detail({id,change,info,openSession}:{id:string;change:Change;info?:Info
     };
     let timer=setTimeout(poll,1200);
     return () => {disposed=true;clearTimeout(timer);};
-  },[channel,value,request,status,load,owner]);
+  },[channel,value,request,status,load]);
   // A failed background revalidation must not unmount the reader (and with it
   // the composer and any open menu); keep the last snapshot and surface the error.
   if (!value) return status;
   return <>
     {status && <div className="px-4 py-2 text-sm text-destructive">{status}</div>}
-    <History snapshot={value} channel={channel} change={change} info={info} openSession={openSession}/>
+    <History snapshot={value} channel={channel} change={change} info={info}/>
   </>;
 }
 
@@ -368,7 +361,7 @@ export function App() {
       <header className="absolute left-2 top-2 z-[6] flex items-center max-[900px]:top-2.5">
         <TooltipIconButton tooltip={t('reader.sidebar')} className="size-8 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground" data-toggle-nav aria-expanded={visible} onClick={()=>showNav(!visible)}><PanelLeftIcon className="size-[18px]" aria-hidden="true"/></TooltipIconButton>
       </header>
-      {selected ? <Detail key={selected} id={selected} change={change} info={info} openSession={choose}/> : target ?
+      {selected ? <Detail key={selected} id={selected} change={change} info={info}/> : target ?
       <Home key={target.id} target={target} info={info} workspaces={value!.workspaces} pick={id=>{
         navigation.current++;
         setLastWorkspace(id);

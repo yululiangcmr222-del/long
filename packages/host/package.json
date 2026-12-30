@@ -18,6 +18,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "^2.16.1",
     "@long/shared": "0.1.0",
     "@long/agent-core": "0.1.0",
     "@long/agent-runtime": "0.1.0",

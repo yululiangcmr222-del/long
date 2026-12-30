@@ -25,20 +25,13 @@ function Recovery({ channel, snapshot }: Props) {
   const saving = recovery?.pending;
   const error = recovery && recovery.runId === blocked?.runId ? recovery.error : undefined;
   if (!blocked) return null;
-  const { recoveryAction: action, runId } = blocked;
-  const outcomeUnknown = blocked.reason === 'outcome-unknown';
-  const hint = blocked.toolHint;
-  const review = action === 'acknowledge';
-  async function recover() {
-    if (saving || channel.busy() || !confirm(t(review ? 'feedback.confirmReview' : 'feedback.confirmSave'))) return;
-    if (action === 'retry-save' || action === 'acknowledge') await channel.recover(runId, action);
-  }
+  const { recoveryAction: action, runId, toolHint: hint } = blocked;
   return (
     <Alert variant="destructive" className="reader-recovery mx-auto mb-2 w-full max-w-[var(--max-width)] [overflow-wrap:anywhere]">
       <TriangleAlertIcon aria-hidden="true" />
-      <AlertTitle>{t(outcomeUnknown ? 'reader.reviewTitle' : 'reader.saveTitle')}</AlertTitle>
+      <AlertTitle>{t('reader.saveTitle')}</AlertTitle>
       <AlertDescription className="min-w-0 gap-1.5">
-        <p className="m-0 text-xs leading-relaxed">{t(outcomeUnknown ? 'reader.reviewSummary' : 'reader.saveSummary')}</p>
+        <p className="m-0 text-xs leading-relaxed">{t('reader.saveSummary')}</p>
         <div className="reader-recovery-row flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="min-w-0">
             {hint && (
@@ -50,9 +43,9 @@ function Recovery({ channel, snapshot }: Props) {
               </details>
             )}
           </div>
-          {(review || action === 'retry-save') && (
-            <Button type="button" variant="outline" size="sm" className="h-8 flex-none px-3 text-[13px]" data-reader-recover disabled={saving} onClick={() => void recover()}>
-              {t(review ? 'reader.confirmReviewed' : 'feedback.retrySave')}
+          {action === 'retry-save' && (
+            <Button type="button" variant="outline" size="sm" className="h-8 flex-none px-3 text-[13px]" data-reader-recover disabled={saving} onClick={() => void channel.recover(runId)}>
+              {t('feedback.retrySave')}
             </Button>
           )}
         </div>
@@ -125,7 +118,7 @@ function SteeringQueue({ channel, runId, sessionId, submitting, activePrompt, fo
   );
 }
 
-export function Composer({ channel, snapshot, latest, options, before, submitHome, openSession }: Props & { latest: () => void; options: React.ReactNode; before?: React.ReactNode; submitHome?: () => void; openSession?: (id: string) => void }) {
+export function Composer({ channel, snapshot, latest, options, before, submitHome }: Props & { latest: () => void; options: React.ReactNode; before?: React.ReactNode; submitHome?: () => void }) {
   const message = useChannel(channel, () => channel.draft);
   // Keep an unfinished command editable until the separator after the name.
   const parsed = parseSkillCommand(message);
@@ -195,7 +188,6 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
   const pendingStop = useChannel(channel, () => channel.stopping(active?.runId));
   const stopping = stoppingLocal || pendingStop || (!busy && snapshot.activeRun?.cancelling);
   const blocked = snapshot.workspaceUnavailable || snapshot.blockedRun || snapshot.startConflict;
-  const blockedOwner = snapshot.startConflict?.blockedSessionId;
   const skillWorkspace = active || blocked || loading || compacting || snapshot.session.archivedAt ? undefined : workspaceId;
   const skills = useSkillPicker(skillWorkspace, draft, value => channel.edit(value), input);
   const can = capabilities({
@@ -242,12 +234,8 @@ export function Composer({ channel, snapshot, latest, options, before, submitHom
 
       {notice && <p className="composer-notice mx-auto my-1 w-full max-w-[var(--max-width)] text-sm text-muted-foreground [overflow-wrap:anywhere]" role="alert">{notice}</p>}
       {snapshot.blockedRun && <Recovery key={snapshot.blockedRun.runId} channel={channel} snapshot={snapshot} />}
-      {!active && !snapshot.blockedRun && !!blocked && (blockedOwner && openSession ? (
-        <div className="reader-recovery reader-recovery-row mx-auto mb-2 flex w-full max-w-[var(--max-width)] flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-sm">
-          <span role="alert">{t('reader.blockedBySession')}</span>
-          <Button type="button" variant="outline" size="sm" data-open-blocking-session onClick={() => openSession(blockedOwner)}>{t('reader.openBlockingSession')}</Button>
-        </div>
-      ) : <p role="alert" className="my-1 text-center text-[13px] text-destructive">{snapshot.startConflict?.error ?? t('reader.blocked')}</p>)}
+      {!snapshot.blockedRun && snapshot.recoveryWarning && <p role="status" className="my-1 text-center text-[13px] text-muted-foreground">{snapshot.recoveryWarning}</p>}
+      {!active && !snapshot.blockedRun && !!blocked && <p role="alert" className="my-1 text-center text-[13px] text-destructive">{snapshot.startConflict?.error ?? t('reader.blocked')}</p>}
       <form
         className="composer-inner relative mx-auto flex w-full max-w-[var(--max-width)] flex-col rounded-[24px] border border-border bg-background p-2.5 shadow-[0_4px_16px_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-ring"
         onSubmit={e => { e.preventDefault(); submit(); }}

@@ -279,6 +279,27 @@ describe('search', () => {
 });
 
 describe('http_request', () => {
+  test('a sent write with no response has unknown outcome; a read or pre-aborted write does not', async () => {
+    const methods: string[] = [];
+    const server = createServer(req => { methods.push(req.method!); });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/pending`;
+    try {
+      const write = await registry.execute(call('http_request', { url, method: 'POST', timeoutMs: 500 }), context);
+      assert.deepEqual(methods, ['POST']);
+      assert.equal(write.outcomeUnknown, true);
+      assert.equal(write.isError, true);
+      const read = await registry.execute(call('http_request', { url, timeoutMs: 100 }), context);
+      assert.equal(read.isError, true);
+      assert.equal(read.outcomeUnknown, undefined);
+      const cancelled = await registry.execute(call('http_request', { url, method: 'POST' }), { ...context, signal: AbortSignal.abort() });
+      assert.equal(cancelled.outcomeUnknown, undefined);
+      assert.deepEqual(methods, ['POST', 'GET']);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
   test('returns status, headers and body, and sends a POST body', async () => {
     const server = createServer((request, response) => {
       const chunks: Buffer[] = [];

@@ -64,7 +64,7 @@ public static class LongWinJob
             try { if (child != null && !child.HasExited) child.Kill(); } catch { }
             return;
         }
-        bool ok = TerminateJobObject(job, 1);
+        TerminateJobObject(job, 1);
         Stopwatch sw = Stopwatch.StartNew();
         uint active = ActiveProcesses();
         while (active != 0 && sw.ElapsedMilliseconds < ConfirmWaitMs)
@@ -72,7 +72,7 @@ public static class LongWinJob
             Thread.Sleep(20);
             active = ActiveProcesses();
         }
-        if (ok && active == 0)
+        if (active == 0)
         {
             try { File.WriteAllText(statusPath, "confirmed"); } catch { }
         }
@@ -125,34 +125,32 @@ public static class LongWinJob
         child = Process.Start(psi);
         if (child == null) return 125;
         assigned = job != IntPtr.Zero && AssignProcessToJobObject(job, child.Handle);
+        // Node must authorize the gate after observing readiness. A queued
+        // cancellation or EOF during bootstrap can never authorize the command.
+        bool admitted = false;
+        try
+        {
+            File.WriteAllText(readyPath, "ready");
+            admitted = Console.ReadLine() == "go";
+            if (admitted) child.StandardInput.WriteLine("go");
+        }
+        catch { }
+        finally { try { child.StandardInput.Close(); } catch { } }
+        if (!admitted)
+        {
+            Terminate();
+            return 125;
+        }
         Thread reader = new Thread(delegate()
         {
-            try
-            {
-                string line;
-                while ((line = Console.ReadLine()) != null)
-                {
-                    if (line.Trim() == "terminate")
-                    {
-                        if (Interlocked.Exchange(ref terminationStarted, 1) == 0) Terminate();
-                        break;
-                    }
-                }
-            }
-            catch { }
+            // Node keeps stdin open during normal execution. EOF means the
+            // controller disappeared or timed out waiting for cleanup.
+            try { Console.ReadLine(); } catch { }
+            Interlocked.Exchange(ref terminationStarted, 1);
+            Terminate();
         });
         reader.IsBackground = true;
         reader.Start();
-        try
-        {
-            child.StandardInput.WriteLine("go");
-            child.StandardInput.Close();
-        }
-        catch { }
-        // The command has been released through the gate. Only now does the
-        // Node-side timeout clock start, so expensive PowerShell/Add-Type
-        // bootstrap time is not charged to a short command deadline.
-        try { File.WriteAllText(readyPath, "ready"); } catch { }
         child.WaitForExit();
         int code = child.ExitCode;
         if (Volatile.Read(ref terminationStarted) != 0) reader.Join(ConfirmWaitMs + 500);

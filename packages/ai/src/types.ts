@@ -73,9 +73,10 @@ export interface ToolMessage {
   outputPreview?: { head: string; tail: string; omitted: number };
   failure?: { key: string; options: Record<string, unknown> } | { reason: string };
   /** App-generated display diagnostic; never inferred from tool output. */
-  diagnostic?: { kind: 'timeout' | 'cancelTimeout'; milliseconds: number };
+  diagnostic?: { kind: 'timeout' | 'cancelTimeout' | 'cancelled-after-start'; milliseconds: number };
   /** Compact tool view for model requests; content retains the original UI result. */
   modelContent?: string;
+  outcomeUnknown?: boolean;
   isError: boolean;
 }
 
